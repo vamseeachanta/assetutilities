@@ -152,6 +152,8 @@ def test_complete_self_contained_gallery(built, gallery):
         '<style>@import "https://example.org/a.css";</style>',
         "cdn.plot.ly",
         "plotly-latest",
+        '<link href="https:&#47;&#47;example.invalid/a.css" rel="stylesheet">',
+        "<style>body{background:url(https://example.invalid/a)}</style>",
     ],
 )
 def test_external_dependencies_rejected(gallery, html):
@@ -450,7 +452,12 @@ def test_ci_build_order():
         events = config.get("on", config.get(True))
         for event in ("push", "pull_request"):
             if event in events:
-                assert "scripts/build_gallery.py" in events[event]["paths"]
+                paths = events[event]["paths"]
+                assert len(paths) == len(set(paths))
+                assert {
+                    "scripts/build_gallery.py", "examples/workflows/**",
+                    "tests/modules/gallery/**", f".github/workflows/{filename}",
+                } <= set(paths)
         steps = config["jobs"][job]["steps"]
         docs = next(i for i, s in enumerate(steps) if s.get("name") == "Build docs")
         build = next(
@@ -464,3 +471,41 @@ def test_ci_build_order():
                 if "upload-pages-artifact" in s.get("uses", "")
             )
             assert build < upload
+
+
+def test_hand_calculated_answers(built):
+    """Synthetic definitions, not material properties or acceptance limits.
+
+    S-N: range=2*5=10 MPa; A=1000000 MPa^3 cycles; m=3.
+    N=1000000/10^3=1000 cycles. Same synthetic curve at 10 psi
+    gives 1000 cycles when A is expressed in psi^3 cycles.
+    Annual exposure=100 cycles/year, so life=1000/100=10 years.
+    Reduced velocity=2 m/s / (2 Hz * 0.5 m)=2 (dimensionless).
+    Present cost=100 + 110/(1+0.1)=200 currency units.
+    Levelized cost=200/(10+11/1.1)=10 currency/output units.
+    SI prefix: 1000 mm=1 m (NIST SP 811, 2008, section 4.3 table 5).
+    """
+    results = json.loads((built / "answers.json").read_text(encoding="utf-8"))
+    assert results == payload(built, "index")["worked_example"]
+    assert json.loads((built / "workflow.json").read_text(encoding="utf-8")) == payload(
+        built, "workflow_envelope"
+    )
+    assert results["scr_cycles"] == pytest.approx(1000)
+    assert results["wellhead_cycles"] == pytest.approx(1000)
+    assert results["wellhead_years"] == pytest.approx(10)
+    assert results["reduced_velocity"] == pytest.approx(2)
+    assert results["npv"] == pytest.approx(200)
+    assert results["levelized_cost"] == pytest.approx(10)
+    assert results["metres"] == pytest.approx(1)
+
+
+def test_gallery_selected_in_ci():
+    selector = subprocess.run(
+        [sys.executable, "scripts/ci/select_test_targets.py", "--files-from", "-"],
+        input="scripts/build_gallery.py\ntests/modules/gallery/test_build_gallery.py\n",
+        text=True,
+        capture_output=True,
+        cwd=ROOT,
+        check=True,
+    )
+    assert "tests/modules/gallery" in selector.stdout

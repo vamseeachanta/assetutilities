@@ -371,6 +371,7 @@ def test_all_writer_positions_and_appendices(config, tmp_path, extension):
     config["report_details"].update(
         target_report_type=extension, timestamped_filename=False
     )
+    original = copy.deepcopy(config)
     generator = ReportGenerator()
     generator.initialize_from_config(config)
     generator.dom.first_section.paragraphs.append(
@@ -388,7 +389,11 @@ def test_all_writer_positions_and_appendices(config, tmp_path, extension):
         content = target.read_text(encoding="utf-8")
         assert b"\r" not in target.read_bytes()
     assert content.count("[DNV-OS-E301 example]") == 3
-    for expected in ("References", "Disclosure", "Provenance", DISCLOSURE_TEXT):
+    assert config == original
+    for expected in (
+        "References", "Disclosure", "Provenance", DISCLOSURE_TEXT,
+        envelope.input_hash(original),
+    ):
         assert expected in content
     assert str(tmp_path) not in content
     if extension == "html":
@@ -541,9 +546,78 @@ def test_example_runs_with_outputs_in_scratch(tmp_path):
     for expected in (
         "[DNVGL-OS-E301 2018-07]",
         "[OCIMF-MEG4 2018]",
+        "[NIST-SP-811 2008 §4.3, table 5]",
         "## References",
         "## Disclosure",
         "## Provenance",
     ):
         assert expected in content
     assert str(tmp_path) not in content
+
+
+def test_structured_report_bindings(tmp_path):
+    import json
+
+    from assetutilities.common.reportgen.citations import DISCLOSURE_TEXT
+    from assetutilities.common.reportgen.standard import write_docx
+
+    source = (
+        Path(__file__).parents[3] / "examples/workflows/reportgen/standard-report.json"
+    )
+    report = json.loads(source.read_text())
+    report["references"] = [
+        {"code_id": "NIST-SP-811", "revision": "2008", "publisher": "NIST"},
+        {"code_id": "EXAMPLE", "revision": "1"},
+    ]
+    report["sections"][3]["blocks"].append(
+        {"type": "citation", "code_id": "NIST-SP-811", "section": "4.3, table 5"}
+    )
+    original = copy.deepcopy(report)
+    first = write_docx(report, tmp_path / "first.docx")
+    second = write_docx(report, tmp_path / "second.docx")
+    assert first.read_bytes() == second.read_bytes()
+    assert report == original
+    document = Document(first)
+    text = "\n".join(p.text for p in document.paragraphs)
+    assert "[NIST-SP-811 2008 §4.3, table 5]" in text
+    assert DISCLOSURE_TEXT in text
+    assert any(
+        "NIST-SP-811" in c.text
+        for t in document.tables
+        for r in t.rows
+        for c in r.cells
+    )
+    assert any(
+        [cell.text for cell in row.cells] == ["EXAMPLE", "Not supplied", "1"]
+        for table in document.tables
+        for row in table.rows
+    )
+    report["references"] = []
+    with pytest.raises(ValueError, match="Unbound"):
+        write_docx(report, tmp_path / "invalid.docx")
+    assert not (tmp_path / "invalid.docx").exists()
+
+
+@pytest.mark.pdf_integration
+def test_citation_survives_pdf_conversion(tmp_path):
+    import json
+
+    from PyPDF2 import PdfReader
+
+    from assetutilities.common.reportgen.standard import convert_pdf, write_docx
+
+    source = (
+        Path(__file__).parents[3] / "examples/workflows/reportgen/standard-report.json"
+    )
+    report = json.loads(source.read_text())
+    report["references"] = [
+        {"code_id": "NIST-SP-811", "revision": "2008", "publisher": "NIST"}
+    ]
+    report["sections"][3]["blocks"].append(
+        {"type": "citation", "code_id": "NIST-SP-811", "section": "4.3"}
+    )
+    docx = write_docx(report, tmp_path / "citation.docx")
+    pdf = convert_pdf(docx, tmp_path / "citation.pdf", tmp_path / "conversion")
+    text = "\n".join(page.extract_text() for page in PdfReader(pdf).pages)
+    assert "NIST-SP-811 2008" in text
+    assert "must be obtained from the respective publisher" in " ".join(text.split())

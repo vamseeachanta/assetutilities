@@ -8,6 +8,8 @@ on:
       - 'docs/**'
       - 'mkdocs.yml'
       - 'scripts/build_gallery.py'
+      - 'examples/workflows/**'
+      - 'tests/modules/gallery/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -37,7 +39,7 @@ jobs:
       - name: Build docs
         run: uv run --group docs mkdocs build --strict
 
-      - name: Build report gallery
+      - name: Build library gallery
         run: uv run python scripts/build_gallery.py --out site/gallery
 
       - name: Upload Pages artifact

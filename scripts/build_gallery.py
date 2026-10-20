@@ -44,6 +44,24 @@ COMMON_CAVEATS = (
     "Engineering acceptance: NOT_EVALUATED. No code-compliance assessment, "
     "material qualification, environmental data or design recommendation is supplied."
 )
+SI_SOURCE = (
+    "https://www.nist.gov/pml/special-publication-811/"
+    "nist-guide-si-chapter-4-two-classes-si-units-and-si-prefixes"
+)
+# Synthetic inputs are definitions of this example, not published properties.
+# Independent arithmetic is written out in test_build_gallery.py.
+WORKED_INPUTS = {
+    "sn": {"amplitude_MPa": 5, "A_MPa_power_m_cycles": 1000000, "m": 3},
+    "wellhead": {
+        "range_psi": 10,
+        "A_psi_power_m_cycles": 1000000,
+        "m": 3,
+        "cycles_per_year": 100,
+    },
+    "viv": {"velocity_m_per_s": 2, "frequency_Hz": 2, "diameter_m": 0.5},
+    "cost": {"costs": [100, 110], "outputs": [10, 11], "rate": 0.1},
+    "units": {"length_mm": 1000},
+}
 
 
 @dataclass
@@ -640,6 +658,35 @@ def templates_page():
     )
 
 
+def calculation_examples():
+    """Run only arithmetic with explicit, synthetic caller parameters."""
+    sn, wh, viv, cost = (WORKED_INPUTS[k] for k in ("sn", "wellhead", "viv", "cost"))
+    endurance = wellhead_fatigue.sn_cycles_to_failure(
+        wh["range_psi"], wh["A_psi_power_m_cycles"], wh["m"]
+    )
+    length = TrackedQuantity(
+        WORKED_INPUTS["units"]["length_mm"], "mm", source="synthetic input"
+    )
+    return {
+        "scr_cycles": scr_fatigue.scr_sn_fatigue_life(
+            sn["amplitude_MPa"], sn["A_MPa_power_m_cycles"], sn["m"]
+        ),
+        "wellhead_cycles": endurance,
+        "wellhead_years": wellhead_fatigue.fatigue_life_years(
+            endurance, wh["cycles_per_year"]
+        ),
+        "reduced_velocity": riser_viv.reduced_velocity(
+            viv["velocity_m_per_s"], viv["frequency_Hz"], viv["diameter_m"]
+        ),
+        "npv": lifecycle_cost.net_present_value(cost["costs"], cost["rate"]),
+        "levelized_cost": lifecycle_cost.levelized_cost(
+            cost["costs"], cost["outputs"], cost["rate"]
+        ),
+        # NIST SP 811 (2008), section 4.3, table 5: milli is the SI prefix.
+        "metres": float(length.to("m").magnitude),
+    }
+
+
 def build(out, no_caveats=False):
     evidence = provenance()
     if no_caveats:
@@ -665,13 +712,24 @@ def build(out, no_caveats=False):
         )
         + "</ul>"
     )
+    answers = calculation_examples()
     pages["index"] = Page(
         "Library demonstration gallery",
-        {"data_basis": "synthetic inputs only"},
-        {"pages": list(pages)},
+        {"data_basis": "synthetic inputs only", "worked_example": WORKED_INPUTS},
+        {"pages": list(pages), "worked_example": answers},
         COMMON_CAVEATS,
-        [run_workflow],
-        links,
+        [
+            run_workflow,
+            scr_fatigue.scr_sn_fatigue_life,
+            wellhead_fatigue.sn_cycles_to_failure,
+            wellhead_fatigue.fatigue_life_years,
+            riser_viv.reduced_velocity,
+            lifecycle_cost.net_present_value,
+            lifecycle_cost.levelized_cost,
+            TrackedQuantity.to,
+        ],
+        links + f'<p>SI prefix source: <a href="{SI_SOURCE}">'
+        "NIST SP 811 (2008), section 4.3, table 5</a>.</p>",
         "Library demonstration on synthetic inputs. Follow each page for its input echo, "
         "library implementation, method, results and limitations.",
     )
@@ -681,6 +739,12 @@ def build(out, no_caveats=False):
     for name, html in rendered.items():
         with (out / f"{name}.html").open("w", encoding="utf-8", newline="\n") as output:
             output.write(html)
+    for filename, data in (
+        ("answers.json", answers),
+        ("workflow.json", pages["workflow_envelope"].results),
+    ):
+        with (out / filename).open("w", encoding="utf-8", newline="\n") as output:
+            output.write(json_text(data) + "\n")
     print(f"Built {len(rendered)} self-contained gallery pages")
 
 

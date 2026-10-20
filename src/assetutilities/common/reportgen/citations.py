@@ -4,6 +4,7 @@ Field names and rendering follow issue #79 and the calc-citation contract.
 These helpers validate document bindings, not the cited engineering basis.
 """
 
+import copy
 from typing import Any
 
 from assetutilities.workflow_api import envelope
@@ -115,3 +116,55 @@ def build_provenance_section(config: dict) -> Section:
             ["Generated (UTC)", envelope.utc_now_iso()],
         ],
     )
+
+
+def bind_structured_report(report):
+    """Bind structured Word/PDF blocks without changing revision metadata."""
+    report = copy.deepcopy(report)
+    references = parse_references(report)
+    groups = (report.get("sections", []), report.get("appendices", []))
+    if any(not isinstance(group, list) for group in groups):
+        return report  # Preserve layout errors for the layout validator.
+    for section in groups[0] + groups[1]:
+        if not isinstance(section, dict):
+            continue  # The layout validator reports malformed sections.
+        subs = section.get("subsections", [])
+        if not isinstance(subs, list):
+            continue
+        for item in [section, *subs]:
+            if isinstance(item, dict) and isinstance(item.get("blocks"), list):
+                item["blocks"] = [
+                    render_citation(block, references)
+                    if isinstance(block, dict) and block.get("type") == "citation"
+                    else block
+                    for block in item["blocks"]
+                ]
+    if references:
+        section = next(
+            (
+                s
+                for s in report.get("sections", [])
+                if isinstance(s, dict) and s.get("name") == "References"
+            ),
+            None,
+        )
+        if section is not None and isinstance(section.get("blocks"), list):
+            section["blocks"].extend(
+                [
+                    {
+                        "type": "table",
+                        "caption": "References used",
+                        "columns": ["Code", "Publisher", "Revision"],
+                        "rows": [
+                            [
+                                r["code_id"],
+                                r.get("publisher", "Not supplied"),
+                                r["revision"],
+                            ]
+                            for r in references
+                        ],
+                    },
+                    DISCLOSURE_TEXT,
+                ]
+            )
+    return report
