@@ -42,7 +42,7 @@ def test_invocation_required_exact_and_input_only():
 
 def test_base_required_fields_present():
     rows = _load()["workflows"]
-    assert len(rows) == 14  # Nine existing plus five offline workflows (issue #91).
+    assert len(rows) == 15
     for row in rows:
         for field in BASE_REQUIRED_FIELDS:
             assert field in row, f"row {row.get('id')} missing {field}"
