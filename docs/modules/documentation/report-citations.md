@@ -43,24 +43,26 @@ sections_L1:
   - name: Method
     paragraphs:
       - [{type: citation, code_id: DNV-OS-E301,
-          section: example-clause, page: example-page}]
+          section: example-clause, page: 2}]
 ```
 
 The top-level configuration block is the template's frontmatter binding.
 `code_id` is the wiki slug/join key, not a URL or local path. Each reference
-requires nonempty string `code_id` and `revision`. Optional `publisher`, `title`
-and `source_sibling` must be nonempty strings when supplied; `source_sibling`
+requires nonempty string `code_id` and `revision`. An omitted or blank
+`publisher` renders as `Not supplied`. Optional `title`
+and `source_sibling` must be nonempty strings when supplied. `source_sibling`
 defaults to `generic`. It is retained for contract alignment but is not rendered
 or used to access a private repository. Bind only one revision per identifier in
 one document; duplicate identifiers and unbound citations raise `ValueError`. Identifiers
 with surrounding whitespace are rejected. Rendered reference fields and citation
-locators must be single-line values. Locators accept strings or integers, with
-booleans and other types rejected. Citation paragraphs require a default writer;
+locators must be single-line values. A supplied section must be a nonblank string
+or an integer. A supplied page must be a positive integer or a string of decimal
+digits representing one. Both fields reject booleans. Citation paragraphs require a default writer;
 a configured custom or unknown writer raises `ValueError` before output is created.
 
 Citation paragraphs have `type: citation`, `code_id`, and optional `section` and
 `page` locators. The example renders as
-`[DNV-OS-E301 example-revision §example-clause p.example-page]`. Missing locators
+`[DNV-OS-E301 example-revision §example-clause p.2]`. Missing locators
 are omitted. These are inline citation labels, not linked footnote objects.
 No section or page is inferred. Reference identifiers and locators are author
 inputs; their existence, correctness and source access are not validated here.
@@ -84,9 +86,9 @@ Provenance uses `workflow_api.envelope.code_version`, `input_hash` and
 `utc_now_iso`. It records Package version, Git SHA, Input sha256 and Generated
 (UTC), with `unavailable` for missing version information. It never renders
 configuration paths. Callers remain responsible for paths or sensitive content
-they put into report text and metadata. The shared hash excludes its documented
-volatile keys; other configuration fields, including supplied paths, affect the
-hash without being printed. A hash is provenance, not source validation.
+they put into report text and metadata. The report input hash excludes the
+`important_paths` output-location mapping and the shared helper's volatile keys.
+Other configuration fields affect the hash.
 
 | References declared | `provenance` option | Provenance appended |
 |---|---|---|

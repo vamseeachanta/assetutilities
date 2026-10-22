@@ -100,16 +100,30 @@ class AssetScanner(HTMLParser):
     """Allow navigation links, but require all rendering assets to be inline."""
 
     def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        for key in ("src", "href", "srcset", "data", "poster", "xlink:href"):
-            value = attrs.get(key, "").strip()
-            if tag == "a" and key == "href":
-                continue
-            if value and not value.startswith(("data:", "#")):
-                raise ValueError("Gallery contains a non-inline rendering dependency")
         if tag in {"iframe", "object", "embed", "base"}:
             raise ValueError("Gallery contains an unsupported embedded resource")
-        self.check_css(attrs.get("style", ""))
+        # HTMLParser retains duplicate attributes. Check each occurrence.
+        for key, raw_value in attrs:
+            value = (raw_value or "").strip()
+            if tag == "meta" and key == "http-equiv" and value.lower() == "refresh":
+                raise ValueError("Gallery contains a redirect")
+            if key == "style":
+                self.check_css(value)
+            if not value or key not in {
+                "src", "href", "srcset", "data", "poster", "xlink:href"
+            }:
+                continue
+            if tag == "a" and key == "href":
+                continue
+            if (tag, key) == ("img", "src") and value.startswith("data:image/png;base64,"):
+                continue
+            if (
+                key in {"href", "xlink:href"}
+                and tag not in {"script", "link", "img", "source", "video", "audio"}
+                and value.startswith("#")
+            ):
+                continue
+            raise ValueError("Gallery contains a non-inline rendering dependency")
         if tag == "style":
             self.in_style = True
 
@@ -123,7 +137,7 @@ class AssetScanner(HTMLParser):
 
     @staticmethod
     def check_css(text):
-        if re.search(r"@import|url\s*\(", text, re.IGNORECASE):
+        if re.search(r"@import|url\s*\(|\\|/\*", text, re.IGNORECASE):
             raise ValueError("Gallery CSS must not load resources")
 
 

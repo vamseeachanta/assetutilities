@@ -33,7 +33,10 @@ def parse_references(config: dict) -> list[dict]:
             value = entry.get(key)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{label} requires nonempty string {key}")
-        for key in ("publisher", "title", "source_sibling"):
+        publisher = entry.get("publisher", "")
+        if not isinstance(publisher, str):
+            raise ValueError(f"{label} requires text for publisher")
+        for key in ("title", "source_sibling"):
             if key in entry and (
                 not isinstance(entry[key], str) or not entry[key].strip()
             ):
@@ -48,7 +51,11 @@ def parse_references(config: dict) -> list[dict]:
             raise ValueError(f"Duplicate code_id in {label}")
         seen.add(entry["code_id"])
         parsed.append(
-            {**entry, "source_sibling": entry.get("source_sibling", "generic")}
+            {
+                **entry,
+                "publisher": publisher if publisher.strip() else "Not supplied",
+                "source_sibling": entry.get("source_sibling", "generic"),
+            }
         )
     return parsed
 
@@ -61,13 +68,20 @@ def render_citation(para: dict, references: list[dict]) -> str:
         raise ValueError("Unbound citation code_id; declare it in references")
     parts = [code_id, reference["revision"]]
     for key, prefix in (("section", "§"), ("page", "p.")):
-        value = para.get(key)
-        if value is not None and value != "":
-            if isinstance(value, bool) or not isinstance(value, (str, int)):
-                raise ValueError(f"Citation {key} must be text or an integer")
-            if isinstance(value, str) and value.splitlines() != [value]:
-                raise ValueError(f"Citation {key} must be single-line")
-            parts.append(f"{prefix}{value}")
+        if key not in para:
+            continue
+        value = para[key]
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            raise ValueError(f"Citation {key} must be text or an integer")
+        text = str(value)
+        if text and text.splitlines() != [text]:
+            raise ValueError(f"Citation {key} must be single-line")
+        text = text.strip()
+        if not text:
+            raise ValueError(f"Citation {key} must not be blank")
+        if key == "page" and (not text.isdecimal() or int(text) <= 0):
+            raise ValueError("Citation page must be a positive integer")
+        parts.append(f"{prefix}{text}")
     return "[" + " ".join(parts) + "]"
 
 
@@ -93,7 +107,10 @@ def build_references_section(references: list[dict]) -> Section:
     return _table_section(
         "References",
         ["Code", "Publisher", "Revision"],
-        [[r["code_id"], r.get("publisher", ""), r["revision"]] for r in references],
+        [
+            [r["code_id"], r.get("publisher", "Not supplied"), r["revision"]]
+            for r in references
+        ],
     )
 
 
@@ -106,13 +123,14 @@ def build_disclosure_section() -> Section:
 def build_provenance_section(config: dict) -> Section:
     """Consume the shared provenance contract without exposing input paths."""
     version = envelope.code_version("assetutilities")
+    inputs = {k: v for k, v in config.items() if k != "important_paths"}
     return _table_section(
         "Provenance",
         ["Field", "Value"],
         [
             ["Package version", version["package_version"] or "unavailable"],
             ["Git SHA", version["git_sha"] or "unavailable"],
-            ["Input sha256", envelope.input_hash(config)],
+            ["Input sha256", envelope.input_hash(inputs)],
             ["Generated (UTC)", envelope.utc_now_iso()],
         ],
     )
@@ -158,7 +176,7 @@ def bind_structured_report(report):
                         "rows": [
                             [
                                 r["code_id"],
-                                r.get("publisher", "Not supplied"),
+                                r["publisher"],
                                 r["revision"],
                             ]
                             for r in references
