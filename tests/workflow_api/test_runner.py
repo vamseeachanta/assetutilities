@@ -301,7 +301,9 @@ def test_extract_result_rejects_reparse_points(
     monkeypatch.setattr(Path, "lstat", lstat)
     if not target_exists:
         monkeypatch.setattr(
-            Path, "exists", lambda path: False if path == reparse else original_exists(path)
+            Path,
+            "exists",
+            lambda path: False if path == reparse else original_exists(path),
         )
     with pytest.raises(ValueError, match="link"):
         extract_result({}, ResultLocator(), str(tmp_path))

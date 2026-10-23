@@ -176,7 +176,7 @@ def test_complete_self_contained_gallery(built, gallery):
         '<div style="background:u\\72l(image.png)"></div>',
         '<div style="background:u/**/rl(image.png)"></div>',
         '<style>@im\\70ort "theme.css";</style>',
-        '<style>body{background:u/**/rl(image.png)}</style>',
+        "<style>body{background:u/**/rl(image.png)}</style>",
     ],
 )
 def test_external_dependencies_rejected(gallery, html):
@@ -210,7 +210,9 @@ def test_external_dependencies_rejected(gallery, html):
 @pytest.mark.parametrize("attribute", ["href", "xlink:href"])
 def test_svg_external_resources_fail_closed(gallery, tag, attribute):
     with pytest.raises(ValueError):
-        gallery.check_self_contained(f'<svg><{tag} {attribute}="resource.svg#shape"/></svg>')
+        gallery.check_self_contained(
+            f'<svg><{tag} {attribute}="resource.svg#shape"/></svg>'
+        )
 
 
 @pytest.mark.parametrize(
@@ -234,7 +236,7 @@ def test_svg_resource_attribute_normalization(gallery, html):
         '<nav><a href="index.html">Gallery</a><a href="#answer">Answer</a></nav>',
         '<svg><use href="#shape"/><image xlink:href="#image"/></svg>',
         '<svg><a href="references.html">References</a></svg>',
-        '<div style>Text</div><meta http-equiv>',
+        "<div style>Text</div><meta http-equiv>",
     ],
 )
 def test_self_contained_resources_and_navigation_allowed(gallery, html):

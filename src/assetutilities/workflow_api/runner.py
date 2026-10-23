@@ -278,7 +278,9 @@ def run_workflow(
         else:
             cfg = copy.deepcopy(cfg)
             row = lookup_row_for_cfg(cfg)
-            locator = ResultLocator.from_row(row) if row else ResultLocator.default_for(cfg)
+            locator = (
+                ResultLocator.from_row(row) if row else ResultLocator.default_for(cfg)
+            )
 
         ihash = input_hash(cfg)
         payload, warns, rhash = _run_once(cfg, locator)
