@@ -33,10 +33,6 @@ references:
   - code_id: OCIMF-MEG4
     publisher: OCIMF
     revision: "2018"
-  - code_id: NIST-SP-811
-    publisher: NIST
-    revision: "2008"
-    source_sibling: generic
 
 sections_L1:
   - name: "Overview"
@@ -51,18 +47,16 @@ sections_L1:
 
   - name: "Inputs and method"
     paragraphs:
-      - ["Each citation uses the edition declared in references. The SI example converts a synthetic length of 1000 mm to metres using the milli prefix."]
+      - ["Inputs: two declared standard identifiers and their revisions. Method: look up each citation identifier in references and render its bound revision. This is a formatting example; no engineering calculation is performed."]
 
   - name: "Results"
     paragraphs:
       - [{ "type": "citation", "code_id": "DNVGL-OS-E301" }]
       - [{ "type": "citation", "code_id": "OCIMF-MEG4" }]
-      - ["Both mooring identifiers bind to the declared revisions."]
+      - ["Answer: both citation identifiers bind to the declared revisions. No clause or page is asserted without a checked source."]
       - ["A markdown table can be embedded directly:"]
       - [{ "type": "markdown_table",
             "content": "| metric | value |\n|---|---|\n| count | 42 |\n| status | green |" }]
-      - ["Synthetic input: 1000 mm. Method: convert the SI prefix. Answer: 1.0 m."]
-      - [{type: citation, code_id: NIST-SP-811, section: "4.3, table 5"}]
 
   - name: "Appendix"
     sections_L2:

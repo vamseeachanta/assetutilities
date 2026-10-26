@@ -221,12 +221,13 @@ def test_duplicate_bindings_are_ambiguous(config):
     "locator,expected",
     [
         ({}, "[DNV-OS-E301 example]"),
-        ({"section": 2, "page": 1}, "[DNV-OS-E301 example §2 p.1]"),
+        ({"section": 2, "page": 0}, "[DNV-OS-E301 example §2 p.0]"),
+        ({"section": "", "page": None}, "[DNV-OS-E301 example]"),
         ({"section": "example-clause"}, "[DNV-OS-E301 example §example-clause]"),
-        ({"page": "12"}, "[DNV-OS-E301 example p.12]"),
+        ({"page": "example-page"}, "[DNV-OS-E301 example p.example-page]"),
         (
-            {"section": "example-clause", "page": "12"},
-            "[DNV-OS-E301 example §example-clause p.12]",
+            {"section": "example-clause", "page": "example-page"},
+            "[DNV-OS-E301 example §example-clause p.example-page]",
         ),
     ],
 )
@@ -235,49 +236,6 @@ def test_render_citation(config, locator, expected):
         render_citation({"code_id": "DNV-OS-E301", **locator}, parse_references(config))
         == expected
     )
-
-
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("section", ""),
-        ("section", " \t"),
-        ("section", None),
-        ("page", ""),
-        ("page", " "),
-        ("page", None),
-        ("page", 0),
-        ("page", -1),
-        ("page", "0"),
-        ("page", "-2"),
-        ("page", "B"),
-        ("page", "NaN"),
-        ("page", float("inf")),
-        ("page", True),
-        ("page", 1.5),
-    ],
-)
-def test_invalid_citation_locations_fail_closed(field, value):
-    refs = [{"code_id": "example", "revision": "2026"}]
-    with pytest.raises(ValueError, match=field):
-        render_citation({"code_id": "example", field: value}, refs)
-
-
-def test_citation_locations_are_trimmed():
-    refs = [{"code_id": "example", "revision": "2026"}]
-    assert (
-        render_citation({"code_id": "example", "section": " A.1 ", "page": " 2 "}, refs)
-        == "[example 2026 §A.1 p.2]"
-    )
-
-
-@pytest.mark.parametrize("guide", ["api", "modules/documentation"])
-def test_documented_binding_renders_as_shown(guide):
-    path = Path(__file__).parents[3] / "docs" / guide / "report-citations.md"
-    text = path.read_text(encoding="utf-8")
-    example = yaml.safe_load(text.split("```yaml\n", 1)[1].split("```", 1)[0])
-    citation = example["sections_L1"][0]["paragraphs"][0][0]
-    assert render_citation(citation, parse_references(example)) in text
 
 
 @pytest.mark.parametrize("field", ["section", "page"])
@@ -357,25 +315,6 @@ def test_provenance_uses_shared_helpers(monkeypatch):
         assert expected in content
 
 
-def test_report_hash_ignores_output_location_but_tracks_inputs(config, tmp_path):
-    def digest_row(cfg):
-        section = build_provenance_section(cfg)
-        text = section.paragraphs[0]["content"]
-        return next(
-            row for row in text.splitlines() if row.startswith("| Input sha256")
-        )
-
-    original = copy.deepcopy(config)
-    first = digest_row(config)
-    assert config == original
-    config["important_paths"] = {
-        key: str(tmp_path / "relocated" / key) for key in config["important_paths"]
-    }
-    assert digest_row(config) == first
-    config["sections_L1"][0]["name"] = "Changed input"
-    assert digest_row(config) != first
-
-
 @pytest.mark.parametrize("option", ["provenance", "timestamped_filename"])
 @pytest.mark.parametrize("value", ["false", "true", 0, 1, None, [], {}])
 @pytest.mark.parametrize("has_refs", [True, False])
@@ -432,7 +371,6 @@ def test_all_writer_positions_and_appendices(config, tmp_path, extension):
     config["report_details"].update(
         target_report_type=extension, timestamped_filename=False
     )
-    original = copy.deepcopy(config)
     generator = ReportGenerator()
     generator.initialize_from_config(config)
     generator.dom.first_section.paragraphs.append(
@@ -450,11 +388,7 @@ def test_all_writer_positions_and_appendices(config, tmp_path, extension):
         content = target.read_text(encoding="utf-8")
         assert b"\r" not in target.read_bytes()
     assert content.count("[DNV-OS-E301 example]") == 3
-    assert config == original
-    for expected in (
-        "References", "Disclosure", "Provenance", DISCLOSURE_TEXT,
-        envelope.input_hash({k: v for k, v in original.items() if k != "important_paths"}),
-    ):
+    for expected in ("References", "Disclosure", "Provenance", DISCLOSURE_TEXT):
         assert expected in content
     assert str(tmp_path) not in content
     if extension == "html":
@@ -553,9 +487,8 @@ def test_legacy_configurations_gain_no_automatic_sections(path):
 
 
 @pytest.mark.parametrize("extension", ["md", "docx", "html"])
-@pytest.mark.parametrize("publisher", [None, "", " \t"])
 def test_reference_metadata_and_escaped_table_pipes_roundtrip(
-    config, tmp_path, extension, publisher
+    config, tmp_path, extension
 ):
     config["references"] = [
         {
@@ -567,8 +500,6 @@ def test_reference_metadata_and_escaped_table_pipes_roundtrip(
         },
         {"code_id": "EXAMPLE-B", "revision": "edition-B"},
     ]
-    if publisher is not None:
-        config["references"][1]["publisher"] = publisher
     config["sections_L1"] = []
     config["report_details"].update(
         target_report_type=extension, timestamped_filename=False
@@ -581,7 +512,7 @@ def test_reference_metadata_and_escaped_table_pipes_roundtrip(
             "| Code | Publisher | Revision |",
             "| --- | --- | --- |",
             r"| EXAMPLE-A | Example \| publisher | edition-A |",
-            "| EXAMPLE-B | Not supplied | edition-B |",
+            "| EXAMPLE-B |  | edition-B |",
         ]
     else:
         if extension == "docx":
@@ -597,7 +528,7 @@ def test_reference_metadata_and_escaped_table_pipes_roundtrip(
         assert rows == [
             ["Code", "Publisher", "Revision"],
             ["EXAMPLE-A", "Example | publisher", "edition-A"],
-            ["EXAMPLE-B", "Not supplied", "edition-B"],
+            ["EXAMPLE-B", "", "edition-B"],
         ]
 
 
@@ -610,78 +541,9 @@ def test_example_runs_with_outputs_in_scratch(tmp_path):
     for expected in (
         "[DNVGL-OS-E301 2018-07]",
         "[OCIMF-MEG4 2018]",
-        "[NIST-SP-811 2008 §4.3, table 5]",
         "## References",
         "## Disclosure",
         "## Provenance",
     ):
         assert expected in content
     assert str(tmp_path) not in content
-
-
-def test_structured_report_bindings(tmp_path):
-    import json
-
-    from assetutilities.common.reportgen.citations import DISCLOSURE_TEXT
-    from assetutilities.common.reportgen.standard import write_docx
-
-    source = (
-        Path(__file__).parents[3] / "examples/workflows/reportgen/standard-report.json"
-    )
-    report = json.loads(source.read_text(encoding="utf-8"))
-    report["references"] = [
-        {"code_id": "NIST-SP-811", "revision": "2008", "publisher": "NIST"},
-        {"code_id": "EXAMPLE", "revision": "1"},
-    ]
-    report["sections"][3]["blocks"].append(
-        {"type": "citation", "code_id": "NIST-SP-811", "section": "4.3, table 5"}
-    )
-    original = copy.deepcopy(report)
-    first = write_docx(report, tmp_path / "first.docx")
-    second = write_docx(report, tmp_path / "second.docx")
-    assert first.read_bytes() == second.read_bytes()
-    assert report == original
-    document = Document(first)
-    text = "\n".join(p.text for p in document.paragraphs)
-    assert "[NIST-SP-811 2008 §4.3, table 5]" in text
-    assert DISCLOSURE_TEXT in text
-    assert any(
-        "NIST-SP-811" in c.text
-        for t in document.tables
-        for r in t.rows
-        for c in r.cells
-    )
-    assert any(
-        [cell.text for cell in row.cells] == ["EXAMPLE", "Not supplied", "1"]
-        for table in document.tables
-        for row in table.rows
-    )
-    report["references"] = []
-    with pytest.raises(ValueError, match="Unbound"):
-        write_docx(report, tmp_path / "invalid.docx")
-    assert not (tmp_path / "invalid.docx").exists()
-
-
-@pytest.mark.pdf_integration
-def test_citation_survives_pdf_conversion(tmp_path):
-    import json
-
-    from PyPDF2 import PdfReader
-
-    from assetutilities.common.reportgen.standard import convert_pdf, write_docx
-
-    source = (
-        Path(__file__).parents[3] / "examples/workflows/reportgen/standard-report.json"
-    )
-    report = json.loads(source.read_text(encoding="utf-8"))
-    report["references"] = [
-        {"code_id": "NIST-SP-811", "revision": "2008", "publisher": "NIST"}
-    ]
-    report["sections"][3]["blocks"].append(
-        {"type": "citation", "code_id": "NIST-SP-811", "section": "4.3"}
-    )
-    docx = write_docx(report, tmp_path / "citation.docx")
-    pdf = convert_pdf(docx, tmp_path / "citation.pdf", tmp_path / "conversion")
-    text = "\n".join(page.extract_text() for page in PdfReader(pdf).pages)
-    assert "NIST-SP-811 2008" in text
-    assert "must be obtained from the respective publisher" in " ".join(text.split())

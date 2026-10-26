@@ -2,7 +2,6 @@
 Document Object Model (DOM) for report generation.
 """
 
-import copy
 import threading
 from typing import Any, ClassVar, Dict, List, Optional, Union
 
@@ -107,8 +106,8 @@ class DocumentDOM:
         self.references = parse_references(config)
         self.sections = []
         self.current_section = None
-        self.report_details = copy.deepcopy(config.get("report_details", {}))
-        self.important_paths = copy.deepcopy(config.get("important_paths", {}))
+        self.report_details = dict(config.get("report_details", {}))
+        self.important_paths = config.get("important_paths", {})
 
         # Set default target_report_type if not in config
         if "target_report_type" in config:
@@ -123,7 +122,7 @@ class DocumentDOM:
 
         # Process all document sections
         if "sections_L1" in config:
-            self._process_sections(copy.deepcopy(config["sections_L1"]))
+            self._process_sections(config["sections_L1"])
 
         # Validate before a writer creates output, including nested citations.
         for section in [self.first_section, *self.sections]:
