@@ -7,11 +7,15 @@ Only the two named source workbooks are supported. No workbook is saved.
 import argparse
 import hashlib
 import json
+import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Optional
+from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.formula.tokenizer import Tokenizer
+from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 
@@ -109,19 +113,184 @@ def extract_workbook(path: Path) -> Dict[str, Dict[str, Any]]:
         cached.close()
 
 
+def xml_formula_caches(path: Path) -> list:
+    """Inspect raw XML: an empty numeric v is not a cached empty string.
+
+    Return sheets in workbook order, without exposing their source names.
+    Values are taken from openpyxl separately; XML establishes cache presence.
+    """
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(path) as archive:
+        book = ET.fromstring(archive.read("xl/workbook.xml"))
+        rels = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        targets = {rel.attrib["Id"]: rel.attrib["Target"] for rel in rels}
+        sheets = []
+        for sheet in book.findall("s:sheets/s:sheet", ns):
+            target = targets[sheet.attrib[
+                "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+            ]]
+            member = target.lstrip("/") if target.startswith("/") else "xl/" + target
+            root = ET.fromstring(archive.read(member))
+            states = {}
+            for cell in root.findall(".//s:c", ns):
+                if cell.find("s:f", ns) is None:
+                    continue
+                value = cell.find("s:v", ns)
+                if value is None:
+                    state = "absent_v"
+                elif cell.get("t") == "e":
+                    state = "error_value"
+                elif cell.get("t") == "str":
+                    state = "string_value" if value.text else "empty_string"
+                elif value.text is None:
+                    state = "empty_v"
+                else:
+                    state = "numeric_value"
+                states[cell.attrib["r"]] = state
+            sheets.append(states)
+        return sheets
+
+
+def expand_formulas(pattern: dict) -> list:
+    """Losslessly expand the stored row pattern and isolated formula cells."""
+    records = [dict(cell=cell, formula=text, **({"array_ref": ref} if ref else {}))
+               for cell, text, ref in pattern["single_cells"]]
+    first, last = pattern["table_rows"]
+    for row in range(first, last + 1):
+        for column, text in pattern["table_columns"]:
+            address = f"{column}{row}"
+            records.append({"cell": address, "formula": Translator(
+                text, origin=f"{column}{first}",
+            ).translate_formula(address)})
+    return sorted(records, key=lambda x: (
+        range_boundaries(x["cell"])[1], range_boundaries(x["cell"])[0],
+    ))
+
+
+def normalized_records(records: list, raw_sheet: str) -> list:
+    return [{key: value.replace(raw_sheet + "!", "RAW!") if key == "formula" else value
+             for key, value in record.items() if key in {"cell", "formula", "array_ref"}}
+            for record in records]
+
+
+def extract_report_fixture(path: Path) -> dict:
+    """One formula pattern, shared constants/blanks, and only used row inputs.
+
+    Sheet context is anonymized. Filename text is reduced to the two exact
+    four-character fields the formulas read. No source filename/path is saved.
+    Assert reconstruction against every source formula before publishing.
+    """
+    extracted = extract_workbook(path)
+    xml_sheets = [states for states in xml_formula_caches(path) if states]
+    payload = {"schema_version": 2, "raw_columns": ["B", "F", *"IJKLMNOPQRSTUVWX"],
+               "raw_rows": [2, 57], "reports": []}
+    for index, ((sheet, source), states) in enumerate(zip(extracted.items(), xml_sheets), 1):
+        raw_sheet = sheet.removesuffix("_rpt")
+        records = normalized_records(source["formulas"], raw_sheet)
+        if index == 1:
+            pattern = {
+                "normalized_formula_sha256": source["normalized_formula_sha256"],
+                "table_rows": [9, 64],
+                "table_columns": [[x["cell"][:-1], x["formula"]] for x in records
+                                  if x["cell"] in {f"{c}9" for c in "BCDEFGHIJKLMNOPQRS"}],
+                "single_cells": [[x["cell"], x["formula"], x.get("array_ref")]
+                                 for x in records if not 9 <= range_boundaries(x["cell"])[1] <= 64],
+            }
+            payload["formula_pattern"] = pattern
+        if expand_formulas(payload["formula_pattern"]) != records:
+            raise ValueError("Source formulas differ from the shared pattern")
+        values = {(x["sheet"], x["cell"]): x["value"] for x in source["inputs"]}
+        constants = {x["cell"]: x["value"] for x in source["inputs"]
+                     if x["sheet"] == sheet and x["cell"] not in {"D2", "F2"}
+                     and not (9 <= range_boundaries(x["cell"])[1] <= 64)}
+        blanks = {x["cell"] for x in source["inputs"] if x["sheet"] == sheet
+                  and 9 <= range_boundaries(x["cell"])[1] <= 64}
+        expected_blanks = {f"{get_column_letter(c)}{r}" for c in range(20, 28)
+                           for r in range(9, 65)}
+        if blanks != expected_blanks or any(values[sheet, cell] is not None for cell in blanks):
+            raise ValueError("Helper cells no longer match the shared blank range")
+        if index == 1:
+            payload["report_constants"] = constants
+            payload["blank_ranges"] = ["T9:AA64"]
+            payload["redacted_cells"] = ["D2"]
+        if constants != payload["report_constants"]:
+            raise ValueError("Report constants differ from the shared inputs")
+        rows = []
+        for row in range(2, 58):
+            filename = values[raw_sheet, f"B{row}"]
+            fields = [filename.split(token, 1)[1][:4] for token in ("Hs", "Tp")]
+            neutral_filename = f"Hs{fields[0]}-Tp{fields[1]}"
+            rows.append([neutral_filename] + [values[raw_sheet, f"{c}{row}"]
+                                              for c in payload["raw_columns"][1:]])
+        caches = {}
+        for item in source["formulas"]:
+            cell = item["cell"]
+            state = states[cell]
+            if state in {"absent_v", "empty_v"}:
+                continue
+            if cell == "B4":
+                raise ValueError("Title cache needs private validation before publication")
+            caches[cell] = "" if state == "empty_string" else item["cached_value"]
+        payload["reports"].append({
+            "sheet": f"report_case{index:02d}",
+            "current_description": values[sheet, "F2"], "rows": rows,
+            "cache_counts": dict(sorted(Counter(states.values()).items())),
+            "cached_values": caches,
+        })
+    if len(payload["reports"]) != 16 or len(xml_sheets) != 16:
+        raise ValueError("Expected sixteen source report sheets")
+    return {key: payload[key] for key in (
+        "schema_version", "formula_pattern", "raw_columns", "raw_rows",
+        "report_constants", "blank_ranges", "redacted_cells", "reports",
+    )}
+
+
+def expand_report(payload: dict, report: dict) -> dict:
+    """Adapter for formula interpretation; the full repeated data stays in RAM."""
+    sheet = report["sheet"]
+    inputs = [{"sheet": sheet, "cell": cell, "value": value}
+              for cell, value in payload["report_constants"].items()]
+    inputs += [{"sheet": sheet, "cell": "F2", "value": report["current_description"]},
+               {"sheet": sheet, "cell": "D2", "value": None, "redacted": True}]
+    for bounds in payload["blank_ranges"]:
+        left, top, right, bottom = range_boundaries(bounds)
+        inputs += [{"sheet": sheet, "cell": f"{get_column_letter(c)}{r}", "value": None}
+                   for r in range(top, bottom + 1) for c in range(left, right + 1)]
+    for row, values in enumerate(report["rows"], payload["raw_rows"][0]):
+        inputs += [{"sheet": "RAW", "cell": f"{column}{row}", "value": value}
+                   for column, value in zip(payload["raw_columns"], values)]
+    return {"formulas": [{**item, "sheet": sheet,
+                          "cached_value": report["cached_values"].get(item["cell"])}
+                         for item in expand_formulas(payload["formula_pattern"])],
+            "inputs": inputs}
+
+
+def write_compact_fixture(path: Path, payload: dict) -> None:
+    """Keep each row/record readable on one line, without repeated key names."""
+    # Lists are rendered on one line unless they contain a nested container.
+    def render(value, level=0):
+        indent = "  " * level
+        if isinstance(value, dict) and value:
+            return "{\n" + ",\n".join(
+                indent + "  " + json.dumps(key) + ": " + render(item, level + 1)
+                for key, item in value.items()
+            ) + "\n" + indent + "}"
+        if isinstance(value, list) and any(isinstance(x, (list, dict)) for x in value):
+            return "[\n" + ",\n".join(indent + "  " + render(x, level + 1) for x in value) + "\n" + indent + "]"
+        return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    path.write_text(render(payload) + "\n")
+
+
 def main(argv: Optional[list] = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, default=Path("tests/modules/excel_utilities"))
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("custom_calculation_polynomial.xlsx", "excel_to_image.xlsx"):
-        fixtures = extract_workbook(args.source_dir / name)
-        for sheet, payload in fixtures.items():
-            stem = "custom_calculation_polynomial" if sheet == "Sheet1" else sheet
-            destination = args.output_dir / f"{stem}.json"
-            destination.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n")
-            print(f"{destination}: {len(payload['formulas'])} formulas, {len(payload['inputs'])} inputs")
+    polynomial = extract_workbook(args.source_dir / "custom_calculation_polynomial.xlsx")["Sheet1"]
+    write_compact_fixture(args.output_dir / "custom_calculation_polynomial.json", polynomial)
+    reports = extract_report_fixture(args.source_dir / "excel_to_image.xlsx")
+    write_compact_fixture(args.output_dir / "bending_reports.json", reports)
 
 
 if __name__ == "__main__":

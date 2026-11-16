@@ -1,62 +1,46 @@
 # Formula coverage
 
-Coverage here means a comparison against an original cached workbook value. Formula-text interpretation is reported separately and does not establish agreement with an Excel calculation. Numeric comparisons use relative tolerance 1e-9 and absolute tolerance 1e-12, without exceptions; text is compared exactly.
+Cache regression and formula interpretation are different evidence. Numeric
+comparisons use relative tolerance 1e-9 and absolute tolerance 1e-12; text uses
+exact equality. No tolerance was relaxed.
 
-| Workbook | Sheet | Formula cells | Cache-tested | Not cache-tested | Reason |
-| --- | --- | ---: | ---: | ---: | --- |
-| custom_calculation_polynomial.xlsx | Sheet1 | 12 | 12 | 0 | All cached results compared |
-| excel_to_image.xlsx | hidden_metadata | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step01_noc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step01_noc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step01_bc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step01_bc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step01_fc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step01_fc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step01_lc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step01_lc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step02_noc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step02_noc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step02_bc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step02_bc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step02_fc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step02_fc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step02_lc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step02_lc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step03_noc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step03_noc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step03_bc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step03_bc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step03_fc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step03_fc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step03_lc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step03_lc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step07_noc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step07_noc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step07_bc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step07_bc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step07_fc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step07_fc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step07_lc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step07_lc_rpt | 1070 | 0 | 1070 | No cached value |
-| excel_to_image.xlsx | bm_step09_noc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step09_bc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step09_lc | 0 | 0 | 0 | No formulas (constants/metadata) |
-| excel_to_image.xlsx | bm_step09_fc | 0 | 0 | 0 | No formulas (constants/metadata) |
+| Source group | Sheets | Formulas per sheet | Cache comparisons | Formula-text comparisons |
+| --- | ---: | ---: | ---: | ---: |
+| Layback summary | 1 | 12 | 12 | Not needed |
+| Dynamics reports, neutral aliases case01 through case16 | 16 | 1,070 | 0 | 17,104 |
+| Hidden metadata and raw inputs | 21 | 0 | 0 | 0 |
 
-Totals: custom_calculation_polynomial.xlsx **12 / 12** cached formulas compared; excel_to_image.xlsx **0 / 17,120**. The report workbook has no cached formula values of any type. No cached-value mismatch was encountered. No tolerance was relaxed.
+The report source has 17,120 empty numeric `<v></v>` elements, one per formula.
+Zero are missing; zero contain numbers, strings, or error values. With default
+numeric cell type, an empty value element is unavailable calculation output,
+not a cached empty string. Every report's compact cache record asserts 1,070
+`empty_v` cells and an empty cached-value map. Tests do not skip this evidence.
+The raw XML scanner distinguishes missing elements, empty numeric elements,
+empty strings, text, numbers and errors independently of openpyxl's data-only
+interpretation. The small summary source has twelve actual caches: all pass.
 
-## Additional report verification
+The fixture stores one row pattern (18 columns, repeated over 56 rows), plus
+62 isolated formulas, once for all reports. Expansion reproduces all 1,070
+formula addresses, texts and array ranges. A fresh source extraction proves
+all 16 normalized sets identical, including the full formula SHA-256:
+`64506bf6cec000cf1c41fa0fbf17b5f9e309212704125433395ad81d80fe3b24`.
+Shared constants and all 448 blank helpers are also verified for each report.
+Only referenced per-report input values are retained; no repeated inventory,
+formula records, per-cell null caches, paths or source sheet names are stored.
 
-All 16 fixture formula sets are equal after replacing the paired raw sheet identifier with RAW. Cell addresses and array-formula ranges are included in the comparison. The normalized formula SHA-256 is `64506bf6cec000cf1c41fa0fbf17b5f9e309212704125433395ad81d80fe3b24`. Each of the 18 table columns also has the same relative formula throughout its 56 rows, checked with openpyxl formula translation.
+The restricted formula interpreter checks G2, B9:S64 and H66:AA68 for every
+report: 1,069 outputs each, 17,104 total. This runs both on public fixtures and
+on original source formulas/inputs in memory, guarding filename sanitization.
+G2 uses neutral sheet context in public fixtures and original context in the
+source comparison. B4 is excluded because its title prefix is identifying;
+neutral title assembly has a separate assertion. Formula interpretation does
+not establish agreement with independently calculated Excel values.
 
-A restricted independent interpreter evaluates extracted formula text and checks 1,069 formula outputs per report (17,104 total), including the sheet-name helper G2. These are formula-consistency checks, not cached-value comparisons. B4 is excluded from this check because its D2 title identifier is redacted; title assembly is tested with neutral caller metadata instead. The API can calculate B4 when a caller supplies the title prefix.
+All tests run without source workbooks except the three read-only source
+comparisons (two report checks and one summary check). Only those tests skip
+when their optional source is absent. In the supplied environment all run.
 
-The 32 report cache tests (16 fixtures and 16 direct-workbook comparisons) explicitly skip because every cache is missing. Separate tests compare each extracted report fixture with a fresh two-pass workbook extraction when the source is present. All direct-workbook tests skip if the source is absent. The polynomial fixture regression remains runnable without the source workbooks.
-
-## Missing-cache record
-
-For every report formula cell, its exact sheet, address and formula are committed in its fixture, and `cached_value` is null. There is no observed cached result against which to report a discrepancy or justify a numeric adjustment. Python outputs can be regenerated with the pure calculation and the fixture adapters in test_bending_report.py. The likely reason is that the source was saved without formula result caches; the file alone cannot establish which application last calculated it.
-
-## Scope and unresolved inputs
-
-Raw sheets and hidden_metadata contain no formulas. Four step09 raw sheets have no paired report, and raw rows 58:60 are outside the report formula references. The chart-helper summary formulas T66:AA68 are implemented and checked against formula text, although their referenced inputs are blank. No formula is excluded because of a macro, an external link, or text concatenation; missing caches and the explicitly redacted title input are the remaining limits.
+Raw rows 58:60 and four raw sheets without reports are outside the formula
+references. No formulas are excluded due to macros, external references or
+text concatenation. Independent report caches, identifying title validation,
+and the Input gaps in [README.md](README.md) remain the limits.

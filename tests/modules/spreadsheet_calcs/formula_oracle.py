@@ -1,4 +1,4 @@
-"""Independent, restricted formula interpreter for sc06 verification only.
+"""Independent, restricted formula interpreter for report verification only.
 
 This evaluates the extracted formula text, not the calculation implementation.
 It supports only the constructs encountered here and never calls eval/exec.

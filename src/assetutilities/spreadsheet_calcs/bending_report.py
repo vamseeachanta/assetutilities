@@ -137,7 +137,7 @@ def reduce_dynamics_row(
 ) -> ReportRow:
     """Compute one repeated report row, without Excel or file access.
 
-    Source: tests/modules/excel_utilities/excel_to_image.xlsx, all bm_step*_rpt
+    Source: tests/modules/excel_utilities/excel_to_image.xlsx, all report
     sheets. No standard or clause is cited in the workbook. Filename parsing
     reproduces INT(LEFT(TEXTAFTER(...,"Tp"),4)) and LEFT(TEXTAFTER(...,"Hs"),4).
     Wave direction is not normalized; current adds one turn only when negative.

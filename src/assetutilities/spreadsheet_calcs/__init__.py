@@ -1,1 +1,1 @@
-"""Pure calculations converted from the two sc06 source workbooks."""
+"""Pure calculations converted from two source workbooks."""
