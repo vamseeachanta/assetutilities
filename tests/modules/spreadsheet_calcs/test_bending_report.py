@@ -25,16 +25,21 @@ REPORTS = COMPACT["reports"]
 SOURCE = Path(__file__).resolve().parents[1] / "excel_utilities" / "excel_to_image.xlsx"
 RELATIVE_TOLERANCE = 1e-9
 ABSOLUTE_TOLERANCE = 1e-12
+TITLE_TEMPLATE = (
+    "{prefix} Umbilical Installation - BM installation - {step}"
+    " - Dynamic Analysis - {current_description}"
+)
 
 
-def calculate_fixture(payload):
+def calculate_fixture(payload, raw_sheet="RAW"):
     sheet = payload["formulas"][0]["sheet"]
     inputs = {(x["sheet"], x["cell"]): x["value"] for x in payload["inputs"]}
     raw_rows = tuple(DynamicsRow(*(
-        inputs["RAW", f"{c}{r}"] for c in ("B", "F", *"IJKLMNOPQRSTUVWX")
-    )) for r in range(2, 58))
+        inputs[raw_sheet, f"{c}{r}"] for c in ("B", "F", *"IJKLMNOPQRSTUVWX")
+    )) for r in sorted(int(cell[1:]) for source, cell in inputs
+                       if source == raw_sheet and cell.startswith("B")))
     criteria = ReportAllowables(*(inputs[sheet, c] for c in ("N3", "O3", "P3", "Q3")))
-    metadata = ReportMetadata(sheet, inputs[sheet, "F2"])
+    metadata = ReportMetadata(sheet, inputs[sheet, "F2"], TITLE_TEMPLATE)
     report = calculate_bending_report(raw_rows, metadata, criteria)
     actual = {"G2": report.step_label, "B4": report.title}
     for row_number, row in enumerate(report.rows, 9):
@@ -44,7 +49,7 @@ def calculate_fixture(payload):
             ("H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA"), values,
         )})
     assert set(actual) == {item["cell"] for item in payload["formulas"]}
-    return actual, raw_rows, metadata
+    return actual, raw_rows, metadata, criteria
 
 
 def assert_equal(actual, expected, context):
@@ -56,6 +61,7 @@ def assert_equal(actual, expected, context):
 
 def test_compact_formula_pattern_is_complete():
     assert len(REPORTS) == 16
+    assert (FIXTURES / "bending_reports.json").stat().st_size < 20_000
     formulas = expand_formulas(COMPACT["formula_pattern"])
     assert len(formulas) == 1070
     normalized = [(x["cell"], x["formula"], x.get("array_ref")) for x in formulas]
@@ -64,15 +70,15 @@ def test_compact_formula_pattern_is_complete():
     assert len(COMPACT["formula_pattern"]["table_columns"]) == 18
     assert len(COMPACT["formula_pattern"]["single_cells"]) == 62
     for report in REPORTS:
-        assert len(report["rows"]) == 56
+        assert 3 <= len(report["rows"]) <= 5
         assert all(len(row) == len(COMPACT["raw_columns"]) == 18 for row in report["rows"])
-        assert len(expand_report(COMPACT, report)["inputs"]) == 1478
+        assert len(expand_report(COMPACT, report)["inputs"]) == 22 + 26 * len(report["rows"])
 
 
 @pytest.mark.parametrize("report", REPORTS, ids=lambda report: report["sheet"])
 def test_report_against_independent_formula_text(report):
     payload = expand_report(COMPACT, report)
-    actual, raw_rows, metadata = calculate_fixture(payload)
+    actual, raw_rows, metadata, criteria = calculate_fixture(payload)
     oracle = FormulaOracle(payload)
     compared = 0
     for item in payload["formulas"]:
@@ -81,46 +87,60 @@ def test_report_against_independent_formula_text(report):
             continue
         assert_equal(actual[item["cell"]], oracle.value(item["cell"]), item)
         compared += 1
-    assert compared == 1069
-    titled = calculate_bending_report(raw_rows, replace(metadata, title_prefix="neutral"))
+    assert compared == 61 + 18 * len(report["rows"])
+    titled = calculate_bending_report(raw_rows, replace(metadata, title_prefix="neutral"), criteria)
     assert titled.title == (
         f"neutral Umbilical Installation - BM installation - {titled.step_label}"
         f" - Dynamic Analysis - {metadata.current_description}"
     )
+    custom = replace(metadata, title_prefix="Example", title_template="{prefix}: {step} ({current_description})")
+    assert calculate_bending_report(raw_rows, custom, criteria).title == (
+        f"Example: {titled.step_label} ({metadata.current_description})"
+    )
 
 
 @pytest.mark.parametrize("report", REPORTS, ids=lambda report: report["sheet"])
-def test_report_cache_evidence_and_available_values(report):
+def test_report_source_cache_evidence(report):
     # These are empty numeric v elements, not cached Excel empty strings.
     assert report["cache_counts"] == {"empty_v": 1070}
     assert report["cached_values"] == {}
-    actual, _, _ = calculate_fixture(expand_report(COMPACT, report))
-    for cell, expected in report["cached_values"].items():
-        assert_equal(actual[cell], expected, (report["sheet"], cell))
 
 
-def test_report_fixture_matches_all_source_formulas_and_inputs():
+def test_full_source_reports_match_shared_pattern_and_formula_results():
     if not SOURCE.is_file():
         pytest.skip("Optional source workbook is absent")
     # Extraction proves all full normalized formula sets equal the stored pattern,
     # including array refs, and validates each shared constant and helper blank.
-    assert extract_report_fixture(SOURCE) == COMPACT
+    extracted = extract_report_fixture(SOURCE)
+    for key in ("formula_pattern", "raw_columns", "raw_rows", "report_constants",
+                "blank_ranges", "redacted_cells"):
+        assert extracted[key] == COMPACT[key]
+    compared = 0
+    for source_report, report in zip(extracted["reports"], REPORTS):
+        for key in ("sheet", "current_description", "cache_counts", "cached_values"):
+            assert source_report[key] == report[key]
+        assert len(source_report["rows"]) == 56
+        payload = expand_report(extracted, source_report)
+        actual, _, _, _ = calculate_fixture(payload)
+        oracle = FormulaOracle(payload)
+        for item in payload["formulas"]:
+            if item["cell"] != "B4":
+                assert_equal(actual[item["cell"]], oracle.value(item["cell"]), item["cell"])
+                compared += 1
+    assert compared == 17104
     states = [sheet for sheet in xml_formula_caches(SOURCE) if sheet]
     assert len(states) == 16
     assert sum(len(sheet) for sheet in states) == 17120
     assert all(set(sheet.values()) == {"empty_v"} for sheet in states)
 
 
-def test_sanitized_inputs_preserve_source_formula_results():
+def test_original_inputs_match_source_formula_results():
     if not SOURCE.is_file():
         pytest.skip("Optional source workbook is absent")
     compared = 0
-    for report, (sheet, source) in zip(REPORTS, extract_workbook(SOURCE).items()):
-        actual, rows, metadata = calculate_fixture(expand_report(COMPACT, report))
-        # CELL(filename) deliberately uses the caller's source context here.
-        actual["G2"] = calculate_bending_report(
-            rows, replace(metadata, sheet_name=sheet),
-        ).step_label
+    for sheet, source in extract_workbook(SOURCE).items():
+        # Use original filenames, full response rows and sheet context in memory.
+        actual, _, _, _ = calculate_fixture(source, raw_sheet=sheet.removesuffix("_rpt"))
         oracle = FormulaOracle(source)
         for item in source["formulas"]:
             if item["cell"] != "B4":
@@ -155,7 +175,7 @@ def test_xml_cache_states_distinguish_missing_empty_text_and_errors(tmp_path):
 
 
 def test_current_direction_and_filename_boundary_behavior():
-    _, rows, _ = calculate_fixture(expand_report(COMPACT, REPORTS[0]))
+    _, rows, _, _ = calculate_fixture(expand_report(COMPACT, REPORTS[0]))
     raw = replace(rows[0], case_filename="Hs1.25-Tp06.9", reference_current_speed_m_per_s=2,
                   current_factor_dimensionless=0.5, reference_current_direction_deg=180)
     positive = reduce_dynamics_row(raw)

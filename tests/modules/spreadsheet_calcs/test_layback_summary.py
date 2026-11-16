@@ -1,11 +1,11 @@
-"""Check every formula cache in custom_calculation_polynomial.xlsx."""
+"""Check layback labels and extrema against every source formula cache."""
 
 import json
 from pathlib import Path
 
 import pytest
 
-from assetutilities.spreadsheet_calcs.polynomial_summary import (
+from assetutilities.spreadsheet_calcs.layback_summary import (
     LaybackSummaryInputs,
     calculate_layback_summary,
 )
@@ -18,7 +18,7 @@ RELATIVE_TOLERANCE = 1e-9
 ABSOLUTE_TOLERANCE = 1e-12
 
 
-def compare_polynomial(payload):
+def compare_layback_summary(payload):
     values = {item["cell"]: item["value"] for item in payload["inputs"]}
     series = [tuple(values.get(f"{column}{r}") for r in range(7, 42)) for column in "GHIJKL"]
     output = calculate_layback_summary(LaybackSummaryInputs(
@@ -44,13 +44,13 @@ def compare_polynomial(payload):
     assert compared == 12
 
 
-def test_polynomial_fixture_caches():
-    compare_polynomial(json.loads((FIXTURES / "custom_calculation_polynomial.json").read_text()))
+def test_layback_summary_fixture_caches():
+    compare_layback_summary(json.loads((FIXTURES / "custom_calculation_polynomial.json").read_text()))
 
 
-def test_polynomial_direct_workbook_caches():
+def test_layback_summary_direct_workbook_caches():
     if not SOURCE.is_file():
         pytest.skip("Optional source workbook is absent")
     payload = extract_workbook(SOURCE)["Sheet1"]
     assert payload == json.loads((FIXTURES / "custom_calculation_polynomial.json").read_text())
-    compare_polynomial(payload)
+    compare_layback_summary(payload)

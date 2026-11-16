@@ -19,7 +19,7 @@ formula text and ranges. Four raw sheets have no report; raw rows 58:60 are
 outside all report references. Both workbooks have zero defined names and
 zero external links. Hidden metadata and unused cells are excluded.
 
-`polynomial_summary.calculate_layback_summary` implements six labels and six
+`layback_summary.calculate_layback_summary` implements six labels and six
 range extrema on Sheet1. The source has no polynomial equation or coefficient
 table despite its filename. Inputs are sparse G7:L41 and blank layback cells
 A7/A13/A19/A25/A31/A37. Only I/J/K have numeric values. Blank range entries are
@@ -45,27 +45,32 @@ of load units in these formulas.
 Summary extrema are independent and can describe different loading conditions.
 T:AA helper columns are blank, producing zero extrema and zero direct-reference
 allowables. Allowables are copied as values, without engineering acceptance
-checks. F1 is labelled an override but no formula uses it. The title takes an
-explicit caller prefix; it is `None` when no prefix is supplied. An explicit
-sheet name supplies the context used by CELL("filename").
+checks. F1 is labelled an override but no formula uses it. Callers supply a
+`ReportMetadata.title_template` with `{prefix}`, `{step}` and
+`{current_description}` fields. The title is `None` when no prefix is supplied.
+An explicit sheet name supplies the context used by CELL("filename").
 
 ## Compact fixtures and publication
 
 `fixtures/bending_reports.json` in the test folder stores one pattern: 18 row
 formulas translated over rows 9:64, plus 62 isolated formulas. Shared constants,
-448 helper blanks (as a range), and the redacted title cell are represented once.
-Every reconstructed report has 1,070 formulas and 1,478 direct input references.
-Per-report records hold 56 rows of the 18 referenced inputs, current description,
-and XML cache evidence. Numeric precision is unchanged. Cached values, when
-present and publishable, have a cell-address map; no repeated null arrays are
-stored. The separate small summary fixture retains its twelve cached results.
+448 source helper blanks (as a range), and the redacted title cell are represented
+once. The original pattern expands to 1,070 formulas and 1,478 input references.
+Each report stores four hand-chosen synthetic rows with round values, positive,
+zero and negative current speeds, and negative directions. Expansion shortens
+the table, extrema ranges and helper blanks to those four rows: 134 formulas
+and 126 input references. The report fixture is under 20 kB and retains no
+original response rows. Its XML cache evidence describes the original source,
+not the synthetic rows. The separate small summary fixture retains its twelve
+cached results.
 
 Source sheet identifiers are replaced by ordinal aliases; raw formula references
-use `RAW`. Filenames retain only the exact Hs/Tp fields read by formulas. Source
-paths, identifying title prefixes, and unused filename fields are omitted.
+use `RAW`. Synthetic filenames contain only the Hs/Tp fields read by formulas.
+Source paths, identifying title prefixes, and unused filename fields are omitted.
 Public sheet context therefore uses neutral aliases. A direct-source test checks
-all non-title formula results again using the original sheet context and original
-filenames in memory. Identifying metadata is never written to fixtures.
+all non-title formula results using the full original response rows, sheet context
+and filenames in memory. Another source test checks the full data after filename
+sanitization. Identifying metadata is never written to fixtures.
 
 The extractor checks every source formula against expansion of the single
 pattern, including array ranges, and verifies shared constants and blanks on
@@ -86,12 +91,13 @@ Tests assert this evidence for every report and inspect the original XML when
 the source is available. A small synthetic XML example guards the distinction
 between absent elements, empty numeric elements, cached empty strings, numeric
 results, text results, and errors. There are no missing-cache skips. An
-independent restricted formula interpreter checks 1,069 outputs per report;
-these are formula-consistency comparisons, not Excel cache regressions. B4 is
-excluded because its identifying input is redacted; neutral title assembly is
+independent restricted formula interpreter checks 133 outputs per synthetic report
+and 1,069 per original report; these are formula-consistency comparisons, not
+Excel cache regressions. B4 is excluded because its identifying input is redacted;
+neutral title assembly is
 tested separately. All twelve summary results are compared with original caches.
 Numeric tolerances remain relative 1e-9 and absolute 1e-12; text equality is exact.
-See [COVERAGE.md](COVERAGE.md).
+See [COVERAGE.md](../../../tests/modules/spreadsheet_calcs/COVERAGE.md).
 
 ## Input gaps
 
@@ -103,8 +109,8 @@ See [COVERAGE.md](COVERAGE.md).
 - Sheet1 G5/I5/J5: tension unit `Te` has no defined force conversion. Keep the
   notation; do not assume a conversion.
 - Every report N3/O3/Q3: labelled allowable values 11.3 m / 6.9 m / 118 kN have
-  no cited design basis. Preserve the `ReportAllowables` defaults as workbook
-  inputs. P3's clearance criterion `>0` also lacks a stated basis.
+  no cited design basis. All four `ReportAllowables` arguments are required
+  caller inputs. P3's clearance criterion `>0` also lacks a stated basis.
 - Every report C9:C64/G9:G64 and L9:M64: the angle literals 360, 90 and 180
   lack a convention reference. Preserve `DirectionConvention` defaults;
   callers must confirm the intended coordinate convention.
@@ -115,17 +121,18 @@ See [COVERAGE.md](COVERAGE.md).
   layspan tension. Preserve `layspan_tension_min_kn` values in kN; the unit
   label conflict remains unresolved.
 - Report D2 is identifying title metadata and is redacted. A caller must supply
-  `ReportMetadata.title_prefix` to reproduce B4 privately; there is no default.
+  `ReportMetadata.title_prefix` and `title_template` to reproduce B4 privately;
+  no title template is assumed.
 - CELL("filename") requires explicit sheet context. Original report caches
   contain empty numeric value elements, so cached-value validation remains
   unavailable for these 17,120 formulas.
 
 ## Test and regeneration commands
 
-Run tests from the repository root using the supplied interpreter:
+Run tests from the repository root:
 
 ```bash
-../.venv/bin/python -m pytest --confcutdir=tests/modules/spreadsheet_calcs tests/modules/spreadsheet_calcs
+python -m pytest --confcutdir=tests/modules/spreadsheet_calcs tests/modules/spreadsheet_calcs
 ```
 
 The plain repository command fails before collection with pytest 9.2.0 because
@@ -136,18 +143,19 @@ hookimpl definition: pytest_ignore_collect(path, config)
 Argument(s) {'path'} are declared in the hookimpl but can not be found in the hookspec
 ```
 
-The exception is `pluggy._manager.PluginValidationError`. The parent hook is
-registered before a child conftest could repair it. Existing repository files
-are outside this revision's permitted edits. `--confcutdir` bypasses that parent
-hook; the repository's pytest.ini still supplies imports, markers, warning
-filters and default options. Clearing addopts is unnecessary in this environment.
+`--confcutdir` bypasses that parent hook; the repository's pytest.ini still
+supplies imports, markers, warning filters and default options.
 The optional source checks skip only when their workbook is absent.
 
-Regenerate the two fixtures from the repository root, without saving a workbook:
+Regenerate the layback fixture from the repository root, without saving a workbook:
 
 ```bash
-../.venv/bin/python tests/modules/spreadsheet_calcs/extract_cached_values.py --output-dir tests/modules/spreadsheet_calcs/fixtures
+python tests/modules/spreadsheet_calcs/extract_cached_values.py --output-dir tests/modules/spreadsheet_calcs/fixtures
 ```
+
+The report fixture's synthetic rows are maintained by hand. This command leaves
+`bending_reports.json` unchanged; full report data is checked only in memory by
+the optional source tests.
 
 ## What remains
 

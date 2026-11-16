@@ -1,4 +1,4 @@
-"""Summaries actually present in custom_calculation_polynomial.xlsx."""
+"""Calculate layback labels and tension, angle and bend-radius extrema."""
 
 from dataclasses import dataclass
 from typing import Optional, Tuple

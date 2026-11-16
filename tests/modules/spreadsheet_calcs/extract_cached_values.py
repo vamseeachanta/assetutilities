@@ -1,7 +1,8 @@
 """Read-only extraction of formulas, caches and direct constant dependencies.
 
-Run from the repository root with --output-dir pointing to the fixture directory.
-Only the two named source workbooks are supported. No workbook is saved.
+The command regenerates only the layback fixture; report rows are synthetic
+and maintained by hand. Only the two named source workbooks are supported.
+No workbook is saved.
 """
 
 import argparse
@@ -151,12 +152,16 @@ def xml_formula_caches(path: Path) -> list:
         return sheets
 
 
-def expand_formulas(pattern: dict) -> list:
-    """Losslessly expand the stored row pattern and isolated formula cells."""
-    records = [dict(cell=cell, formula=text, **({"array_ref": ref} if ref else {}))
-               for cell, text, ref in pattern["single_cells"]]
+def expand_formulas(pattern: dict, row_count: Optional[int] = None) -> list:
+    """Expand the pattern, optionally shortening table and extrema ranges."""
     first, last = pattern["table_rows"]
-    for row in range(first, last + 1):
+    end = last if row_count is None else first + row_count - 1
+    records = []
+    for cell, text, ref in pattern["single_cells"]:
+        if row_count is not None and text.startswith(("=MAX(", "=MIN(")):
+            text = text.replace(f"{last})", f"{end})")
+        records.append(dict(cell=cell, formula=text, **({"array_ref": ref} if ref else {})))
+    for row in range(first, end + 1):
         for column, text in pattern["table_columns"]:
             address = f"{column}{row}"
             records.append({"cell": address, "formula": Translator(
@@ -174,11 +179,11 @@ def normalized_records(records: list, raw_sheet: str) -> list:
 
 
 def extract_report_fixture(path: Path) -> dict:
-    """One formula pattern, shared constants/blanks, and only used row inputs.
+    """Extract full report inputs and formulas for comparisons in memory only.
 
     Sheet context is anonymized. Filename text is reduced to the two exact
-    four-character fields the formulas read. No source filename/path is saved.
-    Assert reconstruction against every source formula before publishing.
+    four-character fields the formulas read. Assert reconstruction against
+    every source formula. These response rows must not be written to fixtures.
     """
     extracted = extract_workbook(path)
     xml_sheets = [states for states in xml_formula_caches(path) if states]
@@ -246,8 +251,10 @@ def extract_report_fixture(path: Path) -> dict:
 
 
 def expand_report(payload: dict, report: dict) -> dict:
-    """Adapter for formula interpretation; the full repeated data stays in RAM."""
+    """Expand synthetic or in-memory source rows for formula interpretation."""
     sheet = report["sheet"]
+    row_count = len(report["rows"])
+    table_end = payload["formula_pattern"]["table_rows"][0] + row_count - 1
     inputs = [{"sheet": sheet, "cell": cell, "value": value}
               for cell, value in payload["report_constants"].items()]
     inputs += [{"sheet": sheet, "cell": "F2", "value": report["current_description"]},
@@ -255,13 +262,13 @@ def expand_report(payload: dict, report: dict) -> dict:
     for bounds in payload["blank_ranges"]:
         left, top, right, bottom = range_boundaries(bounds)
         inputs += [{"sheet": sheet, "cell": f"{get_column_letter(c)}{r}", "value": None}
-                   for r in range(top, bottom + 1) for c in range(left, right + 1)]
+                   for r in range(top, min(bottom, table_end) + 1) for c in range(left, right + 1)]
     for row, values in enumerate(report["rows"], payload["raw_rows"][0]):
         inputs += [{"sheet": "RAW", "cell": f"{column}{row}", "value": value}
                    for column, value in zip(payload["raw_columns"], values)]
     return {"formulas": [{**item, "sheet": sheet,
                           "cached_value": report["cached_values"].get(item["cell"])}
-                         for item in expand_formulas(payload["formula_pattern"])],
+                         for item in expand_formulas(payload["formula_pattern"], row_count)],
             "inputs": inputs}
 
 
@@ -289,8 +296,6 @@ def main(argv: Optional[list] = None) -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     polynomial = extract_workbook(args.source_dir / "custom_calculation_polynomial.xlsx")["Sheet1"]
     write_compact_fixture(args.output_dir / "custom_calculation_polynomial.json", polynomial)
-    reports = extract_report_fixture(args.source_dir / "excel_to_image.xlsx")
-    write_compact_fixture(args.output_dir / "bending_reports.json", reports)
 
 
 if __name__ == "__main__":

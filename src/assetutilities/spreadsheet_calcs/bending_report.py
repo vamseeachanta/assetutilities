@@ -1,4 +1,4 @@
-"""Shared line-dynamics report reduction from excel_to_image.xlsx."""
+"""Reduce line-dynamics responses into bending-report rows and extrema."""
 
 import math
 from dataclasses import dataclass
@@ -23,10 +23,10 @@ class DirectionConvention:
 class ReportAllowables:
     """Workbook-labelled criteria; provenance is not stated in the workbook."""
 
-    moonpool_minimum_bend_radius_m: float = 11.3
-    layspan_minimum_bend_radius_m: float = 6.9
-    moonpool_clearance_criterion_m: str = ">0"
-    tulip_contact_load_kn: float = 118.0
+    moonpool_minimum_bend_radius_m: float
+    layspan_minimum_bend_radius_m: float
+    moonpool_clearance_criterion_m: str
+    tulip_contact_load_kn: float
 
     def summary_values(self) -> Tuple[Scalar, ...]:
         """Allowable row H:AA; blank direct references become numeric zero."""
@@ -70,14 +70,15 @@ class DynamicsRow:
 
 @dataclass(frozen=True)
 class ReportMetadata:
-    """Dimensionless report text; title_prefix is caller-supplied metadata.
+    """Caller-supplied title template and dimensionless report text.
 
-    None omits the identifying title. It is never replaced with an invented
-    source value. The source report sheet name supplies CELL(filename) context.
+    The template receives prefix, step and current_description fields. A None
+    prefix omits the title. The sheet name supplies CELL(filename) context.
     """
 
     sheet_name: str
     current_description: str
+    title_template: str
     title_prefix: Optional[str] = None
 
 
@@ -171,7 +172,7 @@ def reduce_dynamics_row(
 
 def calculate_bending_report(
     raw_rows: Tuple[DynamicsRow, ...], metadata: ReportMetadata,
-    allowables: ReportAllowables = ReportAllowables(),
+    allowables: ReportAllowables,
     convention: DirectionConvention = DirectionConvention(),
 ) -> BendingReport:
     """Apply the one shared row calculation and reduce the response columns.
@@ -185,8 +186,10 @@ def calculate_bending_report(
         raise ValueError("Report sheet name needs an underscore for the step label")
     step = metadata.sheet_name.split("_", 1)[1][:REPORT_STEP_CHARACTERS]
     title = None if metadata.title_prefix is None else (
-        metadata.title_prefix + " Umbilical Installation - BM installation - "
-        + step + " - Dynamic Analysis - " + metadata.current_description
+        metadata.title_template.format(
+            prefix=metadata.title_prefix, step=step,
+            current_description=metadata.current_description,
+        )
     )
     rows = tuple(reduce_dynamics_row(raw, convention) for raw in raw_rows)
     columns = tuple(zip(*(row.response_values() for row in rows)))
