@@ -1,4 +1,4 @@
-# Spreadsheet calculations
+# Line-dynamics report and layback summary calculations
 
 Pure Python reproductions of the formulas in `custom_calculation_polynomial.xlsx`
 and `excel_to_image.xlsx`, with immutable input/output records. Source workbooks
@@ -56,11 +56,11 @@ An explicit sheet name supplies the context used by CELL("filename").
 formulas translated over rows 9:64, plus 62 isolated formulas. Shared constants,
 448 source helper blanks (as a range), and the redacted title cell are represented
 once. The original pattern expands to 1,070 formulas and 1,478 input references.
-Each report stores four hand-chosen synthetic rows with round values, positive,
+All reports share four hand-chosen synthetic rows with round values, positive,
 zero and negative current speeds, and negative directions. Expansion shortens
 the table, extrema ranges and helper blanks to those four rows: 134 formulas
-and 126 input references. The report fixture is under 20 kB and retains no
-original response rows. Its XML cache evidence describes the original source,
+and 126 input references. Both fixtures are under 20 kB. The report fixture retains
+no original response rows. Its XML cache evidence describes the original source,
 not the synthetic rows. The separate small summary fixture retains its twelve
 cached results.
 
@@ -97,7 +97,7 @@ Excel cache regressions. B4 is excluded because its identifying input is redacte
 neutral title assembly is
 tested separately. All twelve summary results are compared with original caches.
 Numeric tolerances remain relative 1e-9 and absolute 1e-12; text equality is exact.
-See [COVERAGE.md](../../../tests/modules/spreadsheet_calcs/COVERAGE.md).
+See [COVERAGE.md](../../../tests/modules/line_dynamics_report/COVERAGE.md).
 
 ## Input gaps
 
@@ -132,7 +132,7 @@ See [COVERAGE.md](../../../tests/modules/spreadsheet_calcs/COVERAGE.md).
 Run tests from the repository root:
 
 ```bash
-python -m pytest --confcutdir=tests/modules/spreadsheet_calcs tests/modules/spreadsheet_calcs
+python -m pytest --confcutdir=tests/modules/line_dynamics_report tests/modules/line_dynamics_report
 ```
 
 The plain repository command fails before collection with pytest 9.2.0 because
@@ -150,7 +150,7 @@ The optional source checks skip only when their workbook is absent.
 Regenerate the layback fixture from the repository root, without saving a workbook:
 
 ```bash
-python tests/modules/spreadsheet_calcs/extract_cached_values.py --output-dir tests/modules/spreadsheet_calcs/fixtures
+python tests/modules/line_dynamics_report/extract_cached_values.py --output-dir tests/modules/line_dynamics_report/fixtures
 ```
 
 The report fixture's synthetic rows are maintained by hand. This command leaves

@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from assetutilities.spreadsheet_calcs.layback_summary import (
+from assetutilities.line_dynamics_report.layback_summary import (
     LaybackSummaryInputs,
     calculate_layback_summary,
 )
-from extract_cached_values import extract_workbook
+from extract_cached_values import compact_layback_fixture, extract_workbook
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -45,12 +45,16 @@ def compare_layback_summary(payload):
 
 
 def test_layback_summary_fixture_caches():
-    compare_layback_summary(json.loads((FIXTURES / "custom_calculation_polynomial.json").read_text()))
+    path = FIXTURES / "custom_calculation_polynomial.json"
+    assert path.stat().st_size < 20_000
+    compare_layback_summary(json.loads(path.read_text()))
 
 
 def test_layback_summary_direct_workbook_caches():
     if not SOURCE.is_file():
         pytest.skip("Optional source workbook is absent")
     payload = extract_workbook(SOURCE)["Sheet1"]
-    assert payload == json.loads((FIXTURES / "custom_calculation_polynomial.json").read_text())
+    assert compact_layback_fixture(payload) == json.loads(
+        (FIXTURES / "custom_calculation_polynomial.json").read_text()
+    )
     compare_layback_summary(payload)

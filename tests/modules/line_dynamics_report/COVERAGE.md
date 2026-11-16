@@ -26,7 +26,7 @@ formula addresses, texts and array ranges. A fresh source extraction proves
 all 16 normalized sets identical, including the full formula SHA-256:
 `64506bf6cec000cf1c41fa0fbf17b5f9e309212704125433395ad81d80fe3b24`.
 Shared constants and all 448 blank helpers are also verified for each report.
-Each public report stores four hand-chosen synthetic rows with round values,
+All public reports share four hand-chosen synthetic rows with round values,
 both current branches and negative directions. Original response rows are never
 written to the report fixture. Expansion shortens table and extrema ranges for
 synthetic inputs while preserving the original pattern for source checks.
@@ -49,4 +49,4 @@ Raw rows 58:60 and four raw sheets without reports are outside the formula
 references. No formulas are excluded due to macros, external references or
 text concatenation. Independent report caches, identifying title validation,
 and the Input gaps in
-[README.md](../../../src/assetutilities/spreadsheet_calcs/README.md) remain the limits.
+[README.md](../../../src/assetutilities/line_dynamics_report/README.md) remain the limits.

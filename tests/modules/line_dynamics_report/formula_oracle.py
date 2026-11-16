@@ -15,6 +15,7 @@ from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 class FormulaOracle:
     def __init__(self, payload):
+        self.workbook_name = payload.get("workbook_name", "excel_to_image.xlsx")
         self.sheet = payload["formulas"][0]["sheet"]
         self.formulas = {(x["sheet"], x["cell"]): x["formula"] for x in payload["formulas"]}
         self.values = {(x["sheet"], x["cell"]): x["value"] for x in payload["inputs"]}
@@ -79,7 +80,7 @@ class FormulaOracle:
                 return (max(numbers) if name == "MAX" else min(numbers)) if numbers else 0
             if name == "CELL":
                 assert args == ["filename"]
-                return "[excel_to_image.xlsx]" + self.sheet
+                return f"[{self.workbook_name}]" + self.sheet
             functions = {
                 "INT": lambda x: math.floor(float(x)),
                 "LEFT": lambda text, count: text[:count],

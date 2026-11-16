@@ -253,7 +253,8 @@ def extract_report_fixture(path: Path) -> dict:
 def expand_report(payload: dict, report: dict) -> dict:
     """Expand synthetic or in-memory source rows for formula interpretation."""
     sheet = report["sheet"]
-    row_count = len(report["rows"])
+    rows = report.get("rows", payload.get("synthetic_rows"))
+    row_count = len(rows)
     table_end = payload["formula_pattern"]["table_rows"][0] + row_count - 1
     inputs = [{"sheet": sheet, "cell": cell, "value": value}
               for cell, value in payload["report_constants"].items()]
@@ -263,18 +264,33 @@ def expand_report(payload: dict, report: dict) -> dict:
         left, top, right, bottom = range_boundaries(bounds)
         inputs += [{"sheet": sheet, "cell": f"{get_column_letter(c)}{r}", "value": None}
                    for r in range(top, min(bottom, table_end) + 1) for c in range(left, right + 1)]
-    for row, values in enumerate(report["rows"], payload["raw_rows"][0]):
+    for row, values in enumerate(rows, payload["raw_rows"][0]):
         inputs += [{"sheet": "RAW", "cell": f"{column}{row}", "value": value}
                    for column, value in zip(payload["raw_columns"], values)]
-    return {"formulas": [{**item, "sheet": sheet,
+    return {"workbook_name": payload.get("workbook_name", "excel_to_image.xlsx"),
+            "formulas": [{**item, "sheet": sheet,
                           "cached_value": report["cached_values"].get(item["cell"])}
                          for item in expand_formulas(payload["formula_pattern"], row_count)],
             "inputs": inputs}
 
 
+def compact_layback_fixture(payload: dict) -> dict:
+    """Store the shared sheet once, preserving every formula, cache and input."""
+    sheet = payload["formulas"][0]["sheet"]
+    compact = {**payload, "sheet": sheet}
+    for key in ("formulas", "inputs"):
+        assert all(record["sheet"] == sheet for record in payload[key])
+        compact[key] = [{k: v for k, v in record.items() if k != "sheet"}
+                        for record in payload[key]]
+    return compact
+
+
 def write_compact_fixture(path: Path, payload: dict) -> None:
     """Keep each row/record readable on one line, without repeated key names."""
-    # Lists are rendered on one line unless they contain a nested container.
+    def compact(value):
+        return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+    # Records inside lists stay on one line, as do scalar rows.
     def render(value, level=0):
         indent = "  " * level
         if isinstance(value, dict) and value:
@@ -283,8 +299,8 @@ def write_compact_fixture(path: Path, payload: dict) -> None:
                 for key, item in value.items()
             ) + "\n" + indent + "}"
         if isinstance(value, list) and any(isinstance(x, (list, dict)) for x in value):
-            return "[\n" + ",\n".join(indent + "  " + render(x, level + 1) for x in value) + "\n" + indent + "]"
-        return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+            return "[\n" + ",\n".join(indent + "  " + compact(x) for x in value) + "\n" + indent + "]"
+        return compact(value)
     path.write_text(render(payload) + "\n")
 
 
@@ -295,7 +311,8 @@ def main(argv: Optional[list] = None) -> None:
     args = parser.parse_args(argv)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     polynomial = extract_workbook(args.source_dir / "custom_calculation_polynomial.xlsx")["Sheet1"]
-    write_compact_fixture(args.output_dir / "custom_calculation_polynomial.json", polynomial)
+    write_compact_fixture(args.output_dir / "custom_calculation_polynomial.json",
+                          compact_layback_fixture(polynomial))
 
 
 if __name__ == "__main__":

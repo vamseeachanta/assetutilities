@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from assetutilities.spreadsheet_calcs.bending_report import (
+from assetutilities.line_dynamics_report.bending_report import (
     DynamicsRow, ReportAllowables, ReportMetadata,
     calculate_bending_report, reduce_dynamics_row,
 )
@@ -69,10 +69,12 @@ def test_compact_formula_pattern_is_complete():
     assert digest == COMPACT["formula_pattern"]["normalized_formula_sha256"]
     assert len(COMPACT["formula_pattern"]["table_columns"]) == 18
     assert len(COMPACT["formula_pattern"]["single_cells"]) == 62
+    rows = COMPACT["synthetic_rows"]
+    assert 3 <= len(rows) <= 5
+    assert all(len(row) == len(COMPACT["raw_columns"]) == 18 for row in rows)
     for report in REPORTS:
-        assert 3 <= len(report["rows"]) <= 5
-        assert all(len(row) == len(COMPACT["raw_columns"]) == 18 for row in report["rows"])
-        assert len(expand_report(COMPACT, report)["inputs"]) == 22 + 26 * len(report["rows"])
+        assert "rows" not in report
+        assert len(expand_report(COMPACT, report)["inputs"]) == 22 + 26 * len(rows)
 
 
 @pytest.mark.parametrize("report", REPORTS, ids=lambda report: report["sheet"])
@@ -87,7 +89,7 @@ def test_report_against_independent_formula_text(report):
             continue
         assert_equal(actual[item["cell"]], oracle.value(item["cell"]), item)
         compared += 1
-    assert compared == 61 + 18 * len(report["rows"])
+    assert compared == 61 + 18 * len(COMPACT["synthetic_rows"])
     titled = calculate_bending_report(raw_rows, replace(metadata, title_prefix="neutral"), criteria)
     assert titled.title == (
         f"neutral Umbilical Installation - BM installation - {titled.step_label}"
