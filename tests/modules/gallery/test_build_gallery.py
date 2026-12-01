@@ -1,5 +1,6 @@
 """Gallery contracts and independent arithmetic on synthetic examples."""
 
+import ast
 import hashlib
 import importlib.util
 import json
@@ -114,6 +115,7 @@ def built(tmp_path_factory):
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=180,
     )
     assert result.returncode == 0, result.stderr
@@ -152,11 +154,133 @@ def test_complete_self_contained_gallery(built, gallery):
         '<style>@import "https://example.org/a.css";</style>',
         "cdn.plot.ly",
         "plotly-latest",
+        '<link href="https:&#47;&#47;example.invalid/a.css" rel="stylesheet">',
+        "<style>body{background:url(https://example.invalid/a)}</style>",
+        '<base href="references/">',
+        "<base>",
+        '<META HTTP-EQUIV=" Refresh " content="0;url=next.html">',
+        '<meta http-equiv="refresh">',
+        '<div style="background:URL(image.png)"></div>',
+        '<div style="@IMPORT &quot;theme.css&quot;"></div>',
+        '<style>@IMPORT "theme.css";</style>',
+        '<object data="document.html"></object>',
+        '<embed src="document.html">',
+        '<source srcset="small.png 1x, large.png 2x">',
+        '<video poster="poster.png"></video>',
+        '<audio src="audio.ogg"></audio>',
+        '<svg><script xlink:href="script.js"/></svg>',
+        '<img src="image.png" src="data:image/png;base64,AA==">',
+        '<div style="background:url(image.png)" style="color:navy"></div>',
+        '<meta http-equiv="refresh" http-equiv="none" content="0;url=next.html">',
+        '<svg><use href="resource.svg#shape" href="#shape"/></svg>',
+        '<div style="background:u\\72l(image.png)"></div>',
+        '<div style="background:u/**/rl(image.png)"></div>',
+        '<style>@im\\70ort "theme.css";</style>',
+        "<style>body{background:u/**/rl(image.png)}</style>",
     ],
 )
 def test_external_dependencies_rejected(gallery, html):
     with pytest.raises(ValueError):
         gallery.check_self_contained(html)
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "image",
+        "use",
+        "feImage",
+        "linearGradient",
+        "radialGradient",
+        "pattern",
+        "filter",
+        "textPath",
+        "mpath",
+        "tref",
+        "altGlyph",
+        "cursor",
+        "font-face-uri",
+        "glyphRef",
+        "animate",
+        "animateMotion",
+        "animateTransform",
+        "set",
+    ],
+)
+@pytest.mark.parametrize("attribute", ["href", "xlink:href"])
+def test_svg_external_resources_fail_closed(gallery, tag, attribute):
+    with pytest.raises(ValueError):
+        gallery.check_self_contained(
+            f'<svg><{tag} {attribute}="resource.svg#shape"/></svg>'
+        )
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<svg><USE HREF="resource.svg&#35;shape"/></svg>',
+        '<svg><image XLINK:HREF="image.png"/></svg>',
+    ],
+)
+def test_svg_resource_attribute_normalization(gallery, html):
+    with pytest.raises(ValueError):
+        gallery.check_self_contained(html)
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<style>body{color:navy}</style><div style="color:navy">Text</div>',
+        '<script>const mapUrl="unused.json";Plotly.newPlot("chart",[]);</script>',
+        '<img src="data:image/png;base64,aGVsbG8=">',
+        '<nav><a href="index.html">Gallery</a><a href="#answer">Answer</a></nav>',
+        '<svg><use href="#shape"/><image xlink:href="#image"/></svg>',
+        '<svg><a href="references.html">References</a></svg>',
+        "<div style>Text</div><meta http-equiv>",
+    ],
+)
+def test_self_contained_resources_and_navigation_allowed(gallery, html):
+    gallery.check_self_contained(html)
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "scripts/build_gallery.py",
+        "src/assetutilities/workflow_api/runner.py",
+        "tests/modules/gallery/test_build_gallery.py",
+        "tests/workflow_api/test_runner.py",
+    ],
+)
+def test_text_io_has_explicit_utf8_and_lf(filename):
+    """Default encodings and platform newlines must not alter gallery bytes."""
+    tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"))
+    violations = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        keywords = {item.arg: item.value for item in node.keywords}
+        if name in ("read_text", "write_text", "open"):
+            mode_index = 0 if isinstance(node.func, ast.Attribute) else 1
+            mode = keywords.get("mode")
+            if mode is None and len(node.args) > mode_index:
+                mode = node.args[mode_index]
+            mode = getattr(mode, "value", "r")
+            if name == "open" and "b" in mode:
+                continue
+            encoding = getattr(keywords.get("encoding"), "value", None)
+            if encoding != "utf-8":
+                violations.append(f"{node.lineno}: {name} requires UTF-8")
+            if name == "write_text" or (
+                name == "open" and any(c in mode for c in "wax")
+            ):
+                if getattr(keywords.get("newline"), "value", None) != "\n":
+                    violations.append(f"{node.lineno}: {name} requires LF")
+        if name == "run" and getattr(keywords.get("text"), "value", False):
+            if getattr(keywords.get("encoding"), "value", None) != "utf-8":
+                violations.append(f"{node.lineno}: subprocess requires UTF-8")
+    assert not violations, "\n".join(violations)
 
 
 @pytest.mark.parametrize(
@@ -187,6 +311,7 @@ def test_no_caveats_cli_fails(tmp_path):
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=30,
     )
     assert result.returncode != 0
@@ -450,7 +575,12 @@ def test_ci_build_order():
         events = config.get("on", config.get(True))
         for event in ("push", "pull_request"):
             if event in events:
-                assert "scripts/build_gallery.py" in events[event]["paths"]
+                paths = events[event]["paths"]
+                assert len(paths) == len(set(paths))
+                assert {
+                    "scripts/build_gallery.py", "examples/workflows/**",
+                    "tests/modules/gallery/**", f".github/workflows/{filename}",
+                } <= set(paths)
         steps = config["jobs"][job]["steps"]
         docs = next(i for i, s in enumerate(steps) if s.get("name") == "Build docs")
         build = next(
@@ -464,3 +594,57 @@ def test_ci_build_order():
                 if "upload-pages-artifact" in s.get("uses", "")
             )
             assert build < upload
+
+
+def test_hand_calculated_answers(built):
+    """Synthetic definitions, not material properties or acceptance limits.
+
+    S-N: range=2*5=10 MPa; A=1000000 MPa^3 cycles; m=3.
+    N=1000000/10^3=1000 cycles. Same synthetic curve at 10 psi
+    gives 1000 cycles when A is expressed in psi^3 cycles.
+    Annual exposure=100 cycles/year, so life=1000/100=10 years.
+    Reduced velocity=2 m/s / (2 Hz * 0.5 m)=2 (dimensionless).
+    Present cost=100 + 110/(1+0.1)=200 currency units.
+    Levelized cost=200/(10+11/1.1)=10 currency/output units.
+    SI prefix: 1000 mm=1 m (NIST SP 811, 2008, section 4.3 table 5).
+    """
+    results = json.loads((built / "answers.json").read_text(encoding="utf-8"))
+    assert results == payload(built, "index")["worked_example"]
+    assert json.loads((built / "workflow.json").read_text(encoding="utf-8")) == payload(
+        built, "workflow_envelope"
+    )
+    assert results["scr_cycles"] == pytest.approx(1000)
+    assert results["wellhead_cycles"] == pytest.approx(1000)
+    assert results["wellhead_years"] == pytest.approx(10)
+    assert results["reduced_velocity"] == pytest.approx(2)
+    assert results["npv"] == pytest.approx(200)
+    assert results["levelized_cost"] == pytest.approx(10)
+    assert results["metres"] == pytest.approx(1)
+
+
+def test_gallery_selected_in_ci():
+    selector = subprocess.run(
+        [sys.executable, "scripts/ci/select_test_targets.py", "--files-from", "-"],
+        input="scripts/build_gallery.py\ntests/modules/gallery/test_build_gallery.py\n",
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        cwd=ROOT,
+        check=True,
+    )
+    assert "tests/modules/gallery" in selector.stdout
+
+
+def test_documentation_workflows_limit_token_permissions():
+    import yaml
+
+    workflows = ROOT / ".github/workflows"
+    docs = yaml.safe_load((workflows / "docs.yml").read_text(encoding="utf-8"))
+    pages = yaml.safe_load((workflows / "pages.yml").read_text(encoding="utf-8"))
+    assert docs["permissions"] == {"contents": "read"}
+    assert pages["permissions"] == {"contents": "read"}
+    assert "permissions" not in pages["jobs"]["build"]
+    assert pages["jobs"]["deploy"]["permissions"] == {
+        "pages": "write",
+        "id-token": "write",
+    }

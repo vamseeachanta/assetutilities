@@ -19,6 +19,7 @@ import copy
 import hashlib
 import os
 import shutil
+import stat
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,7 +110,54 @@ class ResultLocator:
         return cls()
 
 
-def extract_result(cfg_base: dict, locator: ResultLocator, root_folder: str):
+def _output_paths(results_dir: Path, root: Path, reject_linked_outputs: bool):
+    """Collect regular files within the run, in portable relative-path order."""
+    try:
+        root_stat = results_dir.lstat()
+    except FileNotFoundError:
+        root_stat = None
+    if root_stat is not None and _is_link(root_stat):
+        raise ValueError("Workflow results directory is a link")
+    resolved_results = results_dir.resolve()
+    if not resolved_results.is_relative_to(root.resolve()):
+        raise ValueError("Output escapes workflow run directory")
+    pending = [results_dir] if root_stat is not None else []
+    files = []
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    path = directory / entry.name
+                    metadata = path.lstat()
+                    if _is_link(metadata):
+                        if not reject_linked_outputs and stat.S_ISLNK(metadata.st_mode):
+                            continue
+                        raise ValueError("Workflow output is a link")
+                    if not path.resolve().is_relative_to(resolved_results):
+                        raise ValueError("Output escapes workflow results")
+                    if stat.S_ISDIR(metadata.st_mode):
+                        pending.append(path)
+                    elif stat.S_ISREG(metadata.st_mode):
+                        files.append(path)
+        except OSError as exc:
+            raise ValueError("Cannot read workflow output directory") from exc
+    return sorted(files, key=lambda path: path.relative_to(results_dir).as_posix())
+
+
+def _is_link(metadata: os.stat_result) -> bool:
+    return stat.S_ISLNK(metadata.st_mode) or bool(
+        getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def extract_result(
+    cfg_base: dict,
+    locator: ResultLocator,
+    root_folder: str,
+    *,
+    reject_linked_outputs: bool = False,
+):
     """Return ``(payload, warnings)`` for an embed run.
 
     For ``kind: files`` the ACTUALLY emitted files are discovered recursively in
@@ -119,6 +167,8 @@ def extract_result(cfg_base: dict, locator: ResultLocator, root_folder: str):
     that would poison the content hash and make ``reproducible`` spuriously False.
     Each output includes a POSIX ``relative_path`` from ``result_folder`` so
     nested files retain their identity without exposing the temporary root.
+    Direct collection skips nested symbolic links. Workflow runs request strict
+    collection so a link fails the run before a partial manifest can be returned.
     """
     if locator.kind == "in_memory":
         if locator.key not in cfg_base:
@@ -133,30 +183,16 @@ def extract_result(cfg_base: dict, locator: ResultLocator, root_folder: str):
     results_dir = Path(
         analysis.get("result_folder") or os.path.join(root_folder, "results")
     )
-    resolved_results_dir = results_dir.resolve()
     # Exclude the save_cfg cfg-dump: its name is exactly <file_name>.yml (same key
     # save_cfg uses at ApplicationManager.save_cfg). Genuine router outputs carry a
     # "_<label>"/"_<column>" suffix, so this never excludes a real output here.
     file_name = analysis.get("file_name", "")
     cfg_dump = os.path.abspath(os.path.join(results_dir, file_name + ".yml"))
 
-    # Visualization outputs live below Plot/, rather than directly in results.
-    # Ignore file symlinks and require resolved containment: Windows directory
-    # junctions can be traversed even when rglob skips directory symlinks.
-    emitted = sorted(
-        (
-            p
-            for p in results_dir.rglob("*")
-            if p.is_file()
-            and not p.is_symlink()
-            and p.resolve().is_relative_to(resolved_results_dir)
-            and os.path.abspath(p) != cfg_dump
-        ),
-        key=lambda p: p.relative_to(results_dir).as_posix(),
-    )
-
     files, warns = [], []
-    for path in emitted:
+    for path in _output_paths(results_dir, Path(root_folder), reject_linked_outputs):
+        if os.path.abspath(path) == cfg_dump:
+            continue
         with open(path, "rb") as fh:
             digest = hashlib.sha256(fh.read()).hexdigest()
         files.append(
@@ -213,7 +249,9 @@ def _run_once(cfg: dict, locator: ResultLocator):
             root_folder=root,
             log_to_file=False,
         )
-        payload, warns = extract_result(cfg_base, locator, root)
+        payload, warns = extract_result(
+            cfg_base, locator, root, reject_linked_outputs=True
+        )
         rhash = result_hash(payload)
         return payload, warns, rhash
     finally:
@@ -240,7 +278,9 @@ def run_workflow(
         else:
             cfg = copy.deepcopy(cfg)
             row = lookup_row_for_cfg(cfg)
-            locator = ResultLocator.from_row(row) if row else ResultLocator.default_for(cfg)
+            locator = (
+                ResultLocator.from_row(row) if row else ResultLocator.default_for(cfg)
+            )
 
         ihash = input_hash(cfg)
         payload, warns, rhash = _run_once(cfg, locator)
