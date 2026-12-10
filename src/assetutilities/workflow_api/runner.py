@@ -183,10 +183,11 @@ def extract_result(cfg_base: dict, locator: ResultLocator, root_folder: str):
 def build_cfg(row: dict, params: dict | None) -> dict:
     """Build the run cfg from a registry row + caller params.
 
-    Starts from the row's ``basename`` + its loaded example ``input``, then
-    deep-merges caller ``params`` (params win). The example-load path is a
-    convenience for in-repo runs; the example-load-free primary path is
-    ``run_workflow(cfg=<full dict>)``.
+    Bundled plot source paths are resolved relative to the example input.
+    Caller ``params`` are merged last, preserving their path values. The
+    resolved example paths contribute to ``input_hash``, so the hash can
+    vary with the checkout location. Callers can also supply a full config
+    directly through ``run_workflow(cfg=<full dict>)``.
     """
     cfg: dict = {"basename": row["basename"]}
     input_rel = row.get("input")
@@ -194,6 +195,14 @@ def build_cfg(row: dict, params: dict | None) -> dict:
         example_path = resolve_example_path(input_rel)
         with open(example_path, encoding="utf-8") as fh:
             example_cfg = yaml.safe_load(fh) or {}
+        for group in example_cfg.get("data", {}).get("groups_key_chain", []):
+            for axis in ("x", "y"):
+                for source in group.get(axis, []):
+                    path = Path(source["file_name"])
+                    if not path.is_absolute():
+                        source["file_name"] = str(
+                            (example_path.parent / path).resolve()
+                        )
         cfg = update_deep_dictionary(cfg, example_cfg)
     if params:
         cfg = update_deep_dictionary(cfg, copy.deepcopy(params))
