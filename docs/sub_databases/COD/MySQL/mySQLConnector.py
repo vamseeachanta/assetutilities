@@ -4,8 +4,8 @@ Date Updated: 2018-04-10
 Objective: mySQL connection (using python)
 Outputs: connection & cursor for further operations
 Running Program:
-python mySQLConnector.py --MySQLServerName="73.166.60.103" --MySQLDatabaseName="krishna-d" --MySQLUserName="AceEngineer" --MySQLPassword="Ace@DataWare!2020"
-python mySQLConnector.py --MySQLServerName="localhost" --MySQLDatabaseName="krishna-d" --MySQLUserName="AceEngineer" --MySQLPassword="Ace@DataWare!2020"
+python mySQLConnector.py --MySQLServerName="$MYSQL_HOST" --MySQLDatabaseName="$MYSQL_DATABASE" --MySQLUserName="$MYSQL_USER" --MySQLPassword="$MYSQL_PASSWORD"
+Set the four MYSQL_* values from a private settings file kept outside the repository.
 """
 
 import MySQLdb
