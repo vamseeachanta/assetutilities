@@ -1,14 +1,28 @@
-# ABOUTME: TDD tests for frozen-dataclass material properties library.
-# ABOUTME: Covers API 5L grades X42-X80, structural steel A36/A572, and immutability.
+# ABOUTME: Back-compat tests for the DEPRECATED built-in steel-grade snapshot (issue #225).
+# ABOUTME: get_steel_grade(name) without a table / STEEL_GRADES must warn and keep pre-#225 values.
+"""The built-in grade data is deprecated and goes away in 0.3.0; these tests pin
+that, during the deprecation window, every deprecated access warns and returns
+exactly what it returned before. The supported caller-table API is covered in
+``tests/unit/test_grade_inputs.py``. Delete this file with the snapshot.
+"""
 
 import dataclasses
 import pytest
 
-from assetutilities.constants.materials import (
-    SteelGrade,
-    STEEL_GRADES,
-    get_steel_grade,
-)
+from assetutilities.constants import materials
+from assetutilities.constants.materials import SteelGrade
+
+
+def get_steel_grade(name):
+    """Deprecated no-table lookup; asserts it warns."""
+    with pytest.deprecated_call():
+        return materials.get_steel_grade(name)
+
+
+@pytest.fixture
+def STEEL_GRADES():
+    with pytest.deprecated_call():
+        return materials.STEEL_GRADES
 
 
 # ---------------------------------------------------------------------------
@@ -167,19 +181,19 @@ class TestStructuralSteelGrades:
 # ---------------------------------------------------------------------------
 
 class TestSteelGradesRegistry:
-    def test_registry_is_dict(self):
+    def test_registry_is_dict(self, STEEL_GRADES):
         assert isinstance(STEEL_GRADES, dict)
 
-    def test_registry_contains_all_api5l_grades(self):
+    def test_registry_contains_all_api5l_grades(self, STEEL_GRADES):
         for label in ["API 5L X42", "API 5L X52", "API 5L X60",
                       "API 5L X65", "API 5L X70", "API 5L X80"]:
             assert label in STEEL_GRADES, f"Missing grade: {label}"
 
-    def test_registry_contains_structural_grades(self):
+    def test_registry_contains_structural_grades(self, STEEL_GRADES):
         for label in ["ASTM A36", "ASTM A572 Grade 50"]:
             assert label in STEEL_GRADES, f"Missing grade: {label}"
 
-    def test_all_registry_values_are_steel_grade_instances(self):
+    def test_all_registry_values_are_steel_grade_instances(self, STEEL_GRADES):
         for name, grade in STEEL_GRADES.items():
             assert isinstance(grade, SteelGrade), f"{name} is not SteelGrade"
 
@@ -187,6 +201,6 @@ class TestSteelGradesRegistry:
         result = get_steel_grade("NonExistentGrade XYZ")
         assert result is None
 
-    def test_all_registry_smys_positive(self):
+    def test_all_registry_smys_positive(self, STEEL_GRADES):
         for name, grade in STEEL_GRADES.items():
             assert grade.smys_pa > 0, f"{name} has non-positive SMYS"

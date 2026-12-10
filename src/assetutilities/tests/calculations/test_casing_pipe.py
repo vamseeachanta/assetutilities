@@ -5,7 +5,6 @@ import math
 import pytest
 
 from assetutilities.calculations.casing_pipe import (
-    PipeGrade,
     CasingPipeProperties,
     burst_pressure_rating,
     collapse_pressure_rating,
@@ -15,6 +14,12 @@ from assetutilities.calculations.casing_pipe import (
     CasingPipeRatings,
     rate_casing_pipe,
 )
+
+# Caller-supplied yield strengths [psi] (issue #225: assetutilities ships none;
+# a real caller takes these from its own materials table).
+YP_J55 = 55_000.0
+YP_N80 = 80_000.0
+YP_P110 = 110_000.0
 
 
 # ---------------------------------------------------------------------------
@@ -26,7 +31,7 @@ def n80_9_625_47ppf():
     return CasingPipeProperties(
         od_in=9.625,
         wall_thickness_in=0.472,
-        grade=PipeGrade.N80,
+        yield_strength_psi=YP_N80,
     )
 
 
@@ -36,31 +41,46 @@ def p110_7_0_29ppf():
     return CasingPipeProperties(
         od_in=7.0,
         wall_thickness_in=0.408,
-        grade=PipeGrade.P110,
+        yield_strength_psi=YP_P110,
     )
 
 
 # ---------------------------------------------------------------------------
-# PipeGrade enum
+# Deprecated PipeGrade enum (issue #225) — back-compat until 0.3.0:
+# still importable, warns, and keeps its pre-#225 values.
 # ---------------------------------------------------------------------------
+def _legacy_pipe_grade():
+    with pytest.deprecated_call():
+        from assetutilities.calculations.casing_pipe import PipeGrade
+    return PipeGrade
+
+
 class TestPipeGrade:
     def test_n80_yield_strength_psi(self):
-        assert PipeGrade.N80.yield_strength_psi == 80_000
+        assert _legacy_pipe_grade().N80.yield_strength_psi == 80_000
 
     def test_p110_yield_strength_psi(self):
-        assert PipeGrade.P110.yield_strength_psi == 110_000
+        assert _legacy_pipe_grade().P110.yield_strength_psi == 110_000
 
     def test_j55_yield_strength_psi(self):
-        assert PipeGrade.J55.yield_strength_psi == 55_000
+        assert _legacy_pipe_grade().J55.yield_strength_psi == 55_000
 
     def test_l80_yield_strength_psi(self):
-        assert PipeGrade.L80.yield_strength_psi == 80_000
+        assert _legacy_pipe_grade().L80.yield_strength_psi == 80_000
 
     def test_c95_yield_strength_psi(self):
-        assert PipeGrade.C95.yield_strength_psi == 95_000
+        assert _legacy_pipe_grade().C95.yield_strength_psi == 95_000
 
     def test_q125_yield_strength_psi(self):
-        assert PipeGrade.Q125.yield_strength_psi == 125_000
+        assert _legacy_pipe_grade().Q125.yield_strength_psi == 125_000
+
+    def test_legacy_grade_still_drives_calculations_with_warning(self):
+        PipeGrade = _legacy_pipe_grade()
+        with pytest.deprecated_call():
+            legacy = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.472, grade=PipeGrade.N80)
+        explicit = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.472, yield_strength_psi=YP_N80)
+        assert burst_pressure_rating(legacy) == burst_pressure_rating(explicit)
+        assert collapse_pressure_rating(legacy) == collapse_pressure_rating(explicit)
 
 
 # ---------------------------------------------------------------------------
@@ -100,13 +120,13 @@ class TestBurstPressureRating:
         assert result > 0
 
     def test_burst_increases_with_wall_thickness(self, n80_9_625_47ppf):
-        thinner = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.35, grade=PipeGrade.N80)
-        thicker = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.53, grade=PipeGrade.N80)
+        thinner = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.35, yield_strength_psi=YP_N80)
+        thicker = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.53, yield_strength_psi=YP_N80)
         assert burst_pressure_rating(thinner) < burst_pressure_rating(thicker)
 
     def test_burst_increases_with_yield_grade(self):
-        j55 = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.3, grade=PipeGrade.J55)
-        p110 = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.3, grade=PipeGrade.P110)
+        j55 = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.3, yield_strength_psi=YP_J55)
+        p110 = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.3, yield_strength_psi=YP_P110)
         assert burst_pressure_rating(j55) < burst_pressure_rating(p110)
 
     def test_burst_formula_manual_check(self):
@@ -115,7 +135,7 @@ class TestBurstPressureRating:
         t = 0.304
         yp = 80_000
         expected = 0.875 * 2 * yp * t / od
-        pipe = CasingPipeProperties(od_in=od, wall_thickness_in=t, grade=PipeGrade.N80)
+        pipe = CasingPipeProperties(od_in=od, wall_thickness_in=t, yield_strength_psi=YP_N80)
         assert burst_pressure_rating(pipe) == pytest.approx(expected, rel=1e-6)
 
 
@@ -135,13 +155,13 @@ class TestCollapsePressureRating:
         assert collapse_pressure_rating(p110_7_0_29ppf) > 0
 
     def test_thick_wall_higher_collapse(self):
-        thin = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.2, grade=PipeGrade.N80)
-        thick = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.5, grade=PipeGrade.N80)
+        thin = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.2, yield_strength_psi=YP_N80)
+        thick = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.5, yield_strength_psi=YP_N80)
         assert collapse_pressure_rating(thin) < collapse_pressure_rating(thick)
 
     def test_high_dt_ratio_gives_positive_result(self):
         # Very thin-walled pipe → elastic or transitional collapse
-        pipe = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.25, grade=PipeGrade.N80)
+        pipe = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.25, yield_strength_psi=YP_N80)
         result = collapse_pressure_rating(pipe)
         assert result > 0
 
@@ -156,12 +176,12 @@ class TestAxialTensileYieldStrength:
 
     def test_tensile_equals_yield_times_area(self, n80_9_625_47ppf):
         pipe = n80_9_625_47ppf
-        expected = pipe.grade.yield_strength_psi * pipe.cross_sectional_area_in2
+        expected = pipe.yield_strength_psi * pipe.cross_sectional_area_in2
         assert axial_tensile_yield_strength(pipe) == pytest.approx(expected, rel=1e-6)
 
     def test_tensile_increases_with_grade(self):
-        j55 = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.3, grade=PipeGrade.J55)
-        p110 = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.3, grade=PipeGrade.P110)
+        j55 = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.3, yield_strength_psi=YP_J55)
+        p110 = CasingPipeProperties(od_in=7.0, wall_thickness_in=0.3, yield_strength_psi=YP_P110)
         assert axial_tensile_yield_strength(j55) < axial_tensile_yield_strength(p110)
 
 
@@ -171,22 +191,22 @@ class TestAxialTensileYieldStrength:
 class TestWallThicknessForDesignPressure:
     def test_round_trips_with_burst_formula(self):
         od = 9.625
-        grade = PipeGrade.N80
+        yp = YP_N80
         target_pressure = 6000.0
-        t = wall_thickness_for_design_pressure(od_in=od, design_pressure_psi=target_pressure, grade=grade)
-        pipe = CasingPipeProperties(od_in=od, wall_thickness_in=t, grade=grade)
+        t = wall_thickness_for_design_pressure(od_in=od, design_pressure_psi=target_pressure, yield_strength_psi=yp)
+        pipe = CasingPipeProperties(od_in=od, wall_thickness_in=t, yield_strength_psi=yp)
         # Burst rating of resulting pipe should equal or exceed target
         assert burst_pressure_rating(pipe) >= target_pressure * 0.99
 
     def test_higher_pressure_needs_thicker_wall(self):
         od = 7.0
-        grade = PipeGrade.N80
-        t_low = wall_thickness_for_design_pressure(od_in=od, design_pressure_psi=3000, grade=grade)
-        t_high = wall_thickness_for_design_pressure(od_in=od, design_pressure_psi=8000, grade=grade)
+        yp = YP_N80
+        t_low = wall_thickness_for_design_pressure(od_in=od, design_pressure_psi=3000, yield_strength_psi=yp)
+        t_high = wall_thickness_for_design_pressure(od_in=od, design_pressure_psi=8000, yield_strength_psi=yp)
         assert t_high > t_low
 
     def test_result_is_positive(self):
-        t = wall_thickness_for_design_pressure(od_in=5.5, design_pressure_psi=5000, grade=PipeGrade.J55)
+        t = wall_thickness_for_design_pressure(od_in=5.5, design_pressure_psi=5000, yield_strength_psi=YP_J55)
         assert t > 0
 
 

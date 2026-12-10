@@ -2,7 +2,6 @@ import pytest
 import math
 from assetutilities.calculations.casing_pipe import (
     CasingPipeProperties,
-    PipeGrade,
     CasingPipeRatings,
     burst_pressure_rating,
     collapse_pressure_rating,
@@ -12,10 +11,14 @@ from assetutilities.calculations.casing_pipe import (
     rate_casing_pipe,
 )
 
+# Caller-supplied N80 yield strength [psi] (issue #225: assetutilities ships none).
+YP_N80 = 80_000.0
+
+
 class TestCasingPipeCalculations:
     @pytest.fixture
     def sample_pipe(self):
-        return CasingPipeProperties(od_in=9.625, wall_thickness_in=0.472, grade=PipeGrade.N80)
+        return CasingPipeProperties(od_in=9.625, wall_thickness_in=0.472, yield_strength_psi=YP_N80)
 
     def test_burst_pressure_rating_happy_path(self, sample_pipe):
         # Barlow: 0.875 * 2 * 80000 * 0.472 / 9.625 = 6865.4545
@@ -23,12 +26,12 @@ class TestCasingPipeCalculations:
         assert result == pytest.approx(6865.4545, rel=1e-4)
 
     def test_burst_pressure_rating_zero_thickness_returns_zero(self):
-        pipe = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.0, grade=PipeGrade.N80)
+        pipe = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.0, yield_strength_psi=YP_N80)
         result = burst_pressure_rating(pipe)
         assert result == 0.0
 
     def test_burst_pressure_rating_zero_od_raises_zero_division(self):
-        pipe = CasingPipeProperties(od_in=0.0, wall_thickness_in=0.472, grade=PipeGrade.N80)
+        pipe = CasingPipeProperties(od_in=0.0, wall_thickness_in=0.472, yield_strength_psi=YP_N80)
         with pytest.raises(ZeroDivisionError):
             burst_pressure_rating(pipe)
 
@@ -44,7 +47,7 @@ class TestCasingPipeCalculations:
         assert result > 0.0
 
     def test_wall_thickness_for_design_pressure_happy_path(self):
-        result = wall_thickness_for_design_pressure(od_in=9.625, design_pressure_psi=6865.0, grade=PipeGrade.N80)
+        result = wall_thickness_for_design_pressure(od_in=9.625, design_pressure_psi=6865.0, yield_strength_psi=YP_N80)
         assert result == pytest.approx(0.472, rel=1e-3)
 
     def test_temperature_derating_factor_ambient_returns_one(self):
