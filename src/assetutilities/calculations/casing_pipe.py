@@ -12,35 +12,51 @@ Standards covered:
     casing, tubing, drill pipe and line pipe used as casing or tubing
 
 All pressures are in psi, forces in lbf, dimensions in inches unless noted.
+
+Material strength is a caller input (issue #225): pass ``yield_strength_psi``
+from your project's materials table. assetutilities ships no grade strengths;
+the former ``PipeGrade`` enum is deprecated and will be removed in 0.3.0.
 """
 
 import math
 from dataclasses import dataclass
-from enum import Enum
-from typing import Optional
+from typing import Any, Optional
+
+_YIELD_HINT = (
+    "Pass yield_strength_psi=<SMYS in psi> from your project's materials table."
+)
 
 
-# ---------------------------------------------------------------------------
-# Pipe grade definitions (yield strength in psi)
-# ---------------------------------------------------------------------------
+def _resolve_yield_strength_psi(
+    grade: Any, yield_strength_psi: Optional[float], where: str, *, stacklevel: int
+) -> float:
+    """Return the yield strength [psi] from the explicit value or a grade object.
 
-class PipeGrade(Enum):
-    """API/ISO pipe grades with minimum yield strength in psi."""
+    An explicit ``yield_strength_psi`` always wins. Otherwise ``grade`` must
+    expose ``yield_strength_psi`` (any caller-owned grade object will do); using
+    the deprecated built-in ``PipeGrade`` emits a DeprecationWarning.
+    """
+    if yield_strength_psi is None:
+        if grade is None:
+            raise TypeError(f"{where} requires yield_strength_psi (psi). {_YIELD_HINT}")
+        from assetutilities.constants import _legacy_steel_grades as legacy
 
-    J55 = 55_000
-    K55 = 55_000
-    N80 = 80_000
-    L80 = 80_000
-    C90 = 90_000
-    C95 = 95_000
-    T95 = 95_000
-    P110 = 110_000
-    Q125 = 125_000
-
-    @property
-    def yield_strength_psi(self) -> float:
-        """Minimum yield strength in psi."""
-        return float(self.value)
+        if isinstance(grade, legacy.PipeGrade):
+            legacy.warn_deprecated(
+                f"{where} with a built-in PipeGrade and no yield_strength_psi",
+                _YIELD_HINT,
+                stacklevel=stacklevel,
+            )
+        try:
+            yield_strength_psi = grade.yield_strength_psi
+        except AttributeError:
+            raise TypeError(
+                f"{where}: grade {grade!r} has no yield_strength_psi. {_YIELD_HINT}"
+            ) from None
+    yp = float(yield_strength_psi)
+    if not math.isfinite(yp) or yp <= 0.0:
+        raise ValueError(f"{where}: yield_strength_psi must be a positive finite number, got {yp!r}")
+    return yp
 
 
 # ---------------------------------------------------------------------------
@@ -49,7 +65,13 @@ class PipeGrade(Enum):
 
 @dataclass
 class CasingPipeProperties:
-    """Geometric and material properties of a casing or tubing string."""
+    """Geometric and material properties of a casing or tubing string.
+
+    Supply ``yield_strength_psi`` from your own materials table. ``grade`` is
+    an optional label; for back-compat, a grade object exposing
+    ``yield_strength_psi`` is used when no explicit value is given (the
+    deprecated built-in ``PipeGrade`` warns).
+    """
 
     od_in: float
     """Nominal outside diameter, inches."""
@@ -57,8 +79,17 @@ class CasingPipeProperties:
     wall_thickness_in: float
     """Nominal wall thickness, inches."""
 
-    grade: PipeGrade
-    """API/ISO pipe grade (sets yield strength)."""
+    grade: Optional[Any] = None
+    """Optional grade label/object (deprecated as the source of yield strength)."""
+
+    yield_strength_psi: Optional[float] = None
+    """Specified minimum yield strength, psi (caller-supplied)."""
+
+    def __post_init__(self) -> None:
+        self.yield_strength_psi = _resolve_yield_strength_psi(
+            # warn -> resolve -> __post_init__ -> __init__ -> user code
+            self.grade, self.yield_strength_psi, "CasingPipeProperties", stacklevel=5
+        )
 
     @property
     def id_in(self) -> float:
@@ -119,7 +150,7 @@ def burst_pressure_rating(pipe: CasingPipeProperties) -> float:
     Returns:
         Burst pressure rating in psi.
     """
-    yp = pipe.grade.yield_strength_psi
+    yp = pipe.yield_strength_psi
     t = pipe.wall_thickness_in
     od = pipe.od_in
     return 0.875 * (2.0 * yp * t) / od
@@ -232,7 +263,7 @@ def collapse_pressure_rating(pipe: CasingPipeProperties) -> float:
     Returns:
         Collapse pressure rating in psi.
     """
-    yp = pipe.grade.yield_strength_psi
+    yp = pipe.yield_strength_psi
     dt = pipe.dt_ratio
 
     dt_yp = _nearest_dt_boundary(yp, _YIELD_PLASTIC_DT)
@@ -270,7 +301,7 @@ def axial_tensile_yield_strength(pipe: CasingPipeProperties) -> float:
     Returns:
         Axial tensile yield force in lbf.
     """
-    return pipe.grade.yield_strength_psi * pipe.cross_sectional_area_in2
+    return pipe.yield_strength_psi * pipe.cross_sectional_area_in2
 
 
 # ---------------------------------------------------------------------------
@@ -280,7 +311,9 @@ def axial_tensile_yield_strength(pipe: CasingPipeProperties) -> float:
 def wall_thickness_for_design_pressure(
     od_in: float,
     design_pressure_psi: float,
-    grade: PipeGrade,
+    grade: Optional[Any] = None,
+    *,
+    yield_strength_psi: Optional[float] = None,
 ) -> float:
     """
     Required wall thickness to meet a burst design pressure.
@@ -291,12 +324,17 @@ def wall_thickness_for_design_pressure(
     Args:
         od_in: Pipe outside diameter, inches.
         design_pressure_psi: Target burst design pressure, psi.
-        grade: Pipe grade (sets yield strength).
+        grade: Deprecated source of yield strength (any object exposing
+            ``yield_strength_psi``); ignored when ``yield_strength_psi`` is given.
+        yield_strength_psi: Specified minimum yield strength Yp, psi, from the
+            caller's materials table.
 
     Returns:
         Required wall thickness in inches.
     """
-    yp = grade.yield_strength_psi
+    yp = _resolve_yield_strength_psi(
+        grade, yield_strength_psi, "wall_thickness_for_design_pressure", stacklevel=4
+    )
     return (design_pressure_psi * od_in) / (0.875 * 2.0 * yp)
 
 
@@ -367,3 +405,12 @@ def rate_casing_pipe(
         temperature_f=temperature_f,
         derating_factor=derating,
     )
+
+
+def __getattr__(name: str):
+    if name == "PipeGrade":
+        from assetutilities.constants import _legacy_steel_grades as legacy
+
+        legacy.warn_deprecated("assetutilities.calculations.casing_pipe.PipeGrade", _YIELD_HINT)
+        return legacy.PipeGrade
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

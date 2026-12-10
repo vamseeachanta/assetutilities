@@ -8,8 +8,8 @@ and standard hand-calculations using published partial safety factors.
 import math
 import pytest
 
+from assetutilities.calculations import pipeline_dnv
 from assetutilities.calculations.pipeline_dnv import (
-    MATERIAL_GRADES,
     burst_pressure_capacity,
     pressure_containment_check,
     local_buckling_combined_loading,
@@ -47,26 +47,33 @@ def x52_pipe():
 
 
 # ---------------------------------------------------------------------------
-# Material grades
+# Deprecated MATERIAL_GRADES (issue #225) — back-compat until 0.3.0:
+# must warn and keep its pre-#225 values. Delete with the snapshot.
 # ---------------------------------------------------------------------------
 
+@pytest.fixture
+def MATERIAL_GRADES():
+    with pytest.deprecated_call():
+        return pipeline_dnv.MATERIAL_GRADES
+
+
 class TestMaterialGrades:
-    def test_x52_yield_strength(self):
+    def test_x52_yield_strength(self, MATERIAL_GRADES):
         assert MATERIAL_GRADES["X52"]["f_y"] == pytest.approx(358e6, rel=1e-3)
 
-    def test_x60_yield_strength(self):
+    def test_x60_yield_strength(self, MATERIAL_GRADES):
         assert MATERIAL_GRADES["X60"]["f_y"] == pytest.approx(413e6, rel=1e-3)
 
-    def test_x65_yield_strength(self):
+    def test_x65_yield_strength(self, MATERIAL_GRADES):
         assert MATERIAL_GRADES["X65"]["f_y"] == pytest.approx(450e6, rel=1e-3)
 
-    def test_x70_yield_strength(self):
+    def test_x70_yield_strength(self, MATERIAL_GRADES):
         assert MATERIAL_GRADES["X70"]["f_y"] == pytest.approx(482e6, rel=1e-3)
 
-    def test_x65_smts(self):
+    def test_x65_smts(self, MATERIAL_GRADES):
         assert MATERIAL_GRADES["X65"]["f_u"] == pytest.approx(535e6, rel=1e-3)
 
-    def test_all_grades_present(self):
+    def test_all_grades_present(self, MATERIAL_GRADES):
         for grade in ("X52", "X60", "X65", "X70"):
             assert grade in MATERIAL_GRADES
             assert "f_y" in MATERIAL_GRADES[grade]

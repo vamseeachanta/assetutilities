@@ -17,16 +17,11 @@ import math
 
 
 # ---------------------------------------------------------------------------
-# Material grade database  (API 5L / DNV OS-F101 Table 5-1)
-# All stress values in Pa.
+# Material strengths are caller inputs (issue #225).
+# Every function takes f_y / f_u [Pa] explicitly; take them from your project's
+# materials table. The former MATERIAL_GRADES dict is deprecated (see
+# __getattr__ at the end of this module) and will be removed in 0.3.0.
 # ---------------------------------------------------------------------------
-
-MATERIAL_GRADES: dict[str, dict[str, float]] = {
-    "X52": {"f_y": 358e6, "f_u": 455e6},
-    "X60": {"f_y": 413e6, "f_u": 517e6},
-    "X65": {"f_y": 450e6, "f_u": 535e6},
-    "X70": {"f_y": 482e6, "f_u": 565e6},
-}
 
 # Default partial safety factors used when not supplied by the caller.
 _DEFAULT_GAMMA_M = 1.15       # material resistance factor (normal)
@@ -206,3 +201,15 @@ def buckle_arrest_capacity(
         Design buckle-arrest capacity [Pa].
     """
     return 10.7 * f_y * t**2 * (t / D) ** 0.4 / gamma_m
+
+
+def __getattr__(name: str):
+    if name == "MATERIAL_GRADES":
+        from assetutilities.constants import _legacy_steel_grades as legacy
+
+        legacy.warn_deprecated(
+            "assetutilities.calculations.pipeline_dnv.MATERIAL_GRADES",
+            "Pass f_y / f_u [Pa] from your project's materials table.",
+        )
+        return {k: dict(v) for k, v in legacy.LEGACY_DNV_MATERIAL_GRADES.items()}
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -42,16 +42,10 @@ RHO_STEEL = 7850.0    # kg/m³ — density
 ALPHA_STEEL = 11.7e-6 # /°C  — coefficient of thermal expansion (EN 1993)
 G_STEEL = E_STEEL / (2.0 * (1.0 + NU_STEEL))  # Pa — shear modulus
 
-# Yield strengths by grade (minimum specified, API 5L / ISO 3183 PSL2)
-# For full immutable dataclass records see assetutilities.constants.materials
-FY_A36 = 250e6   # Pa — ASTM A36 structural steel
-FY_A572_GR50 = 345e6  # Pa — ASTM A572 Grade 50 structural steel
-FY_X42 = 290e6   # Pa — API 5L Grade X42 (42 ksi line pipe)
-FY_X52 = 358e6   # Pa — API 5L Grade X52 (52 ksi line pipe)
-FY_X60 = 413e6   # Pa — API 5L Grade X60 (60 ksi line pipe)
-FY_X65 = 448e6   # Pa — API 5L Grade X65 (65 ksi line pipe)
-FY_X70 = 483e6   # Pa — API 5L Grade X70 (70 ksi line pipe)
-FY_X80 = 552e6   # Pa — API 5L Grade X80 (80 ksi line pipe)
+# Grade strengths (SMYS/SMTS) are NOT shipped here (issue #225): assetutilities
+# is generic, so callers pass yield/tensile strengths in from their own materials
+# table. The former FY_* names (FY_A36, FY_A572_GR50, FY_X42 ... FY_X80) still
+# resolve through the deprecated module __getattr__ below until 0.3.0.
 
 # ---------------------------------------------------------------------------
 # Concrete properties
@@ -77,3 +71,17 @@ WAVE_HEIGHT_100YR_NORTHSEA_M = 30.0  # m — northern North Sea reference
 # Still-water level design variation (indicative)
 STORM_SURGE_MAX_M = 3.0    # m — maximum storm surge allowance (site-specific)
 TIDE_RANGE_MAX_M = 5.0     # m — maximum tidal range allowance (site-specific)
+
+
+def __getattr__(name: str):
+    """Deprecated FY_* steel-grade yield strengths (PEP 562 lazy shim, issue #225)."""
+    if name.startswith("FY_"):
+        from assetutilities.constants import _legacy_steel_grades as legacy
+
+        if name in legacy.LEGACY_FY_PA:
+            legacy.warn_deprecated(
+                f"assetutilities.constants.{name}",
+                "Pass the yield strength in from your project's materials table.",
+            )
+            return legacy.LEGACY_FY_PA[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

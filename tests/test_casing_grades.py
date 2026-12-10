@@ -4,29 +4,37 @@ import pytest
 import math
 
 
+def _deprecated_casing_grades():
+    """CASING_GRADES is deprecated (issue #225); it must warn and keep pre-#225 values."""
+    from assetutilities.constants import casing_grades
+
+    with pytest.deprecated_call():
+        return casing_grades.CASING_GRADES
+
+
 class TestAPI5CTGrades:
     def test_j55_exists(self):
-        from assetutilities.constants.casing_grades import CASING_GRADES
+        CASING_GRADES = _deprecated_casing_grades()
         assert "J55" in CASING_GRADES
         assert CASING_GRADES["J55"].smys_mpa == 379
         assert CASING_GRADES["J55"].suts_mpa == 517
 
     def test_n80_exists(self):
-        from assetutilities.constants.casing_grades import CASING_GRADES
+        CASING_GRADES = _deprecated_casing_grades()
         assert "N80" in CASING_GRADES
         assert CASING_GRADES["N80"].smys_mpa == 552
 
     def test_p110_exists(self):
-        from assetutilities.constants.casing_grades import CASING_GRADES
+        CASING_GRADES = _deprecated_casing_grades()
         assert "P110" in CASING_GRADES
         assert CASING_GRADES["P110"].smys_mpa == 758
 
     def test_l80_exists(self):
-        from assetutilities.constants.casing_grades import CASING_GRADES
+        CASING_GRADES = _deprecated_casing_grades()
         assert "L80" in CASING_GRADES
 
     def test_q125_exists(self):
-        from assetutilities.constants.casing_grades import CASING_GRADES
+        CASING_GRADES = _deprecated_casing_grades()
         assert "Q125" in CASING_GRADES
         assert CASING_GRADES["Q125"].smys_mpa == 862
 

@@ -22,11 +22,6 @@ from assetutilities.constants import (
     RHO_STEEL,
     ALPHA_STEEL,
     G_STEEL,
-    FY_A36,
-    FY_X52,
-    FY_X65,
-    FY_X70,
-    FY_X80,
     # Concrete
     RHO_CONCRETE_NORMAL,
     RHO_CONCRETE_MARINE,
@@ -132,28 +127,35 @@ class TestSteelProperties:
         expected = 207e9 / (2.0 * (1.0 + 0.30))
         assert G_STEEL == pytest.approx(expected, rel=1e-6)
 
+    # Deprecated FY_* grade yields (issue #225): back-compat until 0.3.0.
+    # Each access must warn and return the unchanged pre-#225 value.
+
     def test_yield_strength_A36_mpa(self):
-        # ASTM A36: 250 MPa min
-        assert FY_A36 == pytest.approx(250e6, rel=1e-6)
+        assert _deprecated_fy("FY_A36") == pytest.approx(250e6, rel=1e-6)
 
     def test_yield_strength_X52_mpa(self):
-        # API 5L X52: 358 MPa (52 ksi)
-        assert FY_X52 == pytest.approx(358e6, rel=1e-6)
+        assert _deprecated_fy("FY_X52") == pytest.approx(358e6, rel=1e-6)
 
     def test_yield_strength_X65_mpa(self):
-        # API 5L X65: 448 MPa (65 ksi)
-        assert FY_X65 == pytest.approx(448e6, rel=1e-6)
+        assert _deprecated_fy("FY_X65") == pytest.approx(448e6, rel=1e-6)
 
     def test_yield_strength_X70_mpa(self):
-        # API 5L X70: 483 MPa (70 ksi)
-        assert FY_X70 == pytest.approx(483e6, rel=1e-6)
+        assert _deprecated_fy("FY_X70") == pytest.approx(483e6, rel=1e-6)
 
     def test_yield_strength_X80_mpa(self):
-        # API 5L X80: 552 MPa (80 ksi)
-        assert FY_X80 == pytest.approx(552e6, rel=1e-6)
+        assert _deprecated_fy("FY_X80") == pytest.approx(552e6, rel=1e-6)
 
     def test_grade_yield_strengths_ascending(self):
-        assert FY_A36 < FY_X52 < FY_X65 < FY_X70 < FY_X80
+        names = ("FY_A36", "FY_X52", "FY_X65", "FY_X70", "FY_X80")
+        values = [_deprecated_fy(n) for n in names]
+        assert values == sorted(values)
+
+
+def _deprecated_fy(name: str) -> float:
+    import assetutilities.constants as constants
+
+    with pytest.deprecated_call():
+        return getattr(constants, name)
 
 
 # ---------------------------------------------------------------------------
