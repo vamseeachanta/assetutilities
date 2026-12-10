@@ -16,6 +16,7 @@ This is the canonical documentation entry point for issue routing in
 | offline agent configuration and prompts | `src/assetutilities/agent_os/agent_config.py` | `tests/agent_os/test_agent_config.py` | [Agent configuration workflow](modules/ai/agents-index.md) |
 | data processing and exploration | `src/assetutilities/modules/data_exploration/`, `src/assetutilities/common/data*.py` | `tests/modules/data_exploration/`, common data unit tests | `docs/modules/` |
 | visualization | `src/assetutilities/common/visualization*.py` | `tests/unit/test_visualization*.py`, `tests/modules/visualization/` | `docs/modules/visualization/` |
+| email retention cleanup | `src/assetutilities/email_cleanup.py` | `tests/unit/test_email_cleanup.py` | `docs/sub_gmail/cleanup.md`, `docs/sub_gmail/filters.md` |
 | developer tooling | `src/assetutilities/devtools/`, `scripts/` | focused devtool or script tests | `src/assetutilities/devtools/README.md` |
 
 ## Offline workflow examples
