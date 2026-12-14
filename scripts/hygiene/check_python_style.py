@@ -75,6 +75,11 @@ def check_file(path: Path, relative: str, baseline: dict[str, str]) -> list[str]
         return findings + [
             f"{relative}:{getattr(exc, 'lineno', 0) or 0}: SYNTAX invalid Python"
         ]
+    except (MemoryError, RecursionError) as exc:
+        findings.append(
+            f"{relative}:0: SOURCE cannot inspect source ({type(exc).__name__})"
+        )
+        return findings
     if relative in baseline:
         # Git may translate line endings on checkout; no other bytes normalize.
         digest = hashlib.sha256(source.replace(b"\r\n", b"\n")).hexdigest()
