@@ -56,7 +56,7 @@ desire for predictable, AI-composable functions.
 
 | Sev | Rule | file:line | Issue | Suggested fix |
 |-----|------|-----------|-------|----------------|
-| Med | Lint / consistency (37–39) | `common/reportgen/doris_writers.py` (whole module) | Module is **never imported** anywhere; the `reportgen` basename routes to `reportgen.py` (`engine.py:126`), not `doris_writers`. File header is two `#todo` lines (`doris_writers.py:12-13`). Confirmed dead in #29/#91 work | Delete the module, or wire it in and add a test |
+| Med | Lint / consistency (37–39) | `common/reportgen/section_writers.py` (whole module) | Module is **never imported** anywhere; the `reportgen` basename routes to `reportgen.py` (`engine.py:126`), not `section_writers`. File header is two `#todo` lines (`section_writers.py:12-13`). Confirmed dead in #29/#91 work | Delete the module, or wire it in and add a test |
 | Med | Unreachable code (37–39) | `common/database.py:296` ; `common/database.py:1099` ; `common/ApplicationManager.py:189` (region) ; `common/visualizations.py` (after :176) | `print(...)` placed **after** `sys.exit()` — unreachable. (e.g. `database.py:295` `sys.exit()` then `:296` `print("Access file connection failed")`) | Remove the dead print; move the message *before* the raise/exit |
 | Low | Stub clarity (already handled by #91) | `engine.py:71-82` (`gitpython`), `engine.py:95-104` (`text_analytics`) | These are **not** dead imports — #91 replaced them with explicit `NotImplementedError`. No top-of-file `import git` / GitPython dependency exists (grep-confirmed clean). Listed here only to record that the previously-suspected "dead gitpython import" is already resolved | No action; keep as loud stubs |
 
@@ -67,11 +67,11 @@ else — the opposite of "consistent code [that helps] add new code seamlessly."
 
 | Sev | Rule | file:line | Issue | Suggested fix |
 |-----|------|-----------|-------|----------------|
-| High | Consistency / portability (1, 32–35) | `common/file_ops.py:15,18,40,41` | Defaults `K:\0173 KM Extreme\…`, `C:\Users\kylem\Desktop\…` | Move to config/YAML; require caller to pass paths |
-| High | Consistency / portability | `common/database.py:269,286` | DSN string hardcodes `C:\Users\achantv\…\2018_Atlas_Update.accdb` | Externalize to config |
-| Med | Consistency / portability | `common/visualizations.py:898` | Hardcoded `C:\Users\achantv\…\TimeLine.csv` | Externalize |
-| Med | Consistency / portability | `common/visualization/picture_manipulation.py:12,37-40,49` | Hardcoded `/Users/saiachanta/…` image paths | Parameterize; move demo to an example/test fixture |
-| Low | Consistency / portability | `modules/pdf_utilities/pdf_comments.py:102` | Hardcoded `C:/Users/ss7a2365/Desktop/Comments.pdf` in `__main__` demo | Move to example or guard behind args |
+| High | Consistency / portability (1, 32–35) | `common/file_ops.py:15,18,40,41` | Defaults `K:\0173 KM Extreme\…`, `.\Desktop\…` | Move to config/YAML; require caller to pass paths |
+| High | Consistency / portability | `common/database.py:269,286` | DSN string hardcodes `.\…\2018_Atlas_Update.accdb` | Externalize to config |
+| Med | Consistency / portability | `common/visualizations.py:898` | Hardcoded `.\…\TimeLine.csv` | Externalize |
+| Med | Consistency / portability | `common/visualization/picture_manipulation.py:12,37-40,49` | Hardcoded `./…` image paths | Parameterize; move demo to an example/test fixture |
+| Low | Consistency / portability | `modules/pdf_utilities/pdf_comments.py:102` | Hardcoded `./Desktop/Comments.pdf` in `__main__` demo | Move to example or guard behind args |
 
 ### Theme E — Logging vs `print()` and message-word consistency
 
@@ -98,7 +98,7 @@ of magnitude over and concentrate risk/complexity.
 
 ## Quick wins (low risk, high consistency payoff)
 
-1. **Delete `common/reportgen/doris_writers.py`** — confirmed unreachable (no importer); removes dead code outright. (Theme C)
+1. **Delete `common/reportgen/section_writers.py`** — confirmed unreachable (no importer); removes dead code outright. (Theme C)
 2. **Remove the unreachable `print(...)` lines after `sys.exit()`** at `database.py:296`, `database.py:1099`, `ApplicationManager.py:189`, `visualizations.py` (post-:176). Pure cleanup, no behavior change. (Theme C)
 3. **Replace the 4 `sys.exit()` calls in library code** (`database.py:295,1100`, `ApplicationManager.py:188`, `visualizations.py:176`) with `raise`. Small, high-value safety fix. (Theme B)
 4. **Move the move-the-needle hardcoded paths in `file_ops.py:15,18,40,41` and `database.py:269,286`** into config defaults so the functions become runnable by anyone. (Theme D)

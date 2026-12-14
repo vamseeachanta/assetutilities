@@ -1,9 +1,9 @@
 # Pandula pai pakshapatam
 | | |
 |:--|--:|
-| Project Name | Pemex Zama FEED |
-| Project # | 61850 |
-| Engineer | Vamsee Achanta |
+| Project Name | Example pipeline |
+| Project # | EX-001 |
+| Engineer | Example Engineer |
 | Checker | TBD |
 | Date | 2021/10/22 |
 

@@ -85,7 +85,7 @@ Add to crontab for automatic daily updates:
 crontab -e
 
 # Add this line (runs at midnight UTC daily)
-0 0 * * * /mnt/github/workspace-hub/modules/automation/update_ai_agents_daily.sh
+0 0 * * * ../workspace-hub/modules/automation/update_ai_agents_daily.sh
 ```
 
 ## Usage

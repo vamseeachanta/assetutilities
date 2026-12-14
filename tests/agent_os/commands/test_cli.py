@@ -45,7 +45,7 @@ class TestCLIManager:
         args = [
             "create-module-agent", "finance-agent",
             "--type", "engineering",
-            "--repos", "assetutilities,pyproject-starter",
+            "--repos", "assetutilities,example-starter",
             "--context-cache", "true",
             "--templates", "engineering,documentation"
         ]
@@ -55,7 +55,7 @@ class TestCLIManager:
         assert parsed.command == "create-module-agent"
         assert parsed.module_name == "finance-agent"
         assert parsed.agent_type == "engineering"
-        assert parsed.repos == ["assetutilities", "pyproject-starter"]
+        assert parsed.repos == ["assetutilities", "example-starter"]
         assert parsed.context_cache is True
         assert parsed.templates == ["engineering", "documentation"]
 
@@ -154,9 +154,9 @@ class TestInteractiveMode:
 
     def test_prompt_for_repositories(self):
         """Test prompting for repositories."""
-        with patch('builtins.input', return_value='assetutilities,pyproject-starter'):
+        with patch('builtins.input', return_value='assetutilities,example-starter'):
             repos = self.interactive.prompt_for_repositories()
-            assert repos == ['assetutilities', 'pyproject-starter']
+            assert repos == ['assetutilities', 'example-starter']
 
     def test_prompt_for_templates(self):
         """Test prompting for templates."""

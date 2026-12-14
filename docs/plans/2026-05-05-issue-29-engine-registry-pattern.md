@@ -10,7 +10,7 @@
 `src/assetutilities/engine.py` is the dispatcher used by all assetutilities
 YAML-driven runs. Today it is a long if/elif chain that imports each
 module and calls a hard-coded entrypoint based on `basename`. Issue #29
-notes that another internal project (reportgen / writers.py / doris_writer.py
+notes that another internal project (reportgen / writers.py / section_writer.py
 by the team) uses a registry pattern: writer class names are read from a YAML
 config, the registry resolves the class, the `run()` method is invoked.
 

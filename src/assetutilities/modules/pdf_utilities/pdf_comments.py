@@ -97,6 +97,6 @@ if __name__ == "__main__":
     pdf_comments = PDFComments()
     # pdf_comments.get_pdf_annots(
     #     pdf_filename=
-    #     'C:/Users/ss7a2365/Desktop/Comments.pdf'
+    #     './Desktop/Comments.pdf'
     # )
-    pdf_comments.use_fitz(pdf_filename="C:/Users/ss7a2365/Desktop/Comments.pdf")
+    pdf_comments.use_fitz(pdf_filename="./Desktop/Comments.pdf")

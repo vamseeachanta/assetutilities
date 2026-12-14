@@ -2,7 +2,7 @@ import mysql.connector
 import xlrd
 
 # Open the workbook and define the worksheet
-book = xlrd.open_workbook("C:\\Users\\AceEngineer-002\\Desktop\\Today\\Test.xls")
+book = xlrd.open_workbook(".\\Desktop\\Today\\Test.xls")
 
 sheet = book.sheet_by_index(0)
 

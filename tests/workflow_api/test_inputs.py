@@ -190,7 +190,7 @@ def test_absolute_local_path_forbidden():
         rec = _dataset(public_locator={"uri": leak, "version": "v1"})
         assert inputs.admission_reason(rec) == "path_leaking"
     # a path leaking through an embedded config value is also caught
-    bad_cfg = _config(canonical_repr={"input_path": "/home/vamsee/data.csv"})
+    bad_cfg = _config(canonical_repr={"input_path": "/home/example/data.csv"})
     assert inputs.admission_reason(bad_cfg) == "path_leaking"
     # a proper remote URL is NOT a path leak
     assert inputs.admission_reason(_dataset()) is None

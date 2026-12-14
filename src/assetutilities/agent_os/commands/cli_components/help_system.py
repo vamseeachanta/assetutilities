@@ -105,7 +105,7 @@ class HelpSystem:
             "create-module-agent": [
                 "create-module-agent finance-analytics",
                 "create-module-agent devops --type infrastructure",
-                "create-module-agent api-service --repos assetutilities,pyproject-starter",
+                "create-module-agent api-service --repos assetutilities,example-starter",
                 "create-module-agent documentation --templates documentation --verbose",
                 "create-module-agent test-agent --dry-run"
             ]

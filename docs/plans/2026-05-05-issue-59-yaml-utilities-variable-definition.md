@@ -43,7 +43,7 @@ Out-of-scope: rewriting consumer repos' YAMLs to use placeholders.
 4. **Add a unit test** that loads each example YAML and asserts the
    resolved values.
 5. **File adoption follow-ups.** Per consumer repo (digitalmodel,
-   energydata, acma-projects), file an issue: "Adopt assetutilities
+   energydata, example-project), file an issue: "Adopt assetutilities
    YAML variable patterns from #59".
 6. **Close #59** referencing merge commit + the follow-up issues.
 

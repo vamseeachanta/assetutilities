@@ -41,7 +41,7 @@
       "examples": [
         "./slash_commands.py /propagate-commands",
         "./slash_commands.py /propagate-commands --commands /modernize-deps",
-        "./slash_commands.py /propagate-commands --target-dir /mnt/github/github",
+        "./slash_commands.py /propagate-commands --target-dir ..",
         "./slash_commands.py /propagate-commands --force --parallel=10"
       ]
     },
@@ -61,7 +61,7 @@
       "examples": [
         "./slash_commands.py /organize-structure",
         "./slash_commands.py /organize-structure --dry-run",
-        "./slash_commands.py /organize-structure --target-dir /mnt/github/github",
+        "./slash_commands.py /organize-structure --target-dir ..",
         "./slash_commands.py /organize-structure --force --parallel=5"
       ]
     }

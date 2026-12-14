@@ -29,7 +29,7 @@ data:
       -
         label: *label
         target:
-          template: collated\template_WLNG_FSTs_LNGC.xlsx
+          template: collated\template_DEMO_FSTs_LNGC.xlsx
 ```
 
 **Python Test Logic**

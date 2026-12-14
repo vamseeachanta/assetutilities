@@ -28,8 +28,8 @@ def main():
     )
     parser.add_argument(
         "--target-dir", 
-        default="/mnt/github/github",
-        help="Directory containing target repositories (default: /mnt/github/github)"
+        default="..",
+        help="Directory containing target repositories (default: ..)"
     )
     parser.add_argument(
         "--parallel", 

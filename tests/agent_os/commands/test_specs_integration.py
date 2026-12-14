@@ -385,7 +385,7 @@ class TestEnhancedSpecsConfig:
                     "config": {"format": "markdown"}
                 }
             ],
-            "cross_repo_references": ["assetutilities", "pyproject-starter"],
+            "cross_repo_references": ["assetutilities", "example-starter"],
             "prompt_evolution_enabled": True,
             "auto_refresh_enabled": False,
             "refresh_interval": 3600
@@ -563,7 +563,7 @@ class TestSpecsIntegrationManager:
             workflow_hooks=[
                 WorkflowHook("test_hook", "on_completion", "export_results")
             ],
-            cross_repo_references=["assetutilities", "pyproject-starter"]
+            cross_repo_references=["assetutilities", "example-starter"]
         )
         
         result = self.manager.setup_enhanced_specs_integration(config)
@@ -602,8 +602,8 @@ class TestSpecsIntegrationManager:
                 "key_modules": ["excel", "visualization"]
             },
             {
-                "name": "pyproject-starter",
-                "path": "/path/to/pyproject-starter", 
+                "name": "example-starter",
+                "path": "/path/to/example-starter",
                 "description": "Project templates",
                 "key_modules": ["templates", "configuration"]
             }

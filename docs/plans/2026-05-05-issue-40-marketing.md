@@ -13,12 +13,12 @@ Issue #40 has a two-line stub:
 
 Neither item has a deliverable in assetutilities. AceEngineer website
 work is tracked in `aceengineer-website` (private) and
-`aceengineer-strategy` (private), per global memory:
+`example-strategy` (private), per global memory:
 `project_aceengineer_copy_canonical_sources.md`. Social-media management
 is not a Python utility task.
 
 **Re-routing recommendation:** close #40. The actual work — when it
-happens — belongs in `aceengineer-website` / `aceengineer-strategy` for
+happens — belongs in `aceengineer-website` / `example-strategy` for
 the website piece, and in a private/personal task system for the social
 piece.
 
@@ -28,7 +28,7 @@ In-scope here: triage + close. No code.
 
 1. **Comment on #40.** Note that:
    - Website work now lives in `aceengineer-website` /
-     `aceengineer-strategy` (per workspace-hub memory).
+     `example-strategy` (per workspace-hub memory).
    - Social-media management isn't an assetutilities scope.
 2. **Close #40** with `wontfix`.
 3. **(Optional)** If the maintainer wants the website-revamp item

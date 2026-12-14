@@ -34,7 +34,7 @@ class UnifiedGitCommand:
     """Unified handler for all git operations."""
     
     def __init__(self):
-        self.base_path = Path("/mnt/github/github")
+        self.base_path = Path("..")
         self.current_repo = self._get_current_repo()
         self.all_repos = self._get_all_repos()
         

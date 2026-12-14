@@ -19,7 +19,7 @@ class CommandSearcher:
     """Intelligent search system for slash commands."""
     
     def __init__(self):
-        self.workspace = Path("/mnt/github/github")
+        self.workspace = Path("..")
         self.current_repo = Path.cwd()
         self.command_cache = {}
         self.load_commands()

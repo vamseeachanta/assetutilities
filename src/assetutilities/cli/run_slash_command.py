@@ -16,7 +16,7 @@ from pathlib import Path
 import subprocess
 
 # Configuration - Update this path if AssetUtilities is in a different location
-ASSETUTILITIES_PATH = "/mnt/github/github/assetutilities"
+ASSETUTILITIES_PATH = "../assetutilities"
 
 def run_command_in_directory(directory, command, args):
     """Run a slash command in a specific directory."""
@@ -81,9 +81,9 @@ def main():
             args.extend(["--target-dir", os.getcwd()])
     
     elif command == "/propagate-commands":
-        # For propagate-commands, default to /mnt/github/github if not specified
+        # For propagate-commands, default to .. if not specified
         if "--target-dir" not in ' '.join(args):
-            args.extend(["--target-dir", "/mnt/github/github"])
+            args.extend(["--target-dir", ".."])
     
     # Run the command
     print("🚀 Running AssetUtilities Slash Command")

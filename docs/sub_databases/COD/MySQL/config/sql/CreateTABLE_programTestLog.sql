@@ -1,4 +1,4 @@
-USE `krishna-d`;
+USE `example_database`;
 
 CREATE TABLE programTestLog(
         ID int AUTO_INCREMENT NOT NULL,

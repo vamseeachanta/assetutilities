@@ -1,4 +1,4 @@
-USE `krishna-d`;
+USE `example_database`;
 
 CREATE TABLE projects(
         ID int AUTO_INCREMENT NOT NULL,

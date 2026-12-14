@@ -9,7 +9,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ASSETUTILITIES_DIR="$(dirname "$SCRIPT_DIR")"
-GITHUB_DIR="/mnt/github/github"
+GITHUB_DIR=".."
 
 # Colors for output
 RED='\033[0;31m'

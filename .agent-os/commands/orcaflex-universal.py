@@ -31,9 +31,9 @@ def find_digitalmodel_root():
     
     # Strategy 2: Common locations
     common_paths = [
-        Path("D:/github/digitalmodel"),
+        Path("./digitalmodel"),
         Path.home() / "github" / "digitalmodel",
-        Path("/mnt/github/digitalmodel"),
+        Path("../digitalmodel"),
     ]
     
     for path in common_paths:

@@ -42,7 +42,7 @@ def add_image_to_polar_plot(image_path, transparency):
     plt.savefig("docs/leg_pycodes/add_image_to_polar_plot.png")
 
 
-image_path = r"C:\github\assetutilities\docs\leg_pycodes\image_for_plot.png"
+image_path = r".\assetutilities\docs\leg_pycodes\image_for_plot.png"
 transparency = 0.3
 
 add_image_to_polar_plot(image_path, transparency)

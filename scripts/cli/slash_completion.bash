@@ -52,7 +52,7 @@ complete -F _slash_completions slash
 
 # Also register for direct path if needed
 complete -F _slash_completions ./slash
-complete -F _slash_completions /mnt/github/github/assetutilities/slash
+complete -F _slash_completions ../assetutilities/slash
 
 echo "✅ Bash completion for 'slash' command loaded!"
 echo "   Usage: slash <TAB><TAB> to see available commands"

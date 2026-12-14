@@ -204,11 +204,11 @@ class InteractiveMode:
             print("\nAvailable repositories:")
             available_repos = [
                 "assetutilities",
-                "pyproject-starter", 
+                "example-starter",
                 "worldenergydata",
                 "aceengineer-website",
-                "frontierdeepwater",
-                "OGManufacturing"
+                "example-offshore",
+                "example-manufacturing"
             ]
             
             for repo in available_repos:

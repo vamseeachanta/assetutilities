@@ -28,10 +28,10 @@ TEST_HUB_CONFIG = {
     "hub_repository": "assetutilities",
     "supported_repositories": [
         "aceengineer-website",
-        "aceengineercode", 
+        "example-engineering",
         "digitalmodel",
         "energy",
-        "rock-oil-field"
+        "example-field"
     ],
     "shared_components_path": "src/modules/",
     "registry_path": "agents/registry/",

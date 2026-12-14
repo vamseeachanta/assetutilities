@@ -78,7 +78,7 @@ class TestWorkingWithYAMLVariableHelpers:
         ok, block = wwyaml.test_directive_block(cfg)
 
         assert ok is True
-        assert block["template"].endswith("template_WLNG_FSTs_LNGC.xlsx")
+        assert block["template"].endswith("template_DEMO_FSTs_LNGC.xlsx")
 
 
 # ---------------------------------------------------------------------------

@@ -145,10 +145,10 @@ file_management:
 # Process multiple scenarios
 
 # 03c series
-python -m assetutilities au_wlng_wsp_zip.yml "{'meta': {'label': '03c_100yr'}, 'analysis': {'input_directory': '../output/csv/03c_100yr'}, 'file_management': {'input_directory': '../03c_100yr', 'output_directory': '../output/zip/03c_100yr'}}"
+python -m assetutilities au_DEMO_wsp_zip.yml "{'meta': {'label': '03c_100yr'}, 'analysis': {'input_directory': '../output/csv/03c_100yr'}, 'file_management': {'input_directory': '../03c_100yr', 'output_directory': '../output/zip/03c_100yr'}}"
 
 # 04c series  
-python -m assetutilities au_wlng_wsp_zip.yml "{'meta': {'label': '04c_maintenance'}, 'analysis': {'input_directory': '../output/csv/04c_maintenance'}, 'file_management': {'input_directory': '../04c_maintenance', 'output_directory': '../output/zip/04c_maintenance'}}"
+python -m assetutilities au_DEMO_wsp_zip.yml "{'meta': {'label': '04c_maintenance'}, 'analysis': {'input_directory': '../output/csv/04c_maintenance'}, 'file_management': {'input_directory': '../04c_maintenance', 'output_directory': '../output/zip/04c_maintenance'}}"
 ```
 
 ## Configuration Reference

@@ -8,7 +8,7 @@
 ## Context
 
 Issue #42 is an onboarding checklist for a contributor named "PB"
-covering: clone seanation, install GitHub / AutoCAD / FreeCAD / Git /
+covering: clone example-marine, install GitHub / AutoCAD / FreeCAD / Git /
 Blender / earphones / Notepad++ / VSCode / miniconda. Most items are
 already checked off in the body.
 

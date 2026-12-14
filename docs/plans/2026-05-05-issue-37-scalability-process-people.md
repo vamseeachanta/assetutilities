@@ -42,7 +42,7 @@ In-scope here: close with a comment. No assetutilities deliverable.
 
 ## Open questions
 
-- Is there a private repo (e.g., aceengineer-admin) that's the right
+- Is there a private repo (e.g., example-admin) that's the right
   destination for org-scalability tracking? If yes, transfer instead
   of close.
 - Should workspace-hub host a `governance/` doc covering org-level

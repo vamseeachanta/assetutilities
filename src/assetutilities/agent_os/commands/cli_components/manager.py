@@ -39,11 +39,8 @@ class CLIManager:
         ]
         
         self.available_repos = [
-            "aceengineer-website", "aceengineercode", "digitalmodel",
-            "energy", "rock-oil-field", "saipem", "acma-projects",
-            "client_projects", "investments", "teamresumes", "assethold",
-            "assetutilities", "pyproject-starter", "worldenergydata",
-            "ai-native-traditional-eng", "frontierdeepwater", "OGManufacturing"
+            "aceengineer-website", "assethold", "assetutilities",
+            "digitalmodel", "worldenergydata",
         ]
 
     def parse_command(self, args: List[str]) -> ParsedCommand:
@@ -232,7 +229,7 @@ class CLIManager:
         help_text.append("Examples:")
         if command == "create-module-agent":
             help_text.append("  create-module-agent finance-analytics")
-            help_text.append("  create-module-agent devops --type infrastructure --repos assetutilities,pyproject-starter")
+            help_text.append("  create-module-agent devops --type infrastructure --repos assetutilities,example-starter")
             help_text.append("  create-module-agent api-service --templates engineering,documentation")
         
         return "\n".join(help_text)

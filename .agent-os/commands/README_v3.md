@@ -5,7 +5,7 @@
 This version implements two MANDATORY principles:
 
 ### 1. Phased Document Processing
-Based on `/mnt/github/github/digitalmodel/specs/modules/agent-os/mixed-documentation-agent`
+Based on `../digitalmodel/specs/modules/agent-os/mixed-documentation-agent`
 
 - **Phase 1**: Document Discovery and Classification
 - **Phase 2**: Quality Assessment and Filtering  
@@ -15,7 +15,7 @@ Based on `/mnt/github/github/digitalmodel/specs/modules/agent-os/mixed-documenta
 - **Phase 6**: Integration into Agent
 
 ### 2. Modular Agent Management
-Based on `/mnt/github/github/digitalmodel/specs/modules/agent-os/modular-agent-management`
+Based on `../digitalmodel/specs/modules/agent-os/modular-agent-management`
 
 - **Specialization Levels**: General, Module, Submodule, Domain, Cross-Module
 - **Auto-Refresh**: 24-hour automatic knowledge refresh

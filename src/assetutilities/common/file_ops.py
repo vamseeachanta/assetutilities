@@ -37,8 +37,8 @@ class CopyAndPasteFiles:
     def copy_files(self, cfg: dict[str, Any]) -> None:
         """
         cfg = {
-            'source_dir': 'C:\\Users\\kylem\\Desktop\\Test\\',
-            'destination_dirs': 'C:\\Users\\kylem\\Desktop\\Test2\\',
+            'source_dir': '.\\Desktop\\Test\\',
+            'destination_dirs': '.\\Desktop\\Test2\\',
             'file_names': ['test1.txt', 'test2.txt']
         }
         """

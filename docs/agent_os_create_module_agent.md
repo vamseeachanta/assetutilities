@@ -21,7 +21,7 @@ The `/create-module-agent` command provides a streamlined interface for creating
 /create-module-agent finance-analytics
 
 # Create an agent with specific type and repositories
-/create-module-agent devops --type infrastructure --repos assetutilities,pyproject-starter
+/create-module-agent devops --type infrastructure --repos assetutilities,example-starter
 ```
 
 ### Interactive Mode
@@ -49,7 +49,7 @@ python -m assetutilities.agent_os.commands.create_module_agent
 | Option | Description | Default | Example |
 |--------|-------------|---------|---------|
 | `--type <type>` | Agent type | `general-purpose` | `--type infrastructure` |
-| `--repos <list>` | Comma-separated repository list | `[]` | `--repos assetutilities,pyproject-starter` |
+| `--repos <list>` | Comma-separated repository list | `[]` | `--repos assetutilities,example-starter` |
 | `--context-cache <bool>` | Enable context caching | `true` | `--context-cache false` |
 | `--templates <list>` | Comma-separated template list | `[]` | `--templates monitoring,api` |
 
@@ -132,7 +132,7 @@ Continuous learning and adaptation:
 ```bash
 /create-module-agent devops \
   --type infrastructure \
-  --repos assetutilities,pyproject-starter \
+  --repos assetutilities,example-starter \
   --templates monitoring,deployment
 ```
 
@@ -380,7 +380,7 @@ command = CreateModuleAgentCommand()
 agents_config = [
     {"name": "finance", "type": "data-processing", "repos": ["worldenergydata"]},
     {"name": "devops", "type": "infrastructure", "repos": ["assetutilities"]},
-    {"name": "api", "type": "api", "repos": ["pyproject-starter"]},
+    {"name": "api", "type": "api", "repos": ["example-starter"]},
 ]
 
 for config in agents_config:

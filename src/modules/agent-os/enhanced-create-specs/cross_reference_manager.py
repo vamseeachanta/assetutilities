@@ -819,13 +819,13 @@ if __name__ == "__main__":
     
     # Initialize cross-reference manager
     manager = CrossReferenceManager(
-        base_path="/mnt/github/github/assetutilities",
+        base_path="../assetutilities",
         repository_config=repo_config
     )
     
     # Scan directory for references
     results = manager.scan_directory(
-        "/mnt/github/github/assetutilities/specs",
+        "../assetutilities/specs",
         ["*.md", "*.txt"]
     )
     

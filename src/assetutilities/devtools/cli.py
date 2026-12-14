@@ -168,7 +168,7 @@ def cmd_propagate_commands(args):
         # Try to find AssetUtilities
         assetutils_locations = [
             Path.cwd(),
-            Path("/mnt/github/github/assetutilities"),
+            Path("../assetutilities"),
             Path.home() / "github" / "assetutilities",
         ]
         

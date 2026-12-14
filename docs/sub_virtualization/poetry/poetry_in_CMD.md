@@ -6,7 +6,7 @@ steps:
 1. Find where poetry has installed in your system
 ```bash
 where poetry
-C:\Users\Sk Samdan\AppData\Roaming\Python\Scripts\poetry.exe
+.\AppData\Roaming\Python\Scripts\poetry.exe
 
 ```
 2. Add it to environment variables
@@ -18,7 +18,7 @@ Steps:
 3️⃣ Under User variables → select Path → click Edit
 4️⃣ Click New → add:
 
-C:\Users\Sk Samdan\AppData\Roaming\Python\Scripts
+.\AppData\Roaming\Python\Scripts
 5️⃣ Click OK → OK → OK
 
 3️⃣ Restart Command Prompt

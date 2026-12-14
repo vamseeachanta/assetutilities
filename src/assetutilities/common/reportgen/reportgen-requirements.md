@@ -15,7 +15,7 @@ moved code over from aeCon
 		- [ ] images 
 		- [ ] latex expressions 
   - [ ] #todo understand writer.py , method: ReportWriterRegistry, method: register, method: get_writer, do i really need the registry ? can i not just implement? sounds a bit clunky. 
-  - [ ] #todo cleanup doris_writers.py 
+  - [ ] #todo cleanup section_writers.py
     - [ ] check - file paths are accurate ?
     - [ ] check - add strict type checking for initialization especially if they are expecting dom (has to DocumentDom)
 - [ ] #todo reportgen - move away from using yml to load (and to be implemented) actual report content. switch to a seperate md file.  
@@ -33,11 +33,11 @@ moved code over from aeCon
 		- path conversion is done in report writer 
 		- "flush" method is left un implemented 
 
-  - DorisMarkdownWriter implements 
+  - SectionMarkdownWriter implements
 		- the flush method 
 		- writes md artifact to file 
 
-- DorisDocxWriter implements 
+- SectionDocxWriter implements
 		- the flush method 
 		- writes artifact to file 
 

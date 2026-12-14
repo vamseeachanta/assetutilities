@@ -13,7 +13,7 @@ import shutil
 
 class UnifiedAgentCommand:
     def __init__(self):
-        self.base_path = Path("/mnt/github/github")
+        self.base_path = Path("..")
         self.commands_dir = self.base_path / ".agent-os" / "commands"
         
     def sync(self):

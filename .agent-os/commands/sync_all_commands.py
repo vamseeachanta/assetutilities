@@ -438,7 +438,7 @@ def main():
     )
     parser.add_argument(
         "--workspace",
-        default="/mnt/github/github",
+        default="..",
         help="Workspace directory containing all repositories"
     )
     parser.add_argument(

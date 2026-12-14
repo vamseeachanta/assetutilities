@@ -68,7 +68,7 @@ print(f"Next year, I'll be {age + 1} years old.")
 Raw Strings: Use raw strings with f-strings to avoid escaping characters.
 
 ```python
-path = r"C:\Users\Samdan Shaik\Desktop"
+path = r".\Desktop"
 print(f"File path: {path}")
 ```
 

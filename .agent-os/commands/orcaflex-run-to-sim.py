@@ -51,8 +51,8 @@ class OrcaFlexRunToSimCommand:
         # Strategy 2: Check common locations
         common_paths = [
             Path.home() / "github" / "digitalmodel",
-            Path("D:/github/digitalmodel"),
-            Path("/mnt/github/digitalmodel"),
+            Path("./digitalmodel"),
+            Path("../digitalmodel"),
             Path.cwd(),
         ]
         
@@ -141,8 +141,8 @@ def find_digitalmodel():
     # Check common locations
     locations = [
         Path.home() / "github" / "digitalmodel",
-        Path("D:/github/digitalmodel"),
-        Path("/mnt/github/digitalmodel"),
+        Path("./digitalmodel"),
+        Path("../digitalmodel"),
     ]
     
     for loc in locations:

@@ -22,7 +22,7 @@ Git cloning instructions:
 
 - Copy the repository link in git bash
   - $git  clone <repository_url>
-  - $git  clone <https://vamseeachanta@dev.azure.com/vamseeachanta/aceengineer/_git/aceengineer>
+  - $git  clone <https://example@dev.azure.com/vamseeachanta/aceengineer/_git/aceengineer>
 
 ### Forking a repo
 
@@ -113,9 +113,9 @@ git pull origin master --allow-unrelated-histories (if errors persist)
 To help summarize data
 git log --graph --decorate --pretty=oneline --abbrev-commit
 
-C:\Users\achantv\Documents\GitHub\client_projects>git log --graph --decorate --pretty=oneline --abbrev-commit
+.\Documents\GitHub\example-projects>git log --graph --decorate --pretty=oneline --abbrev-commit
 
-- 6f24f52 (HEAD -> main) Merge branch 'main' of <https://github.com/vamseeachanta/client_projects>
+- 6f24f52 (HEAD -> main) Merge branch 'main' of <https://github.com/vamseeachanta/example-projects>
 |\
 | * c425885 (origin/main, origin/HEAD) Feature/orcaflex analysis (#2)
 - | 0e4759b wip

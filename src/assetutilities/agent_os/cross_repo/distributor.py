@@ -17,26 +17,15 @@ class CrossRepoDistributor:
         Args:
             base_github_path: Path to GitHub repositories base directory
         """
-        self.base_github_path = base_github_path or Path("/mnt/github/github")
+        self.base_github_path = base_github_path or Path("..")
         self.assetutilities_path = self.base_github_path / "assetutilities"
         
         # List of target repositories
         self.target_repos = [
             "aceengineer-website",
-            "aceengineercode", 
-            "acma-projects",
-            "ai-native-traditional-eng",
             "assethold",
-            "client_projects",
             "digitalmodel",
-            "energy",
-            "frontierdeepwater",
-            "OGManufacturing",
-            "pyproject-starter",
-            "rock-oil-field",
-            "saipem",
-            "teamresumes",
-            "worldenergydata"
+            "worldenergydata",
         ]
     
     def get_available_repositories(self) -> List[str]:

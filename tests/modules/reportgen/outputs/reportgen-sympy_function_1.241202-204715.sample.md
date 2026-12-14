@@ -2,9 +2,9 @@
 | | |
 |:--|--:|
 | Project Name | Sympy Function 1 |
-| Project # | B1522 |
+| Project # | EX-002 |
 | Engineer | Engineer |
-| Checker | Vamsee Achanta |
+| Checker | Example Engineer |
 | Date | 2024/11/24 |
 
 ## Calculations
