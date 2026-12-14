@@ -39,6 +39,12 @@ modules:
     docs_path: docs/commands/
     domain: command-line helpers
     stability: active
+    submodules:
+      email_cleanup:
+        source_path: src/assetutilities/cli/email_cleanup.py
+        tests_path: tests/unit/test_email_cleanup.py
+        docs_path: docs/sub_gmail/filters.md
+        domain: Gmail message retention and spam cleanup
   - name: common
     source_path: src/assetutilities/common/
     tests_path: tests/unit/

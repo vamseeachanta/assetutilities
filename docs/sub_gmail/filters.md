@@ -1,88 +1,62 @@
-## Gmail Filters
+# Clean up Gmail
 
-Gmail filters are rules that automatically organize emails based on search criteria. They can be used to: 
-- Archive emails 
-- Delete emails
-- Star emails
-- Apply labels to emails
-- Mark emails as spam
-- Forward emails
+Star a message or mark it **Important** to keep it on every cleanup run.
+Either marker is enough, even in Spam. The command also respects the
+`RetainForever` label from the earlier guide and skips drafts and Trash.
+It checks each message separately, so an old reply can go to Trash while
+a starred reply in the same conversation stays.
 
-## Gmail Filters for Email Cleanup
+Save any files or records you need long term outside the mailbox first.
+The default policy covers **all mail**, including archived and sent mail.
+It moves messages to Trash only when they are **older than 365 days**.
+A message exactly 365 days old stays. The calculation uses Gmail's
+[internal timestamp](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages)
+and 24-hour days.
 
+## Preview and apply
 
-### 1. Retaining Starred and Important Emails Forever
+1. Have the account owner enable the Gmail API and supply a current OAuth
+   access token for the intended mailbox through the `GMAIL_ACCESS_TOKEN`
+   environment variable. Use the
+   [Gmail scope](https://developers.google.com/workspace/gmail/api/auth/scopes)
+   `https://www.googleapis.com/auth/gmail.readonly` for a read-only preview
+   or `https://www.googleapis.com/auth/gmail.modify` to apply changes.
+   Keep tokens out of files, command arguments and version control.
+2. From the repository root, preview the default policy. The command prints
+   a count and makes no changes.
 
-### **Filter Criteria:**
-
-- Ensures starred and important emails are never deleted.
-
- ### **Gmail Filter Setup:**
-
-1. Go to **Gmail Settings** → **Filters and Blocked Addresses** → **Create a new filter**.
-2. Enter the following message in Has_words:
+   ```sh
+   uv run python -m assetutilities.cli.email_cleanup
    ```
-   is:important OR is:starred
+
+3. To change the policy, use positive whole days. For example, preview a
+   180-day limit with a separate 7-day limit for messages already in Spam.
+   Without `--spam-days`, Spam follows `--days`.
+
+   ```sh
+   uv run python -m assetutilities.cli.email_cleanup --days 180 --spam-days 7
    ```
-3. Click **Create filter**.
-4. Check the box for **Never send it to Spam**.
-5. Check the box for **Never delete it**.
-   
-   - if there is no option create a label for it.
-   - check the box **Apply the label** , create new label "RetainForever" , click create
-  
-6. Click **Create filter**.
 
----
+4. Review the count and your protected messages. Add `--apply` to the
+   command you previewed to [move matches to Trash](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/trash).
+   For the default 365-day policy, run
 
-### 2. Automatically Deleting Spam Emails
-
-### **Filter Criteria:**
-
-- Deletes existing spam emails and incoming spams.
-
-### **Gmail Filter Setup:**
-
-1. Go to **Gmail Settings** → **Filters and Blocked Addresses** → **Create a new filter**.
-2. Enter the following message in include_the_words:
+   ```sh
+   uv run python -m assetutilities.cli.email_cleanup --apply
    ```
-   is:spam
-   ```
-3. Click **Create filter**.
-4. Check the box for **Delete it**.
-5. Check **Also apply filter to matching conversations** - To apply for existing spam emails
-6. Click **Create filter**.
 
----
+Each run searches again and checks current labels before moving a message.
+If a run stops partway through, check Trash and rerun the preview with a
+valid token. The command never empties Trash. Repeat periodically as messages
+age. Gmail's [incoming filters](https://support.google.com/mail/answer/6579)
+do not schedule a cleanup when an existing message crosses the age limit.
 
-### 3. Deleting Emails Older Than 1 Year 
+## Reduce spam over time
 
-### **Filter Criteria:**
-
-- Emails older than **365 days**
-- Excludes **starred** and **important** emails 
-
-### **Gmail Filter Setup:**
-
-1. Go to **Gmail Settings** → **Filters and Blocked Addresses** → **Create a new filter**.
-2. Enter the following message in Has_words:
-   ```
-   older_than:365d -is:important -is:starred
-   ```
-   - -is:important : excludes important emails from deletion
-   - -is:starred : excludes starred emails from deletion
-  
-3. Click **Create filter**.
-4. Check the box for **Delete it**.
-5. Check **Also apply filter to matching conversations** - To apply for existing emails 
-6. Click **Create filter**.
-
-
-
-## **Verification & Testing**
-- Check the **Trash folder** after creating filters to confirm emails are being moved correctly.
-- Check the **Spam folder** after creating spam filter to ensure spam emails are deleted.
-- Ensure important and starred emails remain untouched by checking in their fields.
-
----
-
+- Use [Report spam](https://support.google.com/mail/answer/1366858) on unwanted
+  messages in the inbox to help Gmail recognize similar mail. Moving an old
+  message to Trash does not report it as spam.
+- Check Spam for mistakes and choose **Not spam** on legitimate messages.
+  Restore wanted mail from Trash too. Gmail [automatically deletes mail in
+  Spam and Trash after 30 days](https://support.google.com/mail/answer/7015314).
+  Cleanup protections cannot override Gmail's own deletion policy.
