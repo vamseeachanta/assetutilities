@@ -19,7 +19,7 @@ def ReadJsonFile(filename):
 
 
 ## providing the path for the JSON files
-path_to_json = "C:/Users/Desktop/project/"  # Add your files path here change '\' to '/'
+path_to_json = "./project/"  # Add your files path here change '\' to '/'
 ## Writing condition to check the file is JSON by endswith('.json')
 json_files = [
     pos_json for pos_json in os.listdir(path_to_json) if pos_json.endswith(".json")

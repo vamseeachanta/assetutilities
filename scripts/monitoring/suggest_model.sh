@@ -24,11 +24,11 @@ if [ -z "$REPO" ] || [ -z "$TASK" ]; then
 fi
 
 # Determine repository tier
-WORK_TIER1="workspace-hub|digitalmodel|energy|frontierdeepwater"
-WORK_TIER2="aceengineercode|assetutilities|worldenergydata|rock-oil-field|teamresumes"
-WORK_TIER3="doris|saipem|OGManufacturing|seanation"
-PERSONAL_ACTIVE="aceengineer-admin|aceengineer-website"
-PERSONAL_EXPERIMENTAL="hobbies|sd-work|acma-projects|achantas-data"
+WORK_TIER1="workspace-hub|digitalmodel|energy|example-offshore"
+WORK_TIER2="example-engineering|assetutilities|worldenergydata|example-field|example-profiles"
+WORK_TIER3="section|example-contractor|example-manufacturing|example-marine"
+PERSONAL_ACTIVE="example-admin|aceengineer-website"
+PERSONAL_EXPERIMENTAL="hobbies|example-work|example-project|example-records"
 
 # Complexity indicators
 OPUS_KEYWORDS="architecture|refactor|design|security|complex|multi-file|algorithm|optimization|strategy|planning|cross-repository|performance|migration"

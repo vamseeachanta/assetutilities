@@ -34,7 +34,7 @@ class AIAgentManager:
     """Manages AI agents from AITmpl and Claude Code Templates."""
     
     def __init__(self):
-        self.catalog_path = Path("/mnt/github/github/.agent-os/resources/aitmpl_agents_catalog.yaml")
+        self.catalog_path = Path("../.agent-os/resources/aitmpl_agents_catalog.yaml")
         self.catalog = self._load_catalog()
         
     def _load_catalog(self) -> Dict:

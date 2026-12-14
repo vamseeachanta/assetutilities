@@ -285,7 +285,7 @@ class TestRepositoryLevelManager:
         domain_knowledge = {
             'business_domain': 'financial_services',
             'key_concepts': {
-                'assets': 'Financial instruments and investments',
+                'assets': 'Financial instruments and example-finance',
                 'utilities': 'Tools for processing financial data',
                 'compliance': 'Regulatory requirements and reporting'
             },

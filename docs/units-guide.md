@@ -272,7 +272,7 @@ q = ureg.Quantity(1000, "bpd")
 print(q.to("m**3 / s"))
 ```
 
-## OrcaFlex Integration (rock-oil-field)
+## OrcaFlex Integration (example-field)
 
 The `rock_oil_field.units.orcaflex_adapter` wraps OrcaFlex parameters with unit tracking.
 

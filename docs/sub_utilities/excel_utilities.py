@@ -110,7 +110,7 @@ if __name__ == "__main__":
 
     # copy_and_paste_one_time_config = {
     #     'wb_name':
-    #         'C:\\Users\\ss7a2365\\Documents\\github\\energy\\py\\utilities\\config.xlsx',
+    #         '.\\Documents\\github\\energy\\py\\utilities\\config.xlsx',
     #     'source_sheet':
     #         'config1',
     #     'source_range': {
@@ -129,7 +129,7 @@ if __name__ == "__main__":
     # eu.copy_and_paste_one_time(copy_and_paste_one_time_config)
 
     copy_and_paste_config_repeat = {
-        "wb_name": "C:\\Users\\ss7a2365\\Desktop\\expt.xlsx",
+        "wb_name": ".\\Desktop\\expt.xlsx",
         "source_sheet": "Post-processing - Dynamic",
         "source_range": {"start": (32, 1), "end": (58, 9)},
         "destination_sheet": "Post-processing - Dynamic",

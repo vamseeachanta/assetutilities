@@ -6,12 +6,12 @@
 - find poetry path:
 ```
 poetry env info --path
-C:\Users\Sk Samdan\Desktop\github\assethold\.venv
+.\Desktop\github\assethold\.venv
 ```
 
 - activate the environment:
 ```
-C:\Users\Sk Samdan\Desktop\github\assethold\.venv\Scripts\activate
+.\Desktop\github\assethold\.venv\Scripts\activate
 ```
 
 **env info**

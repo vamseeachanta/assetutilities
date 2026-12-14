@@ -6,10 +6,10 @@ All slash commands are now easily accessible through the `slash` wrapper:
 
 ```bash
 # From any directory:
-/mnt/github/github/assetutilities/slash <command> [options]
+../assetutilities/slash <command> [options]
 
 # Or add to PATH:
-export PATH="/mnt/github/github/assetutilities:$PATH"
+export PATH="../assetutilities:$PATH"
 slash <command> [options]
 ```
 
@@ -72,7 +72,7 @@ import subprocess
 
 # Run any slash command
 result = subprocess.run([
-    "/mnt/github/github/assetutilities/slash",
+    "../assetutilities/slash",
     "git-trunk-flow"
 ], capture_output=True, text=True)
 ```
@@ -84,14 +84,14 @@ Claude can discover available commands:
 ```python
 # Search for relevant commands
 subprocess.run([
-    "/mnt/github/github/assetutilities/slash",
+    "../assetutilities/slash",
     "search-commands",
     "git"
 ])
 
 # List all commands
 subprocess.run([
-    "/mnt/github/github/assetutilities/slash",
+    "../assetutilities/slash",
     "--list"
 ])
 ```
@@ -103,7 +103,7 @@ Get help for any command:
 ```python
 # Get command help
 subprocess.run([
-    "/mnt/github/github/assetutilities/slash",
+    "../assetutilities/slash",
     "git-trunk-flow",
     "--help"
 ])
@@ -115,7 +115,7 @@ subprocess.run([
 
 ```bash
 # Add to .bashrc or .zshrc
-export PATH="/mnt/github/github/assetutilities:$PATH"
+export PATH="../assetutilities:$PATH"
 
 # Now use directly
 slash git-trunk-flow
@@ -126,7 +126,7 @@ slash search-commands
 
 ```bash
 # Source the completion script
-source /mnt/github/github/assetutilities/slash_completion.bash
+source ../assetutilities/slash_completion.bash
 
 # Now use tab completion
 slash <TAB><TAB>  # Shows all commands
@@ -137,7 +137,7 @@ slash git-<TAB>    # Shows git commands
 
 ```bash
 # Add to .bashrc or .zshrc
-alias s='/mnt/github/github/assetutilities/slash'
+alias s='../assetutilities/slash'
 
 # Use short alias
 s git-trunk-flow
@@ -212,14 +212,14 @@ def run_slash_command(command, *args):
     """Run a slash command from Claude."""
     import subprocess
     
-    cmd = ["/mnt/github/github/assetutilities/slash", command]
+    cmd = ["../assetutilities/slash", command]
     cmd.extend(args)
     
     result = subprocess.run(
         cmd,
         capture_output=True,
         text=True,
-        cwd="/mnt/github/github"  # Or specific repo
+        cwd=".."  # Or specific repo
     )
     
     if result.returncode == 0:

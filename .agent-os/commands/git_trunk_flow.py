@@ -30,5 +30,5 @@ elif "commit" in "git_trunk_flow":
     new_args.extend(args)  # Pass commit message
 
 # Execute new command
-cmd = [sys.executable, "/mnt/github/github/.agent-os/commands/git.py"] + new_args[1:]
+cmd = [sys.executable, "../.agent-os/commands/git.py"] + new_args[1:]
 subprocess.run(cmd)

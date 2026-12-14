@@ -25,8 +25,8 @@ def read_file_input_and_calculate_algorithm(file_name, data_source=None):
 
 
 if __name__ == "__main__":
-    # file_name = "C://Users//kuriags//Documents//projects//code//dynacard//testData//testCases//NoError_withSurveyData.json"
-    file_name = "C://Users//kuriags//Documents//projects//code//dynacard//test_scripts//input_data//GRANTHM_PO.xlsx"
+    # file_name = ".//Documents//projects//code//dynacard//testData//testCases//NoError_withSurveyData.json"
+    file_name = ".//Documents//projects//code//dynacard//test_scripts//input_data//GRANTHM_PO.xlsx"
 
     read_file_input_and_calculate_algorithm(file_name)
 

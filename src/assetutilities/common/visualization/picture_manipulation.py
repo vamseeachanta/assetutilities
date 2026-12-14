@@ -9,7 +9,7 @@ class PictureManipulation:
         pass
 
     def remove_background(self, image):
-        input_path = "/Users/saiachanta/Desktop/pih_step08_elevation.jpg"
+        input_path = "./Desktop/pih_step08_elevation.jpg"
         output_path = "result5.png"
 
         if os.path.exists(input_path):
@@ -34,10 +34,10 @@ class PictureManipulation:
     def overlap_images(self, cfg):
         from PIL import Image
 
-        image1 = Image.open("/Users/saiachanta/kk/result1.png")
-        image2 = Image.open("/Users/saiachanta/kk/result2.png")
-        image3 = Image.open("/Users/saiachanta/kk/result3.png")
-        image4 = Image.open("/Users/saiachanta/kk/result5.png")
+        image1 = Image.open("./kk/result1.png")
+        image2 = Image.open("./kk/result2.png")
+        image3 = Image.open("./kk/result3.png")
+        image4 = Image.open("./kk/result5.png")
 
         canvas = Image.new("RGBA", image1.size, (255, 255, 255, 0))
 
@@ -46,5 +46,5 @@ class PictureManipulation:
         canvas.paste(image3, (0, 0), mask=image3)
         canvas.paste(image4, (0, 0), mask=image4)
 
-        canvas.save("/Users/saiachanta/kk/lastresult.png")
+        canvas.save("./kk/lastresult.png")
         canvas.show()

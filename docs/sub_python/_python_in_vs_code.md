@@ -38,9 +38,9 @@ Example configurations
 
 | key |   Value (sample) |  Setting |  Purpose |
 |---|---|---|---|
-| python.formatting.yapfPath | C:\\Users\\Vamsee Achanta\\miniconda3\\Scripts\\yapf.exe  | yapf path for formatting |
+| python.formatting.yapfPath | .\\miniconda3\\Scripts\\yapf.exe  | yapf path for formatting |
 | python.formatting.yapfArgs | [] | key, value properties |
-| python.sortImports.path | C:\\Users\\Vamsee Achanta\\miniconda3\\Scripts\\isort.exe | key, value properties |
+| python.sortImports.path | .\\miniconda3\\Scripts\\isort.exe | key, value properties |
 | python.sortImports.args | [] | key, value properties |
 
 ## References

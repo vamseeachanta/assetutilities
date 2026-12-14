@@ -106,7 +106,7 @@ class CrossRepoSetup:
             Path.cwd().parent / "assetutilities",
             Path.home() / "projects" / "assetutilities",
             Path.home() / "github" / "assetutilities",
-            Path("/mnt/github/github/assetutilities"),
+            Path("../assetutilities"),
         ]
         
         for path in possible_paths:
@@ -178,7 +178,7 @@ class CrossRepoSetup:
                 "engineer", "analysis", "simulation", "model", "energy", "rock", "oil", "field"
             ],
             RepositoryType.PROJECT_MANAGEMENT: [
-                "project", "client", "investment", "resume", "acma"
+                "project", "client", "investment", "resume", "example-group"
             ],
             RepositoryType.INFRASTRUCTURE: [
                 "asset", "infrastructure", "starter", "template", "utilities"

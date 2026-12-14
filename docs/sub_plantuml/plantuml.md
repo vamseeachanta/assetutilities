@@ -188,7 +188,7 @@ For developers, getting it to work in in other IDEs may be difficult.
 ### Command line execution
 
 If plantuml extenion is installed in vs code, execute below in VS code terminal
-plantuml "C:\Users\Vamsee Achanta\GitHub\energy\tools\puml\gantt.puml"
+plantuml ".\GitHub\energy\tools\puml\gantt.puml"
 
 Output file will be saved in same folder as the root folder. The default output is typically .png
 To obtain other extensions:

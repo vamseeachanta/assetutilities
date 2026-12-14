@@ -15,19 +15,19 @@ important_paths:
 report_details:
   name: "Pipeline Lateral Buckling Evaluation"
   client_logo: "client-logo.png"
-  project_name: "Pemex Zama FEED"
-  project_num: "61850"
-  engineer: "VA"
+  project_name: "Example pipeline"
+  project_num: "EX-001"
+  engineer: "Engineer"
   reviewer: "TBD"
   date: "2021/10/22"
   addnl_note: "20 inch Gas Flowline Lateral Buckling (Design Condition-Corroded)"
-  # required for doriswriter
+  # required for sectionwriter
   # expect document to be written as target_file_start + "."+ timestamp + ".out" + target_report_type
   target_file_stub: "20inch_gas"
   
   # If report_writer_class is not specified, DefaultMDWriter will be used
   # Specify a custom writer class to override the default behavior
-  report_writer_class: "DorisDocxWriter"
+  report_writer_class: "SectionDocxWriter"
 
   # optional fields
   target_report_type: "docx"

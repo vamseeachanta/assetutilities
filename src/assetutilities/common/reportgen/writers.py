@@ -279,7 +279,7 @@ ReportWriterRegistry.register("DefaultHTMLWriter", DefaultHTMLWriter)
 
 # - [ ] #todo refactor this
 #   - [ ] centralize file path generation and validation (? or want to move to reportgen level probably not.. but just dropping the idea here)
-#   - [ ] ensure both classes stick to output file naming conventions followed by DorisMarkdownWriter and DorisDocxWriter classes
+#   - [ ] ensure both classes stick to output file naming conventions followed by SectionMarkdownWriter and SectionDocxWriter classes
 #   - [ ] clean up and refactor templates/modules/reportgen/reportgen-cfg.yml removes un-necessary elements like
 #         target_md_file, target_word_file.
 #         use conventions followed by reportgen-cfg-20in-docx.yml :   target_file_stub, report_writer_class, target_report_type

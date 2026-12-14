@@ -25,7 +25,7 @@ class TestEnhancedSpecsIntegration:
         """Test enhanced specs configuration creation."""
         config = self.integration.create_enhanced_specs_config(
             "test-module", 
-            ["assetutilities", "pyproject-starter"]
+            ["assetutilities", "example-starter"]
         )
         
         # Verify configuration structure
@@ -35,7 +35,7 @@ class TestEnhancedSpecsIntegration:
         
         assert "configuration" in config
         assert config["configuration"]["agent_module"] == "test-module"
-        assert config["configuration"]["repositories"] == ["assetutilities", "pyproject-starter"]
+        assert config["configuration"]["repositories"] == ["assetutilities", "example-starter"]
         
         # Verify features are enabled
         features = config["configuration"]["features"]
@@ -208,7 +208,7 @@ class TestEndToEndIntegration:
         result = command.execute([
             "/create-module-agent", "integration-test",
             "--type", "infrastructure",
-            "--repos", "assetutilities,pyproject-starter"
+            "--repos", "assetutilities,example-starter"
         ])
         
         assert result.success is True
@@ -227,7 +227,7 @@ class TestEndToEndIntegration:
         
         assert config["configuration"]["agent_module"] == "integration-test"
         assert "assetutilities" in config["configuration"]["repositories"]
-        assert "pyproject-starter" in config["configuration"]["repositories"]
+        assert "example-starter" in config["configuration"]["repositories"]
 
     def test_multiple_agent_creation(self):
         """Test creating multiple agents with different configurations."""

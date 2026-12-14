@@ -145,7 +145,7 @@ conda env list	REM Display all environments in Conda
 
 ### Errors
 
-"ERROR: Could not install packages due to an OSError: [WinError 5] Access is denied: 'C:\\Users\\username\\AppData\\Local\\Temp\\pip-uninstall-3senkzeyr\\flask.exe'"
+"ERROR: Could not install packages due to an OSError: [WinError 5] Access is denied: '.\\AppData\\Local\\Temp\\pip-uninstall-3senkzeyr\\flask.exe'"
 
 or server:
 

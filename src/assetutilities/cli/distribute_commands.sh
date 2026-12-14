@@ -3,8 +3,8 @@
 # This script can be run from any directory
 
 # Configuration
-ASSETUTILITIES_DIR="/mnt/github/github/assetutilities"
-TARGET_DIR="${1:-/mnt/github/github}"
+ASSETUTILITIES_DIR="../assetutilities"
+TARGET_DIR="${1:-..}"
 PARALLEL="${2:-5}"
 
 echo "🚀 Distributing AssetUtilities Slash Commands"

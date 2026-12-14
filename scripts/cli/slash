@@ -17,7 +17,7 @@ class SlashRunner:
     
     def __init__(self):
         self.current_dir = Path.cwd()
-        self.workspace = Path("/mnt/github/github")
+        self.workspace = Path("..")
         self.master_repo = self.workspace / "assetutilities"
         
     def find_command(self, command: str) -> Optional[Path]:

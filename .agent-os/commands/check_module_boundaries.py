@@ -31,7 +31,7 @@ class ModuleBoundaryChecker:
             'utilities': 'Common utilities',
             'maintenance': 'Maintenance tracking'
         },
-        'frontierdeepwater': {
+        'example-offshore': {
             'deepwater': 'Deepwater systems',
             'subsea': 'Subsea engineering',
             'risers': 'Riser analysis'
@@ -67,7 +67,7 @@ class ModuleBoundaryChecker:
         repo_indicators = {
             'digitalmodel': ['src/modules/orcaflex', 'src/modules/aqwa'],
             'assetutilities': ['src/modules/asset_management', '.common-commands'],
-            'frontierdeepwater': ['src/modules/deepwater', 'src/modules/subsea']
+            'example-offshore': ['src/modules/deepwater', 'src/modules/subsea']
         }
         
         for repo_name, indicators in repo_indicators.items():

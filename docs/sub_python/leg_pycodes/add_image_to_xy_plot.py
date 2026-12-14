@@ -28,7 +28,7 @@ def add_image_to_plot(image_path, x_min, x_max, y_min, y_max, alpha):
     plt.savefig("docs/leg_pycodes/add_image_to_xy_plot.png")
 
 
-image_path = r"C:\github\assetutilities\docs\leg_pycodes\image_for_plot.png"
+image_path = r".\assetutilities\docs\leg_pycodes\image_for_plot.png"
 x_min, x_max = 10, 2
 y_min, y_max = 2, 3
 alpha = 0.3

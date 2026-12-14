@@ -12,7 +12,7 @@ mail = Mail(app)
 
 app.config["MAIL_SERVER"] = "smtp.gmail.com"
 app.config["MAIL_PORT"] = 465
-app.config["MAIL_USERNAME"] = "myID@gmail.com"
+app.config["MAIL_USERNAME"] = "user@example.com"
 app.config["MAIL_PASSWORD"] = "****"
 app.config["MAIL_USE_TLS"] = False
 app.config["MAIL_USE_SSL"] = True
@@ -21,7 +21,7 @@ mail = Mail(app)
 
 @app.route("/")
 def index():
-    msg = Message("Hello", sender="myID@gmail.com", recipients=["abc@gmail.com"])
+    msg = Message("Hello", sender="user@example.com", recipients=["user@example.com"])
     msg.body = "Hello Flask message sent from Flask-Mail"
     mail.send(msg)
     return "Sent"

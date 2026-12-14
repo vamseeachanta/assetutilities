@@ -72,7 +72,7 @@ class TestEndToEndIntegration:
         args = [
             "create-module-agent", "api-documentation",
             "--type", "engineering",
-            "--repos", "assetutilities,pyproject-starter",
+            "--repos", "assetutilities,example-starter",
             "--templates", "engineering,documentation",
             "--context-cache", "true"
         ]
@@ -99,7 +99,7 @@ class TestEndToEndIntegration:
         args = [
             "create-module-agent", "enhanced-test-agent",
             "--type", "engineering",
-            "--repos", "assetutilities,pyproject-starter"
+            "--repos", "assetutilities,example-starter"
         ]
         
         result = command.execute(args)
@@ -175,9 +175,9 @@ class TestEndToEndIntegration:
         # Test with multiple different repository types
         repos = [
             "assetutilities",      # Python library
-            "pyproject-starter",   # Template repository
+            "example-starter",   # Template repository
             "worldenergydata",     # Data repository
-            "frontierdeepwater"    # Domain-specific repository
+            "example-offshore"    # Domain-specific repository
         ]
         
         args = [
@@ -243,7 +243,7 @@ class TestCrossRepositoryIntegration:
         args = [
             "create-module-agent", "cross-repo-agent",
             "--type", "engineering",
-            "--repos", "assetutilities,pyproject-starter,worldenergydata"
+            "--repos", "assetutilities,example-starter,worldenergydata"
         ]
         
         result = command.execute(args)
@@ -316,7 +316,7 @@ class TestPerformanceAndScalability:
             {
                 "module_name": "agent-3",
                 "agent_type": "documentation",
-                "repos": ["pyproject-starter"]
+                "repos": ["example-starter"]
             }
         ]
         
@@ -345,11 +345,11 @@ class TestPerformanceAndScalability:
         
         # Use all available repositories
         all_repos = [
-            "aceengineer-website", "aceengineercode", "digitalmodel",
-            "energy", "rock-oil-field", "saipem", "acma-projects",
-            "client_projects", "investments", "teamresumes", "assethold",
-            "assetutilities", "pyproject-starter", "worldenergydata",
-            "ai-native-traditional-eng", "frontierdeepwater", "OGManufacturing"
+            "aceengineer-website", "example-engineering", "digitalmodel",
+            "energy", "example-field", "example-contractor", "example-project",
+            "example-projects", "example-finance", "example-profiles", "assethold",
+            "assetutilities", "example-starter", "worldenergydata",
+            "example-research", "example-offshore", "example-manufacturing"
         ]
         
         args = [
@@ -512,7 +512,7 @@ class TestConfigurationAndCustomization:
         config_file = Path(self.temp_dir) / "agent_config.yaml"
         config_data = {
             "default_agent_type": "engineering",
-            "default_repos": ["assetutilities", "pyproject-starter"],
+            "default_repos": ["assetutilities", "example-starter"],
             "context_cache": True,
             "enhanced_specs": True,
             "templates": ["engineering"],
@@ -665,11 +665,11 @@ class TestCoverageValidation:
         command = CreateModuleAgentCommand(base_dir=Path(temp_dir))
 
         repo_categories = {
-            "python_libraries": ["assetutilities", "pyproject-starter"],
+            "python_libraries": ["assetutilities", "example-starter"],
             "data_repositories": ["worldenergydata"],
             "websites": ["aceengineer-website"],
-            "domain_specific": ["frontierdeepwater", "OGManufacturing"],
-            "project_management": ["client_projects", "investments"]
+            "domain_specific": ["example-offshore", "example-manufacturing"],
+            "project_management": ["example-projects", "example-finance"]
         }
 
         # Flatten and verify create_module_agent handles all repo types

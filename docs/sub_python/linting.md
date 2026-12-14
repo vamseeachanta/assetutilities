@@ -120,7 +120,7 @@ exclude = '''
 
 <code>
 
-"python.defaultInterpreterPath": "c:\\Users\\vamseea\\AppData\\Local\\miniconda3\\envs\\digitalmodel\\python.exe",
+"python.defaultInterpreterPath": ".\\AppData\\Local\\miniconda3\\envs\\digitalmodel\\python.exe",
 "python.formatting.provider": "black",
 "python.terminal.activateEnvironment": true,
 "[python]": {

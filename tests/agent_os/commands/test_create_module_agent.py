@@ -34,14 +34,14 @@ class TestArgumentParser:
         args = parser.parse([
             "/create-module-agent", "devops",
             "--type", "infrastructure",
-            "--repos", "assetutilities,pyproject-starter",
+            "--repos", "assetutilities,example-starter",
             "--context-cache", "false",
             "--templates", "infrastructure,monitoring"
         ])
         
         assert args.module_name == "devops"
         assert args.type == "infrastructure"
-        assert args.repos == ["assetutilities", "pyproject-starter"]
+        assert args.repos == ["assetutilities", "example-starter"]
         assert args.context_cache is False
         assert args.templates == ["infrastructure", "monitoring"]
 
@@ -140,13 +140,13 @@ class TestConfigGenerator:
         config = generator.generate_agent_config(
             module_name="devops",
             agent_type="infrastructure",
-            repos=["assetutilities", "pyproject-starter"],
+            repos=["assetutilities", "example-starter"],
             templates=["infrastructure", "monitoring"]
         )
         
         assert config["name"] == "devops"
         assert config["type"] == "infrastructure"
-        assert config["repositories"] == ["assetutilities", "pyproject-starter"]
+        assert config["repositories"] == ["assetutilities", "example-starter"]
         assert config["templates"] == ["infrastructure", "monitoring"]
         assert "context_optimization" in config
         assert config["context_optimization"]["enabled"] is True
@@ -183,7 +183,7 @@ class TestCreateModuleAgentCommand:
         result = self.command.execute([
             "/create-module-agent", "devops",
             "--type", "infrastructure",
-            "--repos", "assetutilities,pyproject-starter"
+            "--repos", "assetutilities,example-starter"
         ])
         
         assert result.success is True

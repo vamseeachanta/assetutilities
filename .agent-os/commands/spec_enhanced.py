@@ -32,7 +32,7 @@ class TemplateManager:
     """Manages AI development templates."""
     
     def __init__(self):
-        self.resources_path = Path("/mnt/github/github/.agent-os/resources/ai_templates.yaml")
+        self.resources_path = Path("../.agent-os/resources/ai_templates.yaml")
         self.templates = self._load_templates()
         self.local_cache = Path.home() / ".agent-os" / "template-cache"
         self.local_cache.mkdir(parents=True, exist_ok=True)

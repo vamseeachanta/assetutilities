@@ -201,7 +201,7 @@ def test_restricted_ambiguous_client_pathleak_nonredist_fail_projection():
         "ambiguous": {"redistribution": "public", "license": "ambiguous"},
         "client_specific": {"redistribution": "client_specific", "license": "MIT"},
         "path_leak": {"redistribution": "public", "license": "MIT",
-                       "evidence_path": "/home/vamsee/client/LICENSE.txt"},
+                       "evidence_path": "/home/example/client/LICENSE.txt"},
         "non_redistributable": {"redistribution": "non_redistributable", "license": "MIT"},
     }
     for label, lic in failing_licenses.items():

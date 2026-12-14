@@ -47,7 +47,7 @@ The `/sync-all-commands` script provides bidirectional synchronization of slash 
 
 ```bash
 # From assetutilities directory
-cd /mnt/github/github/assetutilities
+cd ../assetutilities
 python .agent-os/commands/sync_all_commands.py
 ```
 
@@ -77,24 +77,24 @@ python .agent-os/commands/sync_all_commands.py --master-repo /path/to/master
 
 ### Example 1: Collect New Commands
 
-Someone created a new `/data-migration` command in the `aceengineer-admin` repo:
+Someone created a new `/data-migration` command in the `example-admin` repo:
 
 ```bash
 # Run sync to collect it
-cd /mnt/github/github/assetutilities
+cd ../assetutilities
 python .agent-os/commands/sync_all_commands.py
 
 # Output:
 🔍 Scanning all repositories for slash commands...
-  📦 aceengineer-admin: 6 commands found
+  📦 example-admin: 6 commands found
   📦 aceengineer-website: 5 commands found
   ...
 
 🆕 Found 1 new command:
-  • /data-migration (in aceengineer-admin)
+  • /data-migration (in example-admin)
 
 📥 Syncing new commands to master...
-  ✅ Synced new command: /data-migration from aceengineer-admin
+  ✅ Synced new command: /data-migration from example-admin
 ```
 
 ### Example 2: Update Modified Commands
@@ -200,8 +200,8 @@ The JSON sync report contains:
 ```json
 {
   "timestamp": "2024-08-12T14:25:30",
-  "workspace": "/mnt/github/github",
-  "master_repo": "/mnt/github/github/assetutilities",
+  "workspace": "..",
+  "master_repo": "../assetutilities",
   "statistics": {
     "total_repositories": 25,
     "total_commands": 8,
@@ -211,8 +211,8 @@ The JSON sync report contains:
   },
   "new_commands": {
     "/data-migration": {
-      "found_in": ["aceengineer-admin"],
-      "selected_from": "aceengineer-admin"
+      "found_in": ["example-admin"],
+      "selected_from": "example-admin"
     }
   },
   "modified_commands": {
@@ -223,7 +223,7 @@ The JSON sync report contains:
   },
   "all_commands": {
     "/git-trunk-flow": {
-      "repositories": ["assetutilities", "aceengineer-admin", ...],
+      "repositories": ["assetutilities", "example-admin", ...],
       "versions": 1
     }
   }

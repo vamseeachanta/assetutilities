@@ -77,7 +77,7 @@ Custom slash commands for repository management and automation.
 ./slash_commands.py /propagate-commands --commands /modernize-deps
 
 # Target specific directory
-./slash_commands.py /propagate-commands --target-dir /mnt/github/github
+./slash_commands.py /propagate-commands --target-dir ..
 
 # Force overwrite existing commands
 ./slash_commands.py /propagate-commands --force

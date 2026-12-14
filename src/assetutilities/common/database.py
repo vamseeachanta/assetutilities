@@ -288,7 +288,7 @@ class Database:
                 import pyodbc  # type: ignore
 
                 # Build the DBQ from the configured database path. A previous
-                # hardcoded developer path (C:\Users\achantv\...) that overrode
+                # hardcoded developer path (.\...) that overrode
                 # this value was removed (review 2026-05-23) so the connection
                 # is no longer bound to one machine.
                 dbq = rf"DBQ={PureWindowsPath(self.database)}"

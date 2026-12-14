@@ -1,4 +1,4 @@
-create a new github repository ai-native-traditional-eng
+create a new github repository example-research
 
 AI-native approaches for traditional engineering
 

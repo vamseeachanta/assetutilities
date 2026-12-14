@@ -25,84 +25,18 @@ hub_configuration:
         type: "web_application"
         primary_modules: ["visualization", "authentication"]
         integration_level: "full"
-        
-      - name: "aceengineercode"
-        type: "analysis_tools"
-        primary_modules: ["agent-os", "file-management", "git-utilities"]
-        integration_level: "full"
-        
       - name: "digitalmodel"
         type: "simulation_framework"
         primary_modules: ["visualization", "file-management"]
         integration_level: "partial"
-        
-      - name: "energy"
-        type: "energy_analysis"
-        primary_modules: ["visualization", "file-management"]
-        integration_level: "partial"
-        
-      - name: "rock-oil-field"
-        type: "geological_analysis"
-        primary_modules: ["visualization", "file-management"]
-        integration_level: "partial"
-        
-      - name: "saipem"
-        type: "industrial_analysis"
-        primary_modules: ["visualization", "file-management"]
-        integration_level: "partial"
-    
-    project_management:
-      - name: "acma-projects"
-        type: "project_tracking"
-        primary_modules: ["agent-os", "authentication", "git-utilities"]
-        integration_level: "full"
-        
-      - name: "client_projects"
-        type: "client_management"
-        primary_modules: ["agent-os", "authentication", "file-management"]
-        integration_level: "full"
-        
-      - name: "investments"
-        type: "financial_tracking"
-        primary_modules: ["visualization", "authentication"]
-        integration_level: "partial"
-        
-      - name: "teamresumes"
-        type: "hr_management"
-        primary_modules: ["authentication", "file-management"]
-        integration_level: "partial"
-    
     infrastructure:
       - name: "assethold"
         type: "asset_management"
         primary_modules: ["file-management", "authentication"]
         integration_level: "partial"
-        
-      - name: "pyproject-starter"
-        type: "project_template"
-        primary_modules: ["agent-os", "git-utilities"]
-        integration_level: "full"
-        
       - name: "worldenergydata"
         type: "data_repository"
         primary_modules: ["file-management", "visualization"]
-        integration_level: "partial"
-    
-    development:
-      - name: "ai-native-traditional-eng"
-        type: "ai_development"
-        primary_modules: ["agent-os", "git-utilities"]
-        integration_level: "full"
-    
-    documentation:
-      - name: "frontierdeepwater"
-        type: "technical_documentation"
-        primary_modules: ["agent-os", "file-management"]
-        integration_level: "partial"
-        
-      - name: "OGManufacturing"
-        type: "manufacturing_docs"
-        primary_modules: ["agent-os", "file-management"]
         integration_level: "partial"
 
 # Shared Module Configuration

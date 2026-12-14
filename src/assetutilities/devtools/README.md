@@ -49,7 +49,7 @@ Modernizes dependency management across Python repositories by consolidating all
 assetutils-devtools modernize-deps
 
 # Process specific directory
-assetutils-devtools modernize-deps --target-dir /mnt/github/github
+assetutils-devtools modernize-deps --target-dir ..
 
 # Process specific repositories
 assetutils-devtools modernize-deps --repos repo1 repo2 repo3
@@ -78,7 +78,7 @@ Distributes slash commands from a source repository to multiple target repositor
 **Usage:**
 ```bash
 # Propagate from AssetUtilities (auto-detected)
-assetutils-devtools propagate-commands --target-dir /mnt/github/github
+assetutils-devtools propagate-commands --target-dir ..
 
 # Specify source repository
 assetutils-devtools propagate-commands --source /path/to/source --target-dir /path/to/repos
@@ -113,7 +113,7 @@ modernizer = DependencyModernizer(repo_path, backup=True)
 report = modernizer.modernize()
 
 # Modernize multiple repositories
-base_dir = Path("/mnt/github/github")
+base_dir = Path("..")
 repos = find_python_repositories(base_dir)
 for repo in repos:
     report = modernize_repository(repo, backup=True)
@@ -121,7 +121,7 @@ for repo in repos:
 
 # Propagate commands
 source_repo = Path("/path/to/assetutilities")
-target_dir = Path("/mnt/github/github")
+target_dir = Path("..")
 propagator = CommandPropagator(source_repo, target_dir, force=False)
 
 # Discover available commands
@@ -142,7 +142,7 @@ You can set these environment variables to customize behavior:
 
 ```bash
 # Default target directory for operations
-export ASSETUTILS_TARGET_DIR="/mnt/github/github"
+export ASSETUTILS_TARGET_DIR=".."
 
 # Default number of parallel workers
 export ASSETUTILS_PARALLEL_WORKERS=10

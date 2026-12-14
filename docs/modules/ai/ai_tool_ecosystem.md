@@ -469,7 +469,7 @@ def calculate_net_present_value(cash_flows, discount_rate):
         85.96
         
     Note:
-        Negative cash flows typically represent initial investments,
+        Negative cash flows typically represent initial example-finance,
         while positive flows represent returns or income.
     """
     # AI-generated comprehensive docstring
@@ -1003,7 +1003,7 @@ ai_tool_evaluation = {
 # AI tool ROI calculation
 def calculate_ai_tool_roi(tool_costs, productivity_gains, time_period_months):
     """
-    Calculate ROI for AI tool investments
+    Calculate ROI for AI tool example-finance
     """
     monthly_cost = tool_costs['subscription'] + tool_costs['training']
     total_cost = monthly_cost * time_period_months

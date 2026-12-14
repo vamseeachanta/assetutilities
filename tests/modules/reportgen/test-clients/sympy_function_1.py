@@ -38,11 +38,11 @@ synthesis
             - [ ] tweak decorator - append paragraphs to current section
             - [ ] implement thread safety to singleton pattern
             - [ ] nice to have : consider making reportgen a super class, so sympy_function_1 can inherit from it.
-            - [ ] reportgen-doris-docx, reportgen-doris-md are broken. target_report_type attribute is being erased somewhere. fixit.
-            - [ ] copy doris_writers to default_writers, make reportgen use default writers if one is not specificied
+            - [ ] reportgen-section-docx, reportgen-section-md are broken. target_report_type attribute is being erased somewhere. fixit.
+            - [ ] copy section_writers to default_writers, make reportgen use default writers if one is not specificied
         - [ ] refactor default flush implementation to default markdown and docx
-        - [ ] initializes report generator : easy : use doriswriter
-            - [ ] initializes dorismdwriter (via yml). validate.
+        - [ ] initializes report generator : easy : use sectionwriter
+            - [ ] initializes sectionmdwriter (via yml). validate.
             - [ ] check. what will happen if no writer is specified?
             - [ ] then implement a defaultmdwriter (in writers.py). switch to defaultmdwriter (in yml). validate.
                 - [ ] does not need logo. can skip header section and so on. make the report/file as simple as needed

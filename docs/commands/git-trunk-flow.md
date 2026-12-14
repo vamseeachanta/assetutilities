@@ -61,12 +61,12 @@ The `/git-trunk-flow` command implements industry best practices for trunk-based
 ### Basic Usage
 ```bash
 cd /path/to/your/repo
-python /mnt/github/github/assetutilities/.agent-os/commands/git_trunk_flow.py
+python ../assetutilities/.agent-os/commands/git_trunk_flow.py
 ```
 
 ### As Slash Command (from assetutilities)
 ```bash
-cd /mnt/github/github/assetutilities
+cd ../assetutilities
 ./slash_commands.py /git-trunk-flow
 ```
 
@@ -284,7 +284,7 @@ Modify generator methods to change created file contents:
 ## Contributing
 
 To improve this command:
-1. Edit `/mnt/github/github/assetutilities/.agent-os/commands/git_trunk_flow.py`
+1. Edit `../assetutilities/.agent-os/commands/git_trunk_flow.py`
 2. Test changes locally
 3. Use `/git-trunk-flow` to submit your improvements!
 
