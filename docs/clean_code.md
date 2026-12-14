@@ -84,6 +84,14 @@ Missing, malformed, deleted-file or unnecessary entries fail. Syntax and conflic
 markers always fail, even when a file's digest matches. New exceptions require
 explicit review; refreshing a digest to hide newly introduced debt is prohibited.
 
+If Python raises `MemoryError` or `RecursionError` while parsing, compiling or
+walking a file's syntax tree, the checker reports a `SOURCE` failure at line 0
+and exits with status 1. The diagnostic includes the relative path and exception
+type only. A matching legacy digest cannot suppress the failure, and any conflict
+markers already found remain in the report. If the operating system terminates
+Python or too little memory remains to report the error, no diagnostic is
+guaranteed.
+
 This is a syntactic policy, not name resolution: a locally defined callable
 named `print` is also reported, while aliases and attribute calls are not
 identified as builtin print calls. It does not enforce all naming, typing,
