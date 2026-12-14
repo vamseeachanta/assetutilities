@@ -271,39 +271,3 @@ ureg.define("barrel_per_day = barrel / day = bpd")
 q = ureg.Quantity(1000, "bpd")
 print(q.to("m**3 / s"))
 ```
-
-## OrcaFlex Integration (example-field)
-
-The `rock_oil_field.units.orcaflex_adapter` wraps OrcaFlex parameters with unit tracking.
-
-```python
-from rock_oil_field.units.orcaflex_adapter import (
-    wrap_orcaflex_value,
-    unwrap_for_orcaflex,
-    wrap_model_parameters,
-    wrap_environment,
-)
-
-# Wrap a single value
-depth = wrap_orcaflex_value(150.0, "length", source="model_config")
-print(depth)  # TrackedQuantity(150.0, 'meter', provenance=1)
-
-# Convert and unwrap for OrcaFlex input
-depth_mm = depth.to("mm")
-raw_m = unwrap_for_orcaflex(depth_mm, "length")
-print(raw_m)  # 150.0 (back to meters)
-
-# Batch wrap model parameters
-params = wrap_model_parameters({
-    "water_depth": (150.0, "length"),
-    "mooring_stiffness": (1200.0, "stiffness"),
-    "riser_mass": (25.0, "mass"),
-})
-
-# Wrap environment config with unit inference
-env = wrap_environment({
-    "wave_height": 3.5,
-    "water_depth": 120.0,
-    "temperature": 15.0,
-}, unit_system="SI")
-```
