@@ -23,6 +23,10 @@ This is the canonical documentation entry point for issue routing in
 See [PDF, CSV, text and Git workflows](modules/offline-workflows.md) for input
 contracts, worked answers, output locations and limitations.
 
+[Run in place and track source files with Git](sub_shell/source_file_workflow.html)
+shows how to keep generated folders local with a reusable `.gitignore` and
+verify which inputs Git can track.
+
 ## Curated Routing Surfaces
 
 The [engine registry guide](modules/engine-registry.html) documents runner

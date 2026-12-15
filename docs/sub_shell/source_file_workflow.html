@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run in place and track source files with Git</title>
+<style>
+body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.6 system-ui, sans-serif; color: #202b38 }
+pre { padding: 1rem; background: #f1f4f8; overflow: auto }
+code { overflow-wrap: anywhere }
+table { width: 100%; border-collapse: collapse }
+th, td { padding: .5rem; text-align: left; vertical-align: top; border-bottom: 1px solid #bac5d0 }
+</style>
+<h1>Run in place and track source files with Git</h1>
+<p>Run from the same folder where you edit and commit inputs. This keeps one
+version of each input and avoids a copy step that could leave a stale file in
+the repository. Use this layout when you can direct generated files to known
+folders.</p>
+
+<h2>Choose the folders before the first run</h2>
+<table>
+<thead><tr><th scope="col">Path in the run folder</th><th scope="col">Contents</th><th scope="col">Git policy</th></tr></thead>
+<tbody>
+<tr><td><code>.gitignore</code></td><td>Shared folder rules</td><td>Commit</td></tr>
+<tr><td><code>input.yml</code>, <code>inputs/</code></td><td>Configuration and source data</td><td>Review and commit approved inputs</td></tr>
+<tr><td><code>results/</code></td><td>Regenerable data</td><td>Ignore</td></tr>
+<tr><td><code>outputs/</code></td><td>Rendered reports and figures</td><td>Ignore</td></tr>
+<tr><td><code>scratch/</code></td><td>Temporary files and caches</td><td>Ignore</td></tr>
+</tbody>
+</table>
+<p>Put the <a href="../../examples/source-file-workflow/.gitignore">template</a>
+beside the run inputs. If a <code>.gitignore</code> already exists, merge the
+rules into it and check the combined behavior.</p>
+<pre><code>/results/
+/outputs/
+/scratch/</code></pre>
+<p>The leading slash anchors each name to the folder containing this
+<code>.gitignore</code>. The trailing slash limits the match to directories.
+For example, Git can still track <code>inputs/results/reference.csv</code> and
+a regular file named <code>results</code>. File extensions and initial dots
+or underscores carry no special meaning in these rules.</p>
+
+<h2>Check the example without creating output files</h2>
+<p>The <a href="../../examples/source-file-workflow/input.yml">sample input</a>
+contains three synthetic measurements. From the repository root, ask Git
+which of the following paths it would ignore, even if they do not exist yet.</p>
+<pre><code>cd examples/source-file-workflow
+git check-ignore --no-index --stdin &lt;&lt;'PATHS'
+.gitignore
+input.yml
+inputs/source.dat
+inputs/nested/source.csv
+inputs/results/reference.csv
+.settings.yml
+_source/notes.txt
+results/summary.csv
+results/run 1/series.dat
+outputs/report.txt
+scratch/cache/step.tmp
+PATHS</code></pre>
+<p>With the template alone, Git prints exactly these four paths. The other
+seven remain eligible for tracking.</p>
+<pre><code>results/summary.csv
+results/run 1/series.dat
+outputs/report.txt
+scratch/cache/step.tmp</code></pre>
+
+<h2>Verify each project separately</h2>
+<p>Run the check with the project's own paths. Use
+<code>git check-ignore -v --no-index inputs/source.dat</code> to identify a
+conflicting rule from a parent folder or a global ignore file. After a run,
+review <code>git status --short --ignored -- .</code> before staging inputs.</p>
+<p>Ignore rules leave tracked files under version control. Check for them with
+<code>git ls-files -- results/ outputs/ scratch/</code>. These rules provide
+no backup, grant no permission to delete files and do not control external
+sync tools. Record adoption and verification in each project's own repository.</p>
+</html>
