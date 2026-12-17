@@ -1,6 +1,10 @@
 name: Tests
 
-# PR_GATE_RUNNER configures Gates only; the reusable domain jobs are unchanged.
+# Fast PR gate (owner decision 17 Dec 2026: required checks in 2 to 3 minutes).
+# One job, "Gates": repository gates, then the smoke set plus the tests of the
+# touched modules. The full tree also runs every night (nightly-full.yml).
+#
+# PR_GATE_RUNNER configures the Gates runner.
 # It accepts self-hosted-arm64 (Actions compares without case).
 # Same-repository pull_request, push and workflow_dispatch events may use
 # [self-hosted, Linux, ARM64]. Unset, empty or other values, forks and other
@@ -29,11 +33,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # ----------------------------------------------------- non-test gates ------
-  # Source hygiene, repo-structure contract, and the wheel-package-data guard
-  # (assetutilities#88). These ran as steps inside the old monolithic "Run
-  # Tests" job; they are now their own job and feed the aggregate gate below so
-  # they keep gating without coupling to the per-domain test fan-out.
+  # Source hygiene, repo-structure contract, the wheel-package-data guard
+  # (assetutilities#88) and the selected tests. The tests used to fan out into
+  # one job per domain through workspace-hub's reusable domain-matrix.yml; the
+  # whole tree runs in under a minute on one runner, so the extra jobs only
+  # added start-up time.
   gates:
     name: Gates
     runs-on: >-
@@ -105,16 +109,17 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
-      - name: Install uv
+      # uv keeps its download cache between runs, keyed on uv.lock.
+      - name: Install uv (with cache)
         uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --group test
+        run: uv sync --group test --python 3.12
 
       - name: Test workflow triggers
         run: uv run python -m pytest tests/workflows/test_ci_triggers.py
@@ -141,24 +146,40 @@ jobs:
           uv build --wheel --out-dir dist_check
           uv run python scripts/maintenance/check_wheel_package_data.py dist_check
 
-  # --------------------------------------------------- domain test matrix ----
-  # Modular per-domain test gate. The discover -> test-domain (matrix) ->
-  # aggregate scaffolding now lives ONCE in workspace-hub's reusable
-  # domain-matrix.yml (worldenergydata#526 / #530, P4); this caller just wires
-  # it up. assetutilities keeps its OWN repo-specific selector
-  # (scripts/ci/select_test_targets.py) + quarantine list
-  # (scripts/ci/quarantine.txt) — the reusable workflow runs them. A change
-  # fans out into one CI job per touched domain (+ the always-on cross-cutting
-  # core), so a red domain no longer blocks green siblings and they run in
-  # parallel. Both default paths (selector + quarantine-file) already match
-  # this repo, so only install-cmd needs an override (--group test, not
-  # --all-extras).
-  #
-  # NOTE: status-check names become "<caller-job>/<reusable-job>", e.g.
-  # "domain-tests / Aggregate domain results" — the required check to wire if
-  # branch protection is ever enabled (currently unprotected, so the rename is
-  # harmless).
-  domain-tests:
-    uses: vamseeachanta/workspace-hub/.github/workflows/domain-matrix.yml@main
-    with:
-      install-cmd: "uv sync --group test"
+      # ------------------------------------------------------ selected tests --
+      # The PR runs the smoke set (tests/unit, tests/data_store, tests/hygiene,
+      # tests/ci) plus the tests of the modules it touches. A change to shared
+      # code (pyproject, uv.lock, conftest, pytest.ini, common/base modules, CI
+      # files) selects the whole tree: it runs in well under a minute with
+      # xdist, so there is no need to guess at importers. Pushes to main and
+      # manual runs also take the whole tree. The nightly run
+      # (nightly-full.yml) adds the slow LibreOffice PDF tests.
+      - name: Select tests for the changed files
+        id: select
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            # HEAD is the local merge built above: parent 1 is the base tip.
+            git diff --name-only HEAD^1 HEAD > changed-files.txt
+          else
+            echo pyproject.toml > changed-files.txt  # core path -> whole tree
+          fi
+          echo "Changed files:"; cat changed-files.txt
+          python3 scripts/ci/select_test_targets.py --files-from changed-files.txt | tee -a "$GITHUB_OUTPUT"
+
+      - name: Run selected tests
+        shell: bash
+        env:
+          TARGETS: ${{ steps.select.outputs.xdist_targets }}
+        run: |
+          set -euo pipefail
+          # Known-broken tests listed in scripts/ci/quarantine.txt are skipped.
+          deselect=()
+          while read -r node; do
+            deselect+=(--deselect "$node")
+          done < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' scripts/ci/quarantine.txt)
+          # shellcheck disable=SC2086 # TARGETS is a space-separated list
+          uv run --with pytest-xdist pytest $TARGETS -n auto --tb=short "${deselect[@]}"

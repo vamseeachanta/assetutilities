@@ -1,0 +1,95 @@
+name: Nightly full run
+
+# One full test run on main every night, on GitHub-hosted runners.
+#
+# Pull requests only run the tests for the modules they touch plus a small smoke
+# set (see tests.yml and scripts/ci/select_test_targets.py), so this run is what
+# catches anything that slipped through. Slow checks that left the PR gate also
+# run here.
+#
+# Afterwards, scripts/ci/nightly_health_issue.sh keeps one issue up to date:
+#   failure -> open or update "main health: nightly full run failed", labelled
+#              dispatch:ready so the work feed fixes it first;
+#   success -> if that issue is open, comment and close it.
+
+on:
+  schedule:
+    - cron: '30 5 * * *' # 05:30 UTC every day
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-full
+  cancel-in-progress: false
+
+jobs:
+  full-tests:
+    name: Full test suite (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Install uv (with cache)
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --group test --python 3.12
+
+      # LibreOffice is needed by the PDF integration tests.
+      - name: Install LibreOffice Writer and Liberation Sans
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libreoffice-writer fonts-liberation
+
+      # -m overrides pytest.ini's default filter so the PDF integration tests
+      # run too; live-data tests stay off (they need outside services).
+      - name: Run the whole test tree
+        run: >-
+          uv run --with pytest-xdist pytest tests -n auto --tb=short
+          -m "not live_data"
+          --junitxml=nightly-results/junit.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-results
+          path: nightly-results/
+          if-no-files-found: ignore
+
+  report:
+    name: Update main health issue
+    needs: full-tests
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: nightly-results
+          path: nightly-results/
+        continue-on-error: true
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/ci/nightly_health_issue.sh "${{ needs.full-tests.result }}" nightly-results

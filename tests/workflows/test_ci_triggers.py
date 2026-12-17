@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import ast
-import hashlib
 import json
 import os
 import re
@@ -42,7 +41,6 @@ def test_existing_gate_jobs_are_preserved() -> None:
     """Keep the gate ids and explicit check names stable."""
     assert {key: job.get("name") for key, job in _workflow()["jobs"].items()} == {
         "gates": "Gates",
-        "domain-tests": None,
     }
 
 
@@ -246,15 +244,13 @@ def test_checkouts_do_not_persist_credentials() -> None:
         assert checkout["with"].get("persist-credentials") is False
 
 
-def test_domain_runner_configuration_is_not_implied_by_the_caller() -> None:
-    """Keep the existing call; runner support needs an external contract."""
-    domain = _workflow()["jobs"]["domain-tests"]
-    assert "runs-on" not in domain
-    # Pin the complete existing repository, workflow path and revision.
-    assert hashlib.sha256(domain["uses"].encode()).hexdigest() == (
-        "0f1dd51a56024d84c031ac0c3003f0d858779237e51111c82c040478e2989ce7"
-    )
-    assert domain["with"] == {"install-cmd": "uv sync --group test"}
+def test_selected_tests_run_inside_gates() -> None:
+    """The PR runs the selector's targets in the Gates job, not a fan-out."""
+    steps = _workflow()["jobs"]["gates"]["steps"]
+    commands = "\n".join(step.get("run", "") for step in steps)
+    assert "scripts/ci/select_test_targets.py" in commands
+    assert "uv run --with pytest-xdist pytest $TARGETS" in commands
+    assert "uses" not in _workflow()["jobs"]["gates"]
 
 
 def _concurrency_for(event: str, ref: str, run_id: str) -> tuple[str, bool]:
