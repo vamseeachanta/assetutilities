@@ -163,12 +163,12 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             # HEAD is the local merge built above: parent 1 is the base tip.
-            git diff --name-only HEAD^1 HEAD > changed-files.txt
+            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
           else
-            echo pyproject.toml > changed-files.txt  # core path -> whole tree
+            echo pyproject.toml > "$RUNNER_TEMP/changed-files.txt"  # core path -> whole tree
           fi
-          echo "Changed files:"; cat changed-files.txt
-          python3 scripts/ci/select_test_targets.py --files-from changed-files.txt | tee -a "$GITHUB_OUTPUT"
+          echo "Changed files:"; cat "$RUNNER_TEMP/changed-files.txt"
+          python3 scripts/ci/select_test_targets.py --files-from "$RUNNER_TEMP/changed-files.txt" | tee -a "$GITHUB_OUTPUT"
 
       - name: Run selected tests
         shell: bash
