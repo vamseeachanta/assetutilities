@@ -1,7 +1,7 @@
 # Quarantined tests — currently failing on main, tracked for a real fix.
 #
-# The domain-matrix PR gate (.github/workflows/tests.yml) RUNS these tests but
-# passes them to pytest via --deselect so a known-broken test does not block
+# The PR gate (Gates job in .github/workflows/tests.yml) skips these tests:
+# it passes them to pytest via --deselect so a known-broken test does not block
 # unrelated domains. They are quarantined at TEST granularity (one node id per
 # line) — never whole shards — so the rest of each domain still gates normally.
 #

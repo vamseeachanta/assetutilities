@@ -50,17 +50,26 @@ def test_fetch_rejects_non_http_schemes(url):
     assert "scheme" in (metadata["error"] or "").lower()
 
 
-def test_fetch_accepts_http_scheme_passes_validation():
-    """An http(s) URL passes the scheme gate (network call may still fail).
+def test_fetch_accepts_http_scheme_passes_validation(monkeypatch):
+    """An http(s) URL passes the scheme gate and reaches the download step.
 
-    We only assert that the failure, if any, is NOT the scheme rejection — i.e.
-    the allowlist let an http URL through.
+    The download methods are stubbed so the test makes no network call (a real
+    call to an unroutable address waited out every timeout, about 150 s).
     """
+    attempted = []
+
+    def fake_download(self, url, output_path, metadata):
+        attempted.append(url)
+        metadata["error"] = "stubbed download failure"
+        return False
+
+    for name in ("_fetch_with_requests", "_fetch_with_wget", "_fetch_with_curl"):
+        monkeypatch.setattr(ResourceFetcher, name, fake_download)
+
     with tempfile.TemporaryDirectory() as tmp:
         fetcher = ResourceFetcher(cache_dir=Path(tmp))
-        # Unroutable TEST-NET-1 address with a short timeout-ish path; the call
-        # will fail to connect, but the error must not be a scheme rejection.
         path, metadata = fetcher.fetch("http://192.0.2.1/nope.html")
 
     error = (metadata.get("error") or "").lower()
     assert "scheme" not in error
+    assert attempted, "an http URL must get past the scheme gate to a download"
