@@ -106,12 +106,13 @@ def caplog(caplog):
     def wanted(record):
         return record["level"].no >= caplog.handler.level
 
-    sink = logger.add(caplog.handler, format="{message}", level=0, filter=wanted)
+    # An earlier test may have set up logging, which passes loguru messages on to
+    # standard logging. With both ways open, caplog would see each message twice.
+    logger.remove()
+    logger.add(caplog.handler, format="{message}", level=0, filter=wanted)
     yield caplog
-    try:
-        logger.remove(sink)
-    except ValueError:
-        pass  # The test configured logging itself, which removes every sink.
+    logger.remove()
+    logger.add(sys.stderr)
 
 
 @pytest.fixture

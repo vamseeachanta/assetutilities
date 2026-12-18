@@ -113,6 +113,12 @@ functions with `*args` or `**kwargs`.
 Type hints now cover the public functions of `common` (configuration, YAML, readers,
 writers, database, paths), `units`, `modules.zip_utilities` and `workflow_api`.
 
+### Logging
+
+- All library modules log through loguru, so one set-up reaches every message. Without any
+  set-up, loguru also shows debug and info messages on the error stream; standard logging
+  showed warnings and errors only. `logger.remove()` turns them off.
+
 ### Engine registry
 
 - Every built-in workflow is registered in `engine_registry.py`; the `if / elif` chain in

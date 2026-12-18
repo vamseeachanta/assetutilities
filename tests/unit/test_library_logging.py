@@ -2,10 +2,13 @@
 # ABOUTME: Command line tools and the bridge to standard logging are listed as exceptions.
 
 import ast
+import contextlib
 from pathlib import Path
 
 import assetutilities
+import pytest
 from assetutilities.common import utilities
+from assetutilities.common.set_logging import PropagateHandler
 from loguru import logger
 
 PACKAGE = Path(assetutilities.__file__).parent
@@ -77,6 +80,17 @@ def test_one_sink_receives_the_messages_of_a_library_module(tmp_path):
     assert message.startswith("assetutilities.common.utilities|ERROR|File not found")
 
 
-def test_caplog_sees_library_messages(tmp_path, caplog):
+@pytest.fixture
+def logging_set_up_by_an_earlier_test():
+    """The state that ``set_logging`` leaves: loguru passes messages on."""
+    sink = logger.add(PropagateHandler())
+    yield
+    with contextlib.suppress(ValueError):
+        logger.remove(sink)
+
+
+def test_caplog_sees_each_library_message_once(
+    tmp_path, logging_set_up_by_an_earlier_test, caplog
+):
     utilities.is_file_valid_func("absent.txt", str(tmp_path))
-    assert "File not found: absent.txt" in caplog.text
+    assert caplog.text.count("File not found: absent.txt") == 1

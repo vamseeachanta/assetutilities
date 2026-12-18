@@ -11,7 +11,7 @@ writes today.
   shim. Exposes a `logger` and `setup_logging(cfg)`.
 - **`src/assetutilities/engine.py`** — first module migrated as proof
   (`logging.info(...)` → `logger.info(...)`).
-- This guide for converting the remaining ~33 modules.
+- This guide for converting further modules.
 
 `common/set_logging.py` is **unchanged** and still wired into
 `ApplicationManager`; loguru and stdlib `logging` coexist during the migration.
@@ -75,8 +75,15 @@ modules that *configure* logging. Once all emitters use `logger`,
 `set_logging.set_logging` can be replaced by `logging_setup.setup_logging` at
 the single call site in `ApplicationManager`, and `set_logging` retired.
 
-## What is left
+## What still uses standard logging
 
-All other modules under `src/` still importing `logging` (see
-`grep -rl "import logging" src/`). They keep working unchanged thanks to the
-`PropagateHandler` bridge; migrate them incrementally using the steps above.
+All library modules use loguru. `tests/unit/test_library_logging.py` lists the files that
+keep the standard module, each with its reason, and fails when another file imports it:
+
+- `logging_setup.py` and `set_logging.py` pass messages on to standard logging.
+- The Scrapy spider, because Scrapy logs through the standard module.
+- Plots, only to set the levels of Matplotlib and Pillow.
+- The command line tools in `agent_os` and `devtools`, which print plain messages.
+
+loguru fills `{}` and leaves `%s` as it is, so convert the placeholders too. In tests,
+`caplog` sees the messages of both systems (see `tests/conftest.py`).
