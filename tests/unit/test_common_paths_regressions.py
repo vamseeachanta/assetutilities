@@ -57,6 +57,17 @@ class TestRepositoryPaths:
             with pytest.raises(FileNotFoundError, match="Directory Not Found"):
                 function(cfg)
 
+    def test_directory_in_an_explicit_repository(self, tmp_path):
+        (tmp_path / "d").mkdir()
+        cfg = {**self.CFG, "repository_path": str(tmp_path)}
+        expected = (True, os.path.join(str(tmp_path), "d"))
+        assert utilities.get_repository_filepath(cfg) == expected
+
+    def test_missing_directory_in_an_explicit_repository(self, tmp_path):
+        cfg = {**self.CFG, "repository_path": str(tmp_path)}
+        with pytest.raises(FileNotFoundError, match="Directory Not Found"):
+            utilities.get_repository_filepath(cfg)
+
     def test_repository_path_is_optional(self):
         valid, path = utilities.get_repository_filepath(
             {"library_name": "assetutilities", "filepath": "src"}

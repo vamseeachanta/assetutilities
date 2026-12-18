@@ -149,6 +149,11 @@ def get_repository_filename(cfg: dict[str, Any]) -> tuple[bool, str]:
 
 
 def get_repository_filepath(cfg: dict[str, Any]) -> tuple[bool, str]:
+    """Locate the directory ``filepath`` inside a repository.
+
+    The repository is ``repository_path`` when given, otherwise the checkout that
+    holds ``library_name``. This matches :func:`get_repository_filename`.
+    """
     dir_is_valid = True
     repo_filepath = cfg["filepath"]
     library_name = cfg["library_name"]
@@ -156,10 +161,9 @@ def get_repository_filepath(cfg: dict[str, Any]) -> tuple[bool, str]:
 
     lib_path = _library_directory(library_name)
 
-    if repository_path is not None:
-        repo_full_filepath = repository_path
-    else:
-        repo_full_filepath = os.path.join(lib_path, "..", "..", repo_filepath)
+    if repository_path is None:
+        repository_path = os.path.join(lib_path, "..", "..")
+    repo_full_filepath = os.path.join(repository_path, repo_filepath)
     if not os.path.isdir(repo_full_filepath):
         raise FileNotFoundError("Directory Not Found")
 

@@ -85,6 +85,12 @@ Behaviour changes callers may notice:
   `master_settings` is used.
 - `file_management` filters accept a plain string; `contains: abc` used to match any
   file name holding the letters a, b and c.
+- Zipping by stem no longer cuts a number in two: `run_1` used to pick up `run_10` as
+  well. Text around the stem is still allowed, for example `run_1_part2.csv`.
+- `common.utilities.get_repository_filepath` returns `filepath` inside `repository_path`,
+  as `get_repository_filename` does; before, it ignored `filepath`.
+- `Database.get_db_table_analysis_outputs` takes the table name and output columns it needs
+  and returns the statistics; before, every call failed.
 - `ReadData` honours `lines_from_end`, and its keyword search works with `.xlsx` files.
 - `UnitFormatter.format_quantity(precision=...)` is applied and arrays can be formatted.
 - `workflow_api` failure signatures are the same for Windows and POSIX stack frames, so

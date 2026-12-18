@@ -398,8 +398,23 @@ class Database:
         df = pd.read_sql_query(query, self.conn)
         return df
 
-    def get_db_table_analysis_outputs(self) -> None:
-        self.get_table_statistics()
+    def get_db_table_analysis_outputs(
+        self,
+        table_name: str,
+        statistics_df_columns: list[str],
+        chosen_columns: list[str] | None = None,
+    ) -> pd.DataFrame:
+        """Return the column statistics of one table in the current schema.
+
+        ``statistics_df_columns`` names the output columns, as in
+        :meth:`get_table_basic_statistics`. Nothing is saved to the database.
+        """
+        import pandas as pd
+
+        self.table_statistics = pd.DataFrame(columns=statistics_df_columns)
+        self.StatisticsClass_df = self.get_schema_statistics_class()
+        self.get_table_statistics(table_name, chosen_columns)
+        return self.table_statistics
 
     def _sql_script_path(self, script_name: str) -> str:
         return os.path.join(

@@ -312,6 +312,17 @@ class TestTableStatistics:
         assert frame["c3"].tolist() == ["time", "v"]
         assert frame[["c8", "c9", "c10"]].values.tolist() == [[3, 1, 5]] * 2
 
+    @pytest.mark.parametrize(
+        ("chosen", "expected"), [(None, ["time", "v"]), (["v"], ["v"])]
+    )
+    def test_one_table_is_summarised_without_saving(self, db, tables, chosen, expected):
+        frame = db.get_db_table_analysis_outputs("t", self.COLUMNS, chosen)
+        assert frame["c3"].tolist() == expected
+        assert frame[["c2", "c8", "c9", "c10"]].values.tolist() == [["t", 3, 1, 5]] * len(
+            expected
+        )
+        assert tables == []
+
     def test_timeline_is_split_into_intervals(self, db, tables, monkeypatch):
         whole = pd.DataFrame(
             {
