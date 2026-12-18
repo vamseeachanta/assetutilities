@@ -37,6 +37,9 @@ Behaviour changes callers may notice:
 - `workflow_api` failure signatures are the same for Windows and POSIX stack frames, so
   signatures recorded on Windows before this change differ from new ones.
 
+- The command line accepts a configuration file whose path contains the word `pytest`; it
+  used to ignore the file and stop with an error.
+
 Calls that always failed and now work: `ReadFromCSV.to_df`, the `NonAlias`, `ruamel` and
 `round_trip_dump` styles of `SaveData.saveDataYaml`, `DataFrame_To_xlsx_xlsxwriter`,
 `DataFrame_To_xlsx_openpyxl`, `get_colors("multi")`, `Database.get_table_columns`,
