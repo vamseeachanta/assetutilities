@@ -9,24 +9,15 @@ from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
 # Loguru logging shim (issue #28). Drop-in replacement for `logging.info(...)`;
 # the run-log file is still configured by ApplicationManager via set_logging.
 from assetutilities.common.logging_setup import logger
-from assetutilities.common.download_data.dwnld_from_zipurl import DownloadDataFromURL
-from assetutilities.common.file_edit import FileEdit
 from assetutilities.common.file_management import FileManagement
-from assetutilities.common.text_analytics import TextAnalytics
 from assetutilities.common.update_deep import AttributeDict
 from assetutilities.common.utilities import save_application_cfg
-from assetutilities.common.visualization_components import VisualizationComponents
-from assetutilities.common.webscraping.web_scraping import WebScraping
 from assetutilities.common.yml_utilities import WorkingWithYAML
-from assetutilities.modules.csv_utilities.csv_utilities_router import CSVUtilitiesRouter
-from assetutilities.modules.data_exploration.data_exploration import DataExploration
 from assetutilities.engine_registry import runner_registry
 
 library_name = "assetutilities"
 
 app_manager = ConfigureApplicationInputs()
-de = DataExploration()
-fm = FileManagement()
 wwyaml = WorkingWithYAML()
 
 
@@ -102,65 +93,17 @@ def engine(
     logger.info(f"{basename}, application ... START")
 
     runner_class = runner_registry.get(basename)
-    if runner_class is not None:
-        cfg_base = runner_class().run(cfg_base)
-        if not isinstance(cfg_base, Mapping):
-            raise TypeError(
-                f"Runner {runner_class.__name__} for basename {basename!r} "
-                f"returned {type(cfg_base).__name__}, not a configuration mapping"
-            )
-    elif basename in ["excel_utilities"]:
-        # Reader imports
-        from assetutilities.modules.excel_utilities.excel_utilities import (
-            ExcelUtilities,
+    if runner_class is None:
+        known = ", ".join(runner_registry.names())
+        raise Exception(
+            f"Analysis for basename: {basename} not found. ... FAIL (known: {known})"
         )
-
-        eu = ExcelUtilities()
-        cfg_base = eu.excel_utility_router(cfg_base)
-    elif basename in ["visualization"]:
-        viz_comp = VisualizationComponents()
-        viz_comp.visualization_router(cfg_base)
-    elif basename in ["file_management"]:
-        fm.router(cfg_base)
-    elif basename in ["file_edit"]:
-        fe = FileEdit()
-        fe.router(cfg_base)
-    elif basename in ["gitpython"]:
-        from assetutilities.modules.git_utilities.git_utilities import GitUtilities
-
-        cfg_base = GitUtilities().router(cfg_base)
-    elif basename in ["text_analytics"]:
-        cfg_base = TextAnalytics().router(cfg_base)
-    elif basename in ["word_utilities"]:
-        # Reader imports
-        from assetutilities.common.word_utilities import WordUtilities
-
-        wu = WordUtilities()
-        wu.router(cfg_base)
-    elif basename == "data_exploration":
-        cfg_base = de.router(cfg_base)
-
-    elif basename == "web_scraping":
-        ws = WebScraping()
-        cfg_base = ws.router(cfg_base)
-
-    elif basename == "download_data":
-        ddfu = DownloadDataFromURL()
-        cfg_base = ddfu.router(cfg_base)
-
-    elif basename == "yaml_utilities" or basename == "yml_utilities":
-        cfg_base = wwyaml.router(cfg_base)
-
-    elif basename == "reportgen":
-        from assetutilities.common.reportgen import reportgen
-
-        # init and run reportgen using config
-        reportgen.run(cfg_base)
-    elif basename == "csv_utilities":
-        cfg_base = CSVUtilitiesRouter().router(cfg_base)
-
-    else:
-        raise (Exception(f"Analysis for basename: {basename} not found. ... FAIL"))
+    cfg_base = runner_class().run(cfg_base)
+    if not isinstance(cfg_base, Mapping):
+        raise TypeError(
+            f"Runner {runner_class.__name__} for basename {basename!r} "
+            f"returned {type(cfg_base).__name__}, not a configuration mapping"
+        )
 
     if cfg is None:
         save_application_cfg(cfg_base=cfg_base)

@@ -49,6 +49,17 @@ functions with `*args` or `**kwargs`.
 Type hints now cover the public functions of `common` (configuration, YAML, readers,
 writers, database, paths), `units`, `modules.zip_utilities` and `workflow_api`.
 
+### Engine registry
+
+- Every built-in workflow is registered in `engine_registry.py`; the `if / elif` chain in
+  `engine.py` is gone. Handlers are imported on first use, so importing the engine no longer
+  loads Scrapy, python-docx and other optional packages.
+- Handler classes are no longer importable from `assetutilities.engine`; import them from
+  their own modules.
+- Registering a built-in name again needs `replace=True`. An unknown `basename` lists the
+  known ones.
+- `engine(cfg, config_flag=False)` works for `file_management`; before, it failed.
+
 ### Constants and calculations — steel-grade data removed (#225)
 
 assetutilities is generic and no longer ships SMYS/SMTS or steel-grade tables;
