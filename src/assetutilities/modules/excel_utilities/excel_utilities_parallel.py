@@ -131,6 +131,33 @@ class ExcelUtilitiesParallel:
                         else:
                             logger.warning("excel2img not available, skipping image export")
     
+    @staticmethod
+    def _groups_by_target(
+        groups: List[Dict[str, Any]], cfg: Dict[str, Any]
+    ) -> List[List[int]]:
+        """Return the positions of the groups that write to the same workbook.
+
+        A workbook is read, changed and saved as a whole, so two threads writing
+        to one file lose data or leave a broken file.
+        """
+        root = cfg.get("Analysis", {}).get("analysis_root_folder", "") or os.getcwd()
+        by_target: Dict[str, List[int]] = {}
+        for index, group in enumerate(groups):
+            filename = group.get("target", {}).get("filename", "")
+            # A group without a target writes nothing and only reports its error.
+            key = f"no target {index}"
+            if filename:
+                _, resolved = is_file_valid_func(filename, root)
+                key = os.path.normcase(os.path.abspath(os.path.join(root, resolved)))
+            by_target.setdefault(key, []).append(index)
+        return list(by_target.values())
+
+    def _process_groups_in_order(
+        self, groups: List[Dict[str, Any]], cfg: Dict[str, Any]
+    ) -> List[Tuple[bool, str]]:
+        """Process groups one after another in the calling thread."""
+        return [self._process_single_group(group, cfg) for group in groups]
+
     def _process_single_group(self, group: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple[bool, str]:
         """
         Process a single group of CSV to Excel operations.
@@ -251,44 +278,42 @@ class ExcelUtilitiesParallel:
             logger.info("Using sequential processing")
             return self.csv_copy_to_excel_sequential(cfg)
         
+        batches = self._groups_by_target(groups, cfg)
+
         # Determine optimal number of workers
         num_workers = self.parallel_config.get_optimal_workers(
-            num_tasks=len(groups),
+            num_tasks=len(batches),
             task_type='io_bound'
         )
         
         logger.info(f"Processing {len(groups)} groups in parallel with {num_workers} workers")
         
-        # Process groups in parallel
-        results = []
+        # Workbooks in parallel; groups of one workbook in the order given.
+        results: List[Any] = [None] * len(groups)
         with ThreadPoolExecutor(max_workers=num_workers) as executor:
             # Submit all tasks
-            future_to_group = {
-                executor.submit(self._process_single_group, group, cfg): group
-                for group in groups
+            future_to_batch = {
+                executor.submit(
+                    self._process_groups_in_order, [groups[i] for i in batch], cfg
+                ): batch
+                for batch in batches
             }
             
             # Collect results as they complete
-            for future in as_completed(future_to_group):
-                group = future_to_group[future]
-                try:
-                    success, message = future.result()
-                    results.append({
-                        'group': group,
+            for future in as_completed(future_to_batch):
+                # _process_single_group turns an error into a failed result.
+                for index, (success, message) in zip(
+                    future_to_batch[future], future.result()
+                ):
+                    results[index] = {
+                        'group': groups[index],
                         'success': success,
                         'message': message
-                    })
+                    }
                     if success:
                         logger.info(f"✓ {message}")
                     else:
                         logger.warning(f"✗ {message}")
-                except Exception as exc:
-                    logger.error(f"Group generated an exception: {exc}")
-                    results.append({
-                        'group': group,
-                        'success': False,
-                        'message': str(exc)
-                    })
         
         # Store results in configuration
         cfg['processing_results'] = results

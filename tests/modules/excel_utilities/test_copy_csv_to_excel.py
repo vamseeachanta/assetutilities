@@ -1,20 +1,207 @@
-import os
-import sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+# ABOUTME: Tests for copying CSV files into Excel workbooks, one after another and in parallel.
+# ABOUTME: Every workbook is written to a temporary folder; the tracked inputs are only read.
+
+import copy
+import shutil
+import time
+from pathlib import Path
+
+import openpyxl
+import pandas as pd
 import pytest
-pytest.importorskip("xlsxwriter")
+import yaml
 from assetutilities.engine import engine
-from test_utils import get_test_file_path
+from assetutilities.modules.excel_utilities import (
+    ExcelUtilities,
+    ExcelUtilitiesParallel,
+)
+from assetutilities.modules.excel_utilities import excel_utilities_parallel
+from assetutilities.modules.excel_utilities.excel_utilities_parallel import (
+    ParallelProcessingConfig,
+)
+
+HERE = Path(__file__).parent
 
 
-def run_process(input_file):
-    # Use the common test utility for proper path resolution
-    input_file = get_test_file_path(input_file, os.path.dirname(__file__))
-    result = engine(input_file)
-    return result
+def _workbook(path, **sheets):
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    for name, rows in sheets.items():
+        sheet = book.create_sheet(name)
+        for row in rows:
+            sheet.append(row)
+    book.save(path)
 
 
-def test_run_process():
-    input_file = 'copy_csv_to_excel.yml'
-    result = run_process(input_file)
-    assert result is not None
+def _rows(path, sheet):
+    book = openpyxl.load_workbook(path)
+    try:
+        return [
+            list(row)
+            for row in book[sheet].iter_rows(values_only=True)
+            if any(value is not None for value in row)
+        ]
+    finally:
+        book.close()
+
+
+def _csv(folder, name, values):
+    pd.DataFrame({"name": [name] * len(values), "value": values}).to_csv(
+        folder / f"{name}.csv", index=False
+    )
+    return [["name", "value"], *[[name, value] for value in values]]
+
+
+def _group(csv, target, sheet):
+    return {
+        "input": {"filename": f"{csv}.csv"},
+        "target": {"filename": target, "sheet_name": sheet},
+    }
+
+
+def _cfg(folder, groups, **parallel):
+    return {
+        "task": "csv_copy_to_excel",
+        "data": {"groups": groups},
+        "parallel_processing": parallel,
+        "Analysis": {"analysis_root_folder": str(folder)},
+    }
+
+
+def test_engine_copies_each_csv_to_its_sheet_and_keeps_the_template(tmp_path):
+    shutil.copytree(HERE / "input_data", tmp_path / "input_data")
+    template = tmp_path / "input_data" / "target1.xlsx"
+    before = template.read_bytes()
+    cfg = yaml.safe_load((HERE / "copy_csv_to_excel.yml").read_text(encoding="utf-8"))
+    run_file = tmp_path / "copy_csv_to_excel.yml"
+    run_file.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    engine(str(run_file))
+
+    target = tmp_path / "input_data" / "target_output.xlsx"
+    for name in ("inputs", "results"):
+        source = pd.read_csv(tmp_path / "input_data" / f"{name}.csv")
+        written = pd.read_excel(target, sheet_name=name)[list(source.columns)]
+        pd.testing.assert_frame_equal(
+            written.iloc[: len(source)], source, check_dtype=False
+        )
+    assert template.read_bytes() == before
+
+
+def test_sequential_copy_replaces_old_values_and_leaves_other_sheets(tmp_path):
+    new = _csv(tmp_path, "new", [1, 2])
+    _workbook(tmp_path / "t.xlsx", data=[["old"] * 4] * 6, notes=[["keep"]])
+    cfg = _cfg(tmp_path, [])
+    cfg["data"]["groups"] = [
+        {
+            "target": {"template": "t.xlsx", "filename": "out.xlsx"},
+            "csvs": [
+                {"input": {"filename": "new.csv"}, "target": {"sheet_name": "data"}},
+                {"input": {"filename": "new.csv"}, "target": {"sheet_name": "extra"}},
+            ],
+        }
+    ]
+    ExcelUtilities().excel_utility_router(cfg)
+    assert _rows(tmp_path / "out.xlsx", "data") == new
+    assert _rows(tmp_path / "out.xlsx", "extra") == new
+    assert _rows(tmp_path / "out.xlsx", "notes") == [["keep"]]
+
+
+def test_sequential_copy_skips_a_workbook_with_a_missing_csv(tmp_path):
+    # The workbook is removed at the missing file; the next file used to fail on it.
+    new = _csv(tmp_path, "new", [1])
+    _workbook(tmp_path / "t.xlsx", data=[["old"]])
+    csvs = [
+        {"input": {"filename": "absent.csv"}, "target": {"sheet_name": "data"}},
+        {"input": {"filename": "new.csv"}, "target": {"sheet_name": "data"}},
+    ]
+    cfg = _cfg(tmp_path, [])
+    cfg["data"]["groups"] = [
+        {"target": {"template": "t.xlsx", "filename": "bad.xlsx"}, "csvs": csvs},
+        {"target": {"template": "t.xlsx", "filename": "good.xlsx"}, "csvs": csvs[1:]},
+    ]
+    ExcelUtilities().excel_utility_router(cfg)
+    assert not (tmp_path / "bad.xlsx").exists()
+    assert _rows(tmp_path / "good.xlsx", "data") == new
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_groups_that_share_a_workbook_all_arrive(tmp_path, monkeypatch, enabled):
+    # Each thread saves the whole workbook, so without an order the last one wins.
+    real_load = excel_utilities_parallel.load_workbook
+
+    def slow_load(*args, **kwargs):
+        book = real_load(*args, **kwargs)
+        time.sleep(0.05)
+        return book
+
+    monkeypatch.setattr(excel_utilities_parallel, "load_workbook", slow_load)
+    expected, groups = {}, []
+    for index in range(6):
+        expected[f"s{index}"] = _csv(tmp_path, f"c{index}", [index, index + 1])
+        # One file, named in two ways.
+        target = "one.xlsx" if index % 2 else str(tmp_path / "one.xlsx")
+        groups.append(_group(f"c{index}", target, f"s{index}"))
+
+    cfg = _cfg(tmp_path, groups, enabled=enabled)
+    result = ExcelUtilitiesParallel().excel_utility_router(cfg)
+
+    assert [r["success"] for r in result["processing_results"]] == [True] * 6
+    assert [r["group"] for r in result["processing_results"]] == groups
+    assert {s: _rows(tmp_path / "one.xlsx", s) for s in expected} == expected
+
+
+def test_parallel_and_sequential_give_the_same_workbooks(tmp_path):
+    content = {}
+    for mode in (True, False):
+        folder = tmp_path / str(mode)
+        folder.mkdir()
+        groups = []
+        for index in range(4):
+            _csv(folder, f"c{index}", [index])
+            groups.append(_group(f"c{index}", f"t{index}.xlsx", "data"))
+        ExcelUtilitiesParallel().excel_utility_router(
+            _cfg(folder, groups, enabled=mode)
+        )
+        content[mode] = [_rows(folder / f"t{i}.xlsx", "data") for i in range(4)]
+    assert content[True] == content[False]
+    assert content[True][3] == [["name", "value"], ["c3", 3]]
+
+
+def test_failed_groups_are_reported_and_do_not_stop_the_others(tmp_path):
+    good = _csv(tmp_path, "good", [5])
+    _workbook(tmp_path / "stale.xlsx", data=[["old"]])
+    (tmp_path / "broken.xlsx").write_text("not a workbook")
+    groups = [
+        _group("absent", "stale.xlsx", "data"),
+        _group("good", "ok.xlsx", "data"),
+        _group("good", "broken.xlsx", "data"),
+        {"input": {"filename": "good.csv"}, "target": {}},
+        {"input": {}, "target": {"filename": "no_input.xlsx"}},
+    ]
+    cfg = _cfg(tmp_path, copy.deepcopy(groups))
+    results = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(cfg)[
+        "processing_results"
+    ]
+    assert [r["success"] for r in results] == [False, True, False, False, False]
+    assert "not found" in results[0]["message"]
+    assert "Error processing group" in results[2]["message"]
+    assert results[3]["message"] == "No target filename specified"
+    assert "No input CSV specified" in results[4]["message"]
+    # A workbook that could not be updated is removed, not left with old values.
+    assert not (tmp_path / "stale.xlsx").exists()
+    assert _rows(tmp_path / "ok.xlsx", "data") == good
+
+
+def test_no_groups_returns_the_configuration_unchanged(tmp_path):
+    cfg = _cfg(tmp_path, [])
+    assert "processing_results" not in ExcelUtilitiesParallel().excel_utility_router(cfg)
+
+
+@pytest.mark.parametrize(
+    ("tasks", "kind", "expected"),
+    [(3, "io_bound", 3), (100, "io_bound", 8), (0, "io_bound", 8), (5, "cpu_bound", 4)],
+)
+def test_worker_count_is_limited_by_tasks_and_kind(monkeypatch, tasks, kind, expected):
+    monkeypatch.setattr("multiprocessing.cpu_count", lambda: 4)
+    assert ParallelProcessingConfig.get_optimal_workers(tasks, kind) == expected

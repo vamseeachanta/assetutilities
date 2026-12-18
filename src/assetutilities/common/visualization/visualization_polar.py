@@ -1,12 +1,10 @@
-# Standard library imports
-import logging
-
 # Third party imports
 import matplotlib.pyplot as plt  # noqa  # noqa
 import numpy as np
 import pandas as pd
 from colorama import Fore, Style
 from colorama import init as colorama_init
+from loguru import logger
 
 # Reader imports
 from assetutilities.common.data_management import DataManagement
@@ -80,15 +78,15 @@ class VisualizationPolar:
                 group_cfg["file_name"], analysis_root_folder
             )
             if not file_is_valid:
-                logging.error(
+                logger.error(
                     FileNotFoundError(
                         f"Invalid file name/path: {group_cfg['file_name']}"
                     )
                 )
-                logging.error(
+                logger.error(
                     f"Please check the file name/path in the input file: {group_cfg['file_name']}"
                 )
-                logging.error(
+                logger.error(
                     f"Program {Fore.RED}continues to run ...{Style.RESET_ALL}"
                 )
 
@@ -122,20 +120,20 @@ class VisualizationPolar:
                         legend_label = r_column
                     r_legend_array.append(legend_label)
 
-            # Consolidate theta and r data
-            if len(group_cfg["columns"]["theta"]) <= len(group_cfg["columns"]["r"]):
-                legend_data = legend_data + r_legend_array
-            else:
-                legend_data = legend_data + theta_legend_array
+                # Consolidate theta and r data
+                if len(group_cfg["columns"]["theta"]) <= len(group_cfg["columns"]["r"]):
+                    legend_data = legend_data + r_legend_array
+                else:
+                    legend_data = legend_data + theta_legend_array
 
         if len(cfg["settings"]["legend"]["label"]) == len(legend_data):
             legend_data = cfg["settings"]["legend"]["label"]
-            logging.info("Using legend labels from the input file")
+            logger.info("Using legend labels from the input file")
         elif len(cfg["settings"]["legend"]["label"]) > 0:
-            logging.warning(
+            logger.warning(
                 "The number of legend labels is not equal to the number of data columns."
             )
-            logging.warning("Ignoring the legend labels in the input file")
+            logger.warning("Ignoring the legend labels in the input file")
 
         mapped_data_cfg = {
             "data": {"groups": [{"theta": theta_data_array, "r": r_data_array}]}
@@ -152,14 +150,13 @@ class VisualizationPolar:
         legend = []
         trace_count = 0
         for group_cfg in mapped_data_cfg["data"]["groups"]:
-            theta_data = group_cfg["theta"]
-            for theta_index in range(0, len(theta_data)):
-                new_data = [theta * np.pi / 180 for theta in theta_data[theta_index]]
-                theta_data[theta_index] = new_data
+            # New lists: groups can share one list, and the input stays in degrees.
+            theta_data = [
+                [theta * np.pi / 180 for theta in values]
+                for values in group_cfg["theta"]
+            ]
 
             r_data = group_cfg["r"]
-            legend_item = group_cfg.get("label", None)
-            legend.append(legend_item)
 
             no_of_trends = max(len(theta_data), len(r_data))
 
@@ -171,6 +168,11 @@ class VisualizationPolar:
             for i in range(0, no_of_trends):
                 data_dict.update({"theta_" + str(i + trace_count): theta_data[i]})
                 data_dict.update({"r_" + str(i + trace_count): r_data[i]})
+            legend.extend(
+                visualization_common.get_curve_labels(
+                    group_cfg.get("label", None), no_of_trends, trace_count + 1
+                )
+            )
             trace_count += no_of_trends
 
         return data_dict, legend
@@ -183,23 +185,27 @@ class VisualizationPolar:
         return rect_polar
 
     def get_polar_plot_plotly(self, df, plt_settings):
-        if "plt_kind" in plt_settings and plt_settings["plt_kind"] == "polar":
-            # Radial line
+        import plotly.graph_objects as go
 
-            plt.polar(df["x"], df["y"], label=plt_settings["label"])
-        elif (
-            "plt_kind" in plt_settings and plt_settings["plt_kind"] == "polar_scatter"
-        ) or plt_settings.get("type") == "polar_scatter":
-            # Radial scatter
-            # Third party imports
-            import plotly.express as px
+        kind = plt_settings.get("plt_kind") or plt_settings["type"]
+        labels = plt_settings.get("legend", {}).get("label", None)
+        fig = go.Figure()
+        for index in range(0, plt_settings["traces"]):
+            label = None
+            if isinstance(labels, list) and len(labels) > index:
+                label = labels[index]
+            fig.add_trace(
+                go.Scatterpolar(
+                    r=df["r_" + str(index)],
+                    theta=df["theta_" + str(index)],
+                    thetaunit="radians",
+                    mode="markers" if kind == "polar_scatter" else "lines",
+                    name=label,
+                )
+            )
+        fig.update_layout(title=plt_settings.get("title", None))
 
-            fig = px.scatter_polar(df, r=df["r_0"], theta=df["theta_0"])
-            return {"plt": None, "fig": fig}
-
-        plt_properties = {"plt": plt, "fig": None}
-
-        return plt_properties
+        return {"plt": None, "fig": fig}
 
     def get_polar_plot_matplotlib(self, df, plt_settings, cfg):
         # Third party imports
@@ -233,8 +239,9 @@ class VisualizationPolar:
         # Add trace or plot style
         for index in range(0, plt_settings["traces"]):
             label = None
-            if "legend" in plt_settings:
-                label = plt_settings["legend"]["label"][index]
+            labels = plt_settings.get("legend", {}).get("label", None)
+            if isinstance(labels, list) and len(labels) > index:
+                label = labels[index]
 
             if plt_settings["type"] == "polar":
                 ax.plot(

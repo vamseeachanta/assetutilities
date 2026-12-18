@@ -22,6 +22,26 @@ dm = DataManagement()
 visualization_common = VisualizationCommon()
 
 
+# Plotly names for the Matplotlib markers used in the plot settings.
+PLOTLY_SYMBOLS = {
+    "o": "circle",
+    "v": "triangle-down",
+    "^": "triangle-up",
+    "<": "triangle-left",
+    ">": "triangle-right",
+    "8": "octagon",
+    "s": "square",
+    "p": "pentagon",
+    "*": "star",
+    "h": "hexagon",
+    "H": "hexagon2",
+    "D": "diamond",
+    "d": "diamond-tall",
+    "P": "cross",
+    "X": "x",
+}
+
+
 class VisualizationXY:
     def __init__(self):
         pass
@@ -71,9 +91,6 @@ class VisualizationXY:
             if length_x != length_y:
                 logger.error("Length of x and y data do not match")
                 raise ValueError("Length of x and y data do not match")
-            legend_item = group_cfg.get("label", None)
-            legend.append(legend_item if legend_item else f"Series {len(legend) + 1}")
-
             # Ensure both x and y have the same length
             no_of_trends = max(len(x_data), len(y_data))
 
@@ -85,6 +102,11 @@ class VisualizationXY:
             for i in range(0, no_of_trends):
                 data_dict.update({"x_" + str(i + trace_count): x_data[i]})
                 data_dict.update({"y_" + str(i + trace_count): y_data[i]})
+            legend.extend(
+                visualization_common.get_curve_labels(
+                    group_cfg.get("label", None), no_of_trends, trace_count + 1
+                )
+            )
             trace_count += no_of_trends
 
         return data_dict, legend
@@ -195,7 +217,6 @@ class VisualizationXY:
         plot_mode = cfg["settings"].get("mode", ["line"])
 
         for index in range(0, plt_settings["traces"]):
-            linestyle_list[index]
             marker_style = {
                 "color": color_list[index],
                 "linestyle": linestyle_list[index],
@@ -256,12 +277,14 @@ class VisualizationXY:
         legend_settings = plt_settings.get("legend", None)
         legend_flag = legend_settings.get("flag", True)
         if legend_flag:
-            loc = plt_settings["legend"].get("loc", "best")
-            ax.legend(loc=loc)
+            legend_options = {"loc": plt_settings["legend"].get("loc", "best")}
             prop = plt_settings["legend"].get("prop", None)
             if prop is not None:
-                framealpha = plt_settings["legend"].get("framealpha", 0.5)
-                plt.legend(prop=prop, framealpha=framealpha)
+                legend_options["prop"] = prop
+                legend_options["framealpha"] = plt_settings["legend"].get(
+                    "framealpha", 0.5
+                )
+            ax.legend(**legend_options)
 
         plt_properties = {"plt": plt, "fig": fig}
         if "add_axes" in cfg and len(cfg.add_axes) > 0:
@@ -311,7 +334,10 @@ class VisualizationXY:
                 else:
                     interval = max(1, int(date_range.days / 365 / 5))
 
-                loc = locator_class(interval=interval)
+                if locator == "yearly":
+                    loc = locator_class(base=interval)
+                else:
+                    loc = locator_class(interval=interval)
                 fmt = mdates.DateFormatter(date_format)
             else:
                 loc = mdates.MonthLocator(interval=1)
@@ -388,7 +414,9 @@ class VisualizationXY:
                                 "dash": plotly_dash,
                             },
                             marker={
-                                "symbol": markerprops_list[index]["marker"],
+                                "symbol": PLOTLY_SYMBOLS.get(
+                                    markerprops_list[index]["marker"]
+                                ),
                                 "size": markerprops_list[index]["markersize"],
                                 "color": color_list[index],
                                 "line": {"width": 0},
@@ -418,7 +446,9 @@ class VisualizationXY:
                             name=label,
                             mode="markers",
                             marker={
-                                "symbol": markerprops_list[index]["marker"],
+                                "symbol": PLOTLY_SYMBOLS.get(
+                                    markerprops_list[index]["marker"]
+                                ),
                                 "size": markerprops_list[index]["markersize"],
                                 "color": color_list[index],
                                 "line": {"width": 0},
@@ -558,13 +588,14 @@ class VisualizationXY:
         if not fig.data:
             return fig
 
-        x_data = fig.data[0].x
+        # Dates from an input or CSV file are still text here.
+        x_data = pd.to_datetime(pd.Series(fig.data[0].x)).dropna()
         if x_data.size == 0:
             return fig
 
-        date_min = min(x_data)
-        date_max = max(x_data)
-        date_range = date_max - date_min
+        date_range = x_data.max() - x_data.min()
+        # Plotly takes date steps in milliseconds or in months ("M1"), nothing else.
+        one_day = 24 * 60 * 60 * 1000
 
         locator = cfg["settings"].get("locator", "monthly")
 
@@ -576,17 +607,17 @@ class VisualizationXY:
 
         elif locator == "daily":
             tick_interval = max(1, int(date_range.days / 10))
-            dtick = f"D{tick_interval}"
+            dtick = tick_interval * one_day
             tick_format = "%d %b %Y"
 
         elif locator == "weekly":
             tick_interval = max(1, int((date_range.days / 7) / 10))
-            dtick = f"W{tick_interval}"
+            dtick = tick_interval * 7 * one_day
             tick_format = "%d %b %Y"
 
         elif locator == "yearly":
             tick_interval = max(1, int(date_range.days / 365 / 5))
-            dtick = f"Y{tick_interval}"
+            dtick = f"M{12 * tick_interval}"
             tick_format = "%Y"
         else:
             dtick = None
@@ -605,19 +636,3 @@ class VisualizationXY:
             plt.savefig(file_name, dpi=800)
 
         plt.close()
-
-    def resolve_legends(self):
-        pass
-        # TODO Resolve legends in a comprehensive manner
-        # Get legend data
-        # if "legend" in mapped_data_cfg["data"]:
-        #     legend_data = mapped_data_cfg["data"]["legend"]
-        # elif "legend_data" in mapped_data_cfg:
-        #     legend_data = mapped_data_cfg["legend_data"]
-        # else:
-        #     legend_data = []
-
-        # no_of_trends = max(len(x_data), len(y_data))
-
-        # if not len(legend_data) == no_of_trends:
-        #     legend_data = ["legend_" + str(i) for i in range(0, no_of_trends)]

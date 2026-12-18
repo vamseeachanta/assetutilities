@@ -1,6 +1,6 @@
 # Standard library imports
-import logging
 import os
+from itertools import cycle, islice
 
 # Third party imports
 import matplotlib.pyplot as plt  # noqa
@@ -8,10 +8,11 @@ import numpy as np
 import pandas as pd  # noqa
 from colorama import Fore, Style
 from colorama import init as colorama_init
+from loguru import logger
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from PIL import Image
 
-from assetutilities.common.utilities import is_file_valid_func
+from assetutilities.common.utilities import get_colors, is_file_valid_func
 
 colorama_init()
 
@@ -33,15 +34,6 @@ class VisualizationCommon:
                 plt.legend(loc="best", fontsize=8)
 
         return plt
-
-    def future_functions(self):
-        # TODO
-        self.add_title_and_axis_labels()
-        self.add_legend()
-        self.add_x_y_lim_formats()
-        self.add_reference_lines_and_spans()
-        self.add_markers
-        self.save_and_close()
 
     def add_x_y_scale_formats(self):
         if self.plt_settings.__contains__("yscale"):
@@ -123,116 +115,9 @@ class VisualizationCommon:
 
         return plot_name_paths
 
-    def add_annotations(self):
-        """
-        https://matplotlib.org/stable/gallery/text_labels_and_annotations/annotation_demo.html
-        #TODO abstract annotation and move to another function.
-        or use graphics?
-        """
-        ax.annotate(
-            "a polar annotation",
-            xy=(30, 5),  # theta, radius
-            xytext=(0.05, 0.05),  # fraction, fraction
-            textcoords="figure fraction",
-            arrowprops={"facecolor": "black", "shrink": 0.05},
-            horizontalalignment="left",
-            verticalalignment="bottom",
-        )
-
     def get_colors(self, set="single", n=15):
-        """
-        https://help.tableau.com/current/pro/desktop/en-us/formatting_create_custom_colors.htm
-        """
-        # Third party imports
-        from webcolors import rgb_to_hex
-
-        if set == "single":
-            if n <= 10:
-                colors = [
-                    "#17becf",
-                    "#bcbd22",
-                    "#7f7f7f",
-                    "#e377c2",
-                    "#8c564b",
-                    "#9467bd",
-                    "#d62728",
-                    "#2ca02c",
-                    "#ff7f0e",
-                    "#1f77b4",
-                ]
-            else:
-                colors = [
-                    (31, 119, 180),
-                    (174, 199, 232),
-                    (255, 127, 14),
-                    (255, 187, 120),
-                    (44, 160, 44),
-                    (152, 223, 138),
-                    (214, 39, 40),
-                    (255, 152, 150),
-                    (148, 103, 189),
-                    (197, 176, 213),
-                    (140, 86, 75),
-                    (196, 156, 148),
-                    (227, 119, 194),
-                    (247, 182, 210),
-                    (127, 127, 127),
-                    (199, 199, 199),
-                    (188, 189, 34),
-                    (219, 219, 141),
-                    (23, 190, 207),
-                    (158, 218, 229),
-                ]
-                colors = [rgb_to_hex(color) for color in colors]
-            colors = colors[0:n]
-        elif set == "multi":
-            if n <= 8:
-                color_1 = ["#0F6BE9", "#043F8F", "#001E45"]
-                color_2 = ["#D1350A", "#B23000", "#2F1202"]
-                color_3 = ["#A06900", "#5D4101", "#2C1B07"]
-                color_4 = ["#05B25D", "#044B32", "#012B1"]
-                color_5 = ["#A37BFA", "#492D99", "#019OA52"]
-                color_6 = ["#017C9D", "#D1485B", "#062530"]
-                color_7 = ["#D2186D", "#880C3E", "#3A0116"]
-                color_8 = ["#DC1830", "#830A12", "#340301"]
-
-                set1 = [
-                    color_1[0],
-                    color_2[0],
-                    color_3[0],
-                    color_4[0],
-                    color_5[0],
-                    color_6[0],
-                    color_7[0],
-                    color_8[0],
-                ]
-                set2 = [
-                    color_1[1],
-                    color_2[1],
-                    color_3[1],
-                    color_4[1],
-                    color_5[1],
-                    color_6[1],
-                    color_7[1],
-                    color_8[1],
-                ]
-                set3 = [
-                    color_1[2],
-                    color_2[2],
-                    color_3[2],
-                    color_4[2],
-                    color_5[2],
-                    color_6[2],
-                    color_7[2],
-                    color_8[2],
-                ]
-                set1 = [rgb_to_hex(color) for color in set1]
-                set2 = [rgb_to_hex(color) for color in set2]
-                set3 = [rgb_to_hex(color) for color in set3]
-                colors = {"set1": set1[0:n], "set2": set2[0:n], "set3": set3[0:n]}
-            else:
-                raise ValueError("Number of colors must be less than 9")
-        return colors
+        """Return plot colours; see :func:`assetutilities.common.utilities.get_colors`."""
+        return get_colors(set, n)
 
     def marker_settings(self, plt_settings):
         markerfacecolor = None
@@ -265,15 +150,15 @@ class VisualizationCommon:
                 img_path, analysis_root_folder
             )
             if not file_is_valid:
-                logging.error(
+                logger.error(
                     FileNotFoundError(
                         f"Invalid file name/path: {img_path}"
                     )
                 )
-                logging.error(
+                logger.error(
                     f"Please check the file name/path in the input file: {img_path}"
                 )
-                logging.error(
+                logger.error(
                     f"Program {Fore.RED}continues to run ...{Style.RESET_ALL}"
                 )
                 return
@@ -289,8 +174,10 @@ class VisualizationCommon:
                 np.uint8
             )
 
-            plt_properties["fig"]
-            ax = plt_properties["ax"]
+            ax = plt_properties.get("ax")
+            if ax is None:
+                logger.warning("Images are added to Matplotlib plots only")
+                return
 
             # theta_center = theta
             theta_center = np.radians(theta)
@@ -316,15 +203,15 @@ class VisualizationCommon:
                 img_path, analysis_root_folder
             )
             if not file_is_valid:
-                logging.error(
+                logger.error(
                     FileNotFoundError(
                         f"Invalid file name/path: {img_path}"
                     )
                 )
-                logging.error(
+                logger.error(
                     f"Please check the file name/path in the input file: {img_path}"
                 )
-                logging.error(
+                logger.error(
                     f"Program {Fore.RED}continues to run ...{Style.RESET_ALL}"
                 )
                 return plt_properties
@@ -348,9 +235,25 @@ class VisualizationCommon:
 
             plt_properties = {"fig": fig, "ax": ax, "plt": plt}
         else:
-            print("add_image data is not available")
+            logger.debug("add_image data is not available")
 
         return plt_properties
+
+    def get_curve_labels(self, label, curve_count, first_number):
+        """Return one legend label per curve of a group.
+
+        Args:
+            label: Text for the group, a list with one label per curve, or None.
+            curve_count: Number of curves in the group.
+            first_number: Number used for the first curve when there is no label.
+        """
+        if isinstance(label, list) and len(label) == curve_count:
+            return list(label)
+        if not label:
+            return [f"Series {first_number + i}" for i in range(curve_count)]
+        if curve_count == 1:
+            return [label]
+        return [f"{label}, {i + 1}" for i in range(curve_count)]
 
     def get_plot_properties_for_df(self, cfg, df):
         plot_count_dict = self.get_plot_count_array_for_df(cfg)
@@ -418,112 +321,58 @@ class VisualizationCommon:
 
         return plot_count_dict
 
+    def _styles_are_paired(self, cfg):
+        """Return whether the groups share colours and differ in line style.
+
+        ``pairs: false`` gives every curve its own colour and one line style.
+        """
+        return bool(cfg["settings"].get("pairs", True))
+
+    def _repeat_per_curve(self, styles, plot_count_dict):
+        """Give every curve of group i the style i, starting again when they run out."""
+        result = []
+        for plot_count, style in zip(plot_count_dict["plot_count_array"], cycle(styles)):
+            result.extend([style] * plot_count)
+        return result
+
     def get_plot_colors_for_df(self, plot_count_dict, cfg, key="color"):
         plot_count_array = plot_count_dict["plot_count_array"]
-
-        repeat_flag = True
-        if "pairs" in cfg["settings"] and not cfg["settings"]["pairs"]:
-            repeat_flag = False
-
-        if repeat_flag:
-            count = plot_count_array[0]
-            color_list = self.get_colors(set="single", n=count)
-            color_list = color_list * len(plot_count_array)
+        if self._styles_are_paired(cfg):
+            count = max(plot_count_array, default=0)
         else:
             count = sum(plot_count_array)
-            color_list = self.get_colors(set="single", n=count)
 
-        return color_list
+        colors = list(islice(cycle(self.get_colors(set="single", n=count)), count))
+        if self._styles_are_paired(cfg):
+            colors = [
+                color
+                for plot_count in plot_count_array
+                for color in colors[:plot_count]
+            ]
+
+        return colors
 
     def get_plot_linestyle_for_df(self, cfg, plot_count_dict, key="linestyle"):
-        default_linestyle_list = ["-", "--", "-.", ":"]
-        plot_count_array = plot_count_dict["plot_count_array"]
+        linestyles = ["-", "--", "-.", ":"]
+        if not self._styles_are_paired(cfg):
+            linestyles = linestyles[:1]
 
-        repeat_flag = True
-        if "pairs" in cfg["settings"] and not cfg["settings"]["pairs"]:
-            repeat_flag = False
-
-        linestyle_list = []
-        if repeat_flag:
-            for plot_count, linestyle_item in zip(
-                plot_count_array, default_linestyle_list
-            ):
-                linestyle_list = linestyle_list + [linestyle_item] * plot_count
-        else:
-            for plot_count, linestyle_item in zip(
-                plot_count_array, default_linestyle_list
-            ):
-                linestyle_list = (
-                    linestyle_list + [default_linestyle_list[0]] * plot_count
-                )
-
-        return linestyle_list
+        return self._repeat_per_curve(linestyles, plot_count_dict)
 
     def get_plot_markerprops_for_df(self, cfg, plot_count_dict, key="marker"):
-        default_marker_list = [
-            "o",
-            "v",
-            "^",
-            "<",
-            ">",
-            "8",
-            "s",
-            "p",
-            "*",
-            "h",
-            "H",
-            "D",
-            "d",
-            "P",
-            "X",
+        markers = ["o", "v", "^", "<", ">", "8", "s", "p", "*", "h", "H", "D", "d"]
+        markers += ["P", "X"]
+        markerprops = [{"marker": marker, "markersize": 2} for marker in markers]
+        if not self._styles_are_paired(cfg):
+            markerprops = [{"marker": None, "markersize": None}]
+
+        return [
+            dict(props) for props in self._repeat_per_curve(markerprops, plot_count_dict)
         ]
-        default_markersize_list = [2, 2, 2, 2]
-        plot_count_array = plot_count_dict["plot_count_array"]
-
-        repeat_flag = True
-        if "pairs" in cfg["settings"] and not cfg["settings"]["pairs"]:
-            repeat_flag = False
-
-        marker_list = []
-        if repeat_flag:
-            for plot_count, marker_item in zip(plot_count_array, default_marker_list):
-                marker_list = marker_list + [marker_item] * plot_count
-        else:
-            for plot_count, marker_item in zip(plot_count_array, default_marker_list):
-                marker_list = marker_list + [None] * plot_count
-
-        markersize_list = []
-        if repeat_flag:
-            for plot_count, markersize_item in zip(
-                plot_count_array, default_markersize_list
-            ):
-                markersize_list = markersize_list + [markersize_item] * plot_count
-        else:
-            for plot_count, markersize_item in zip(
-                plot_count_array, default_markersize_list
-            ):
-                markersize_list = markersize_list + [None] * plot_count
-
-        markerprops_list = []
-        for marker, markersize in zip(marker_list, markersize_list):
-            markerprops_list.append({"marker": marker, "markersize": markersize})
-
-        return markerprops_list
 
     def get_plot_alpha_for_df(self, cfg, plot_count_dict, key="alpha"):
-        default_alpha_list = [round(1 - n * 0.05, 2) for n in range(0, 20)]
-        plot_count_array = plot_count_dict["plot_count_array"]
+        alphas = [round(1 - n * 0.05, 2) for n in range(0, 20)]
+        if not self._styles_are_paired(cfg):
+            alphas = alphas[:1]
 
-        repeat_flag = True
-        if "pairs" in cfg["settings"] and not cfg["settings"]["pairs"]:
-            repeat_flag = False
-
-        alpha_list = []
-        if repeat_flag:
-            for plot_count, alpha_item in zip(plot_count_array, default_alpha_list):
-                alpha_list = alpha_list + [alpha_item] * plot_count
-        else:
-            for plot_count, alpha_item in zip(plot_count_array, default_alpha_list):
-                alpha_list = alpha_list + [default_alpha_list[0]] * plot_count
-
-        return alpha_list
+        return self._repeat_per_curve(alphas, plot_count_dict)

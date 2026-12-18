@@ -335,13 +335,8 @@ def transform_dataframes_parallel(dataframes: List, transformer_func, config: Di
     Returns:
         List of transformed DataFrames
     """
-    executor = ParallelExecutor(config)
-    
-    # Override to use CPU-bound configuration
-    if config is None:
-        config = {}
-    if 'parallel_processing' not in config:
-        config['parallel_processing'] = {}
-    config['parallel_processing']['task_type'] = 'cpu_bound'
-    
+    # CPU-bound settings, without changing the caller's configuration
+    settings = {**(config or {}).get('parallel_processing', {}), 'task_type': 'cpu_bound'}
+    executor = ParallelExecutor({**(config or {}), 'parallel_processing': settings})
+
     return executor.execute_parallel_processes(transformer_func, dataframes)
