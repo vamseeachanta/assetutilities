@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 import os
+import re
 from os.path import basename
 from zipfile import ZipFile
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -19,6 +20,17 @@ zip_files_to_df = ZipFilestoDf()
 # ProcessPoolExecutor rejects more than 61 workers on Windows (Python docs,
 # concurrent.futures).
 MAX_PROCESS_WORKERS = 61
+
+
+def _stem_pattern(stem: str) -> re.Pattern[str]:
+    """Match ``stem`` in a file name without cutting a number in two.
+
+    Text around the stem is allowed, so ``run_1`` matches ``run_1_part2.csv``.
+    A digit next to a digit is not, so ``run_1`` does not match ``run_10.csv``.
+    """
+    before = r"(?<!\d)" if stem[:1].isdigit() else ""
+    after = r"(?!\d)" if stem[-1:].isdigit() else ""
+    return re.compile(before + re.escape(stem) + after)
 
 
 class ZipUtilities:
@@ -163,9 +175,10 @@ class ZipUtilities:
         """Process a single stem - extracted from original loop logic"""
         try:
             files = []
+            stem_pattern = _stem_pattern(stem)
             for file in os.listdir(input_file_directory):
                 for input_file_extension in input_file_extenstions:
-                    if file.__contains__(stem) and file.endswith(input_file_extension):
+                    if stem_pattern.search(file) and file.endswith(input_file_extension):
                         file_path = os.path.join(input_file_directory, file)
                         files.append(file_path)
 

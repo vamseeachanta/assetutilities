@@ -81,6 +81,33 @@ class TestZipByStem:
         ZipUtilities().unzip_files(results[0]["zip_file_path"], str(tmp_path / "out"))
         assert [p.name for p in (tmp_path / "out").iterdir()] == ["one.csv"]
 
+    @pytest.mark.parametrize(
+        ("stem", "expected"),
+        [
+            # A longer number is another run; a suffix or prefix is the same run.
+            ("run_1", ["old_run_1.csv", "run_1.csv", "run_1_part2.csv", "run_1a.csv"]),
+            ("run_10", ["run_10.csv", "run_10_part2.csv"]),
+            ("1_run", ["1_run.csv"]),
+            # A stem without a digit at its edge keeps matching anywhere.
+            ("part", ["run_10_part2.csv", "run_1_part2.csv"]),
+            # A stem is plain text, not a pattern.
+            ("r.n", []),
+        ],
+    )
+    def test_stem_does_not_match_part_of_a_number(self, tmp_path, stem, expected):
+        cfg = self.cfg(tmp_path, [stem], enabled=False)
+        source = Path(cfg["analysis"]["input_directory"])
+        for path in source.iterdir():
+            path.unlink()
+        for name in (
+            "run_1.csv run_1_part2.csv run_1a.csv old_run_1.csv run_10.csv "
+            "run_10_part2.csv run_100.csv 1_run.csv 21_run.csv"
+        ).split():
+            (source / name).write_text(name)
+        (result,) = ZipUtilities().router(cfg)["zip_utilities"]
+        with zipfile.ZipFile(result["zip_file_path"]) as zf:
+            assert sorted(zf.namelist()) == expected
+
     def test_failed_stem_is_left_out(self, tmp_path):
         cfg = self.cfg(tmp_path, ["one"], enabled=False)
         cfg["Analysis"]["result_folder"] = str(tmp_path / "absent")
