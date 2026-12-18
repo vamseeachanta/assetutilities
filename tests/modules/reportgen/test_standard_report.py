@@ -365,7 +365,8 @@ def test_converter_keeps_runtime_under_caller_scratch(tmp_path, monkeypatch):
             assert directory.is_dir()
             assert directory.is_relative_to(work)
         runtime = Path(kwargs["env"]["XDG_RUNTIME_DIR"])
-        assert stat.S_IMODE(runtime.stat().st_mode) == 0o700
+        if os.name == "posix":  # Windows has no owner-only mode bits.
+            assert stat.S_IMODE(runtime.stat().st_mode) == 0o700
         assert "-env:OSL_SOCKET_PATH=r" in command
         assert (work / "r").is_dir()
         assert f"-env:UserInstallation={(work / 'profile').as_uri()}" in command

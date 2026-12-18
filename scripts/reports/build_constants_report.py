@@ -87,8 +87,9 @@ def calculate() -> dict:
             for i in range(7)
         ],
         "source_digests": {
+            # Git may check the files out with CRLF, which must not change the digest.
             path.relative_to(ROOT).as_posix(): hashlib.sha256(
-                path.read_bytes()
+                path.read_bytes().replace(b"\r\n", b"\n")
             ).hexdigest()
             for path in sorted((ROOT / "src/assetutilities/constants").glob("*.py"))
         },

@@ -14,6 +14,8 @@ from assetutilities.calculations.scr_fatigue import (
     soil_interaction_fatigue_factor,
 )
 
+pytest.importorskip("pytest_benchmark")
+
 # Synthetic inputs representative of a typical SCR in 1000 m water depth
 _U_M = 0.35      # m/s  — near-seabed oscillatory velocity
 _PERIOD = 12.0   # s    — dominant wave period

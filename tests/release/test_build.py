@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ def release_case(tmp_path):
     )
     fake_uv = tmp_path / "fake uv"
     fake_uv.write_text(
-        "#!/usr/bin/env python3\n"
+        f"#!{Path(sys.executable).as_posix()}\n"
         "import json, os, pathlib, sys\n"
         "with open(os.environ['CALLS'], 'a', encoding='utf-8', newline='\\n') as stream:\n"
         "    stream.write(json.dumps(sys.argv[1:]) + '\\n')\n"
@@ -39,7 +40,12 @@ def release_case(tmp_path):
         newline="\n",
     )
     fake_uv.chmod(0o755)
-    env = dict(os.environ, UV=str(fake_uv), CALLS=str(tmp_path / "calls"))
+    env = dict(
+        os.environ,
+        PYTHON=sys.executable,
+        UV=str(fake_uv),
+        CALLS=str(tmp_path / "calls"),
+    )
     return project, tmp_path / "fresh output", env
 
 
