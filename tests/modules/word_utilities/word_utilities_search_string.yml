@@ -2,8 +2,12 @@ basename: word_utilities
 
 task: search_strings
 
+search_strings:
+  - LNG
+  - text that is not there
+
 files:
-  file_name: src/assetutilities/tests/test_data/search_LNGC.docx
+  file_name: search_LNGC.docx
 
 default:
   log_level: DEBUG
