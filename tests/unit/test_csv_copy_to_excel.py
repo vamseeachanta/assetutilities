@@ -20,7 +20,8 @@ from assetutilities.modules.excel_utilities.excel_utilities_parallel import (
     ParallelProcessingConfig,
 )
 
-HERE = Path(__file__).parent
+# Kept here because tests/modules/excel_utilities is not collected on Linux.
+HERE = Path(__file__).parents[1] / "modules" / "excel_utilities"
 
 
 def _workbook(path, **sheets):
