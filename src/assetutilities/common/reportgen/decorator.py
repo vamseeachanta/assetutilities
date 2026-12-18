@@ -2,12 +2,12 @@
 Function decorator for automatic documentation.
 """
 
-import logging
 from functools import wraps
 from inspect import signature
 from typing import Callable, Optional
 
 import sympy
+from loguru import logger
 
 from .dom import DocumentDOM
 
@@ -30,10 +30,10 @@ def explain_function(purpose: Optional[str] = None) -> Callable:
             dom = DocumentDOM()
 
             # Add purpose if provided
-            logging.debug("inside wrapper function")
+            logger.debug("inside wrapper function")
             if purpose:
                 dom.add_paragraph(f"\n{purpose}")
-                logging.debug(f"appended purpose: {purpose}")
+                logger.debug(f"appended purpose: {purpose}")
 
             # Document input parameters
             sig = signature(func)

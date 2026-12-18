@@ -1,4 +1,3 @@
-import logging
 import os
 import re
 from html import escape
@@ -8,6 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from docx import Document
+from loguru import logger
 
 from .citations import render_citation
 
@@ -25,7 +25,7 @@ class ReportWriterRegistry:
                 f"{writer_class.__name__} must be a subclass of ReportWriter"
             )
         cls._writers[writer_name] = writer_class
-        logging.info(f"Registered writer: {writer_name}")
+        logger.info(f"Registered writer: {writer_name}")
 
     @classmethod
     def get_writer(cls, writer_name: str) -> Optional[type]:
@@ -61,7 +61,7 @@ class ReportWriter(ABC):
         writer_class = ReportWriterRegistry.get_writer(class_name)
         if writer_class and issubclass(writer_class, ReportWriter):
             return True
-        logging.error(f"Writer class {class_name} not found in registry")
+        logger.error(f"Writer class {class_name} not found in registry")
         return False
 
     def _generate_target_filename(self) -> str:
@@ -94,7 +94,7 @@ class DefaultMDWriter(ReportWriter):
     def flush(self) -> None:
         """Generate markdown report"""
         output_path = Path(os.path.join(self.output_dir, self.target_file))
-        logging.info(f"Writing default markdown report to: {output_path.as_posix()}")
+        logger.info(f"Writing default markdown report to: {output_path.as_posix()}")
 
         with open(output_path, "w", encoding="utf-8", newline="\n") as f:
             # Write first section
@@ -133,7 +133,7 @@ class DefaultMDWriter(ReportWriter):
                             else:  # text type
                                 f.write(f"{para['content']}\n")
 
-        logging.info(f"Generated default markdown report at: {output_path.as_posix()}")
+        logger.info(f"Generated default markdown report at: {output_path.as_posix()}")
 
 
 class DefaultDOCXWriter(ReportWriter):
@@ -170,7 +170,7 @@ class DefaultDOCXWriter(ReportWriter):
     def flush(self) -> None:
         """Generate Word document report"""
         output_path = Path(os.path.join(self.output_dir, self.target_file))
-        logging.info(f"Writing default Word report to: {output_path.as_posix()}")
+        logger.info(f"Writing default Word report to: {output_path.as_posix()}")
 
         doc = Document()
 
@@ -213,7 +213,7 @@ class DefaultDOCXWriter(ReportWriter):
 
         # Save document
         doc.save(str(output_path))
-        logging.info(f"Generated default Word report at: {output_path.as_posix()}")
+        logger.info(f"Generated default Word report at: {output_path.as_posix()}")
 
 
 def parse_markdown_table(markdown_table: str) -> tuple[list[str], list[list[str]]]:

@@ -1,6 +1,5 @@
 # Standard library imports
 import io
-import logging
 import os
 import zipfile
 from collections.abc import Mapping
@@ -9,9 +8,7 @@ from urllib.parse import urlparse
 
 import pandas as pd
 import requests
-
-logger = logging.getLogger(__name__)
-
+from loguru import logger
 
 def _url_list(urls: Any) -> list[str]:
     """Return the addresses in ``input_data.urls``.
@@ -74,7 +71,7 @@ class DownloadDataFromURL:
                         nrows=100,
                     )
                 except Exception as e:
-                    logger.warning("Could not read %s as CSV: %s", file.name, e)
+                    logger.warning(f"Could not read {file.name} as CSV: {e}")
                     continue
 
                 df.to_csv(os.path.join(output_dir, csv_filename), index=False)

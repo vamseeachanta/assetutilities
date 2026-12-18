@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any, Optional, Union
 
 import numpy as np
 import pandas as pd
+from loguru import logger
 
 
 class Transform:
@@ -287,7 +287,7 @@ class Transform:
                     cfg["data"][key] = value.item() if value.size == 1 else value.tolist()
             return cfg["data"]
         else:
-            logging.warning("data types not supported")
+            logger.warning("data types not supported")
         return None
 
     def get_transformed_df(

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping, MutableMapping
 from typing import Any, Optional
 
 import yaml
+from loguru import logger
 
 from assetutilities.common.update_deep import update_deep_dictionary
 
@@ -24,10 +24,10 @@ def ymlInput(defaultYml: str, updateYml: Optional[str] = None) -> Any:
         except Exception as e:
             # Surface the cause; this handler previously discarded it entirely
             # (issue #80). Fallback behaviour is unchanged.
-            logging.warning(
+            logger.warning(
                 "Update Input file could not be loaded successfully. Running program default values"
             )
-            logging.error(f"Error is : {e}")
+            logger.error(f"Error is : {e}")
 
     return cfg
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Iterable
 
 import pytest
+from loguru import logger
 
 
 def _unique_paths(paths: Iterable[Path]) -> list[Path]:
@@ -96,6 +97,21 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(
                 pytest.mark.skip(reason="Test depends on OrcaFlex tooling not available in CI"),
             )
+
+
+@pytest.fixture
+def caplog(caplog):
+    """Let ``caplog`` also see the loguru messages of the library modules."""
+
+    def wanted(record):
+        return record["level"].no >= caplog.handler.level
+
+    sink = logger.add(caplog.handler, format="{message}", level=0, filter=wanted)
+    yield caplog
+    try:
+        logger.remove(sink)
+    except ValueError:
+        pass  # The test configured logging itself, which removes every sink.
 
 
 @pytest.fixture
