@@ -1,7 +1,7 @@
-"""Keep private personal references out of tracked text and diagnostics.
+"""Keep private personal and client references out of tracked text, paths and diagnostics.
 
-The stored SHA-256 digests cover only a 4-character and a 6-character prefix.
-Either prefix can be recovered by brute force, so the digests keep
+The stored SHA-256 digests cover only 4-character and 6-character prefixes.
+Each prefix can be recovered by brute force, so the digests keep
 the words out of plain-text search but do not make them confidential.
 """
 
@@ -22,7 +22,12 @@ PRIVATE_SURNAME_DIGEST = (
     "f520df8438a87c99ba3ea1738359a7118ac5687f8544234da1ad3eacf32463a1"
 )
 PRIVATE_NAME_DIGESTS = ((4, PRIVATE_NAME_DIGEST), (6, PRIVATE_SURNAME_DIGEST))
+CLIENT_REFERENCE_DIGEST = (
+    "dd07e6576fea1824b5dbeed95aae48dfa221973a66acff5b46650cfa6873bd67"
+)
+CLIENT_REFERENCE_DIGESTS = ((4, CLIENT_REFERENCE_DIGEST),)
 RULE = "private-person-name"
+CLIENT_RULE = "client-reference"
 
 
 def _contains_name(
@@ -63,7 +68,7 @@ def _private_name_files(
             data = path.read_bytes()
         else:
             continue
-        if _contains_name(data, digests):
+        if _contains_name(data, digests) or _contains_name(raw_path, digests):
             matches.append(
                 "/".join(
                     "[redacted]" if _contains_name(os.fsencode(part), digests) else part
@@ -77,6 +82,12 @@ def test_tracked_text_has_no_private_name() -> None:
     matches = _private_name_files(ROOT)
     if matches:
         pytest.fail(f"{RULE}: " + ", ".join(matches), pytrace=False)
+
+
+def test_tracked_text_and_paths_have_no_client_reference() -> None:
+    matches = _private_name_files(ROOT, CLIENT_REFERENCE_DIGESTS)
+    if matches:
+        pytest.fail(f"{CLIENT_RULE}: " + ", ".join(matches), pytrace=False)
 
 
 @pytest.mark.parametrize(
@@ -160,6 +171,34 @@ def test_tracked_scanner_detects_compound_paths_and_tags(
         (10, hashlib.sha256(b"restricted").hexdigest()),
         (6, hashlib.sha256(b"sealed").hexdigest()),
     )
+    assert _private_name_files(tmp_path, digests) == expected
+
+
+@pytest.mark.parametrize(
+    ("relative", "expected"),
+    [
+        ("docs/restricted_notes.md", ["docs/[redacted]"]),
+        ("RESTRICTED/notes.bin", ["[redacted]/notes.bin"]),
+        ("docs/unrestricted.md", []),
+    ],
+)
+def test_reference_in_a_path_is_reported_without_matching_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    relative: str,
+    expected: list[str],
+) -> None:
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"\0ordinary content")  # binary content is not scanned
+
+    def tracked_files(command: list[str], **kwargs: object):
+        return subprocess.CompletedProcess(
+            command, 0, stdout=os.fsencode(relative) + b"\0"
+        )
+
+    monkeypatch.setattr(subprocess, "run", tracked_files)
+    digests = ((10, hashlib.sha256(b"restricted").hexdigest()),)
     assert _private_name_files(tmp_path, digests) == expected
 
 
