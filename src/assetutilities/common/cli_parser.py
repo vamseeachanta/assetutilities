@@ -110,8 +110,13 @@ def parse_hybrid_arguments(inputfile: Optional[str] = None) -> Tuple[str, Dict[s
     """
     import os
     
-    # Detect if running under pytest
-    is_pytest = any("pytest" in arg or "_pytest" in arg for arg in sys.argv[0:2])
+    # Detect if running under pytest. A configuration file is no evidence of that,
+    # even when its path contains the word.
+    is_pytest = any(
+        "pytest" in arg
+        for position, arg in enumerate(sys.argv[0:2])
+        if position == 0 or not arg.lower().endswith((".yml", ".yaml"))
+    )
     
     # Handle input file
     if len(sys.argv) > 1:

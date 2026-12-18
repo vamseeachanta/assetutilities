@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -152,21 +152,21 @@ def test_checker_accepts_current_approved_contract() -> None:
 
 
 def test_reference_scan_blocks_candidate_moves_with_live_consumers() -> None:
-    scan_root = REPO_ROOT / ".pytest_repo_structure_reference_scan"
-    shutil.rmtree(scan_root, ignore_errors=True)
-    try:
-        consumer = scan_root / "docs" / "note.md"
+    # The checker needs a folder inside the checkout. Use an ignored one: other
+    # tests compare the checkout's git status while this one runs.
+    ignored = REPO_ROOT / "site"
+    ignored.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ignored) as scan_root:
+        consumer = Path(scan_root) / "docs" / "note.md"
         consumer.parent.mkdir(parents=True)
         consumer.write_text("Keep results/evidence.csv linked.\n", encoding="utf-8")
 
         result = run_checker(
             "--reference-scan-root",
-            str(scan_root),
+            scan_root,
             "--candidate-move",
             "results/evidence.csv",
         )
-    finally:
-        shutil.rmtree(scan_root, ignore_errors=True)
 
     assert result.returncode == 1
     assert "candidate move has live references: results/evidence.csv" in result.stderr
