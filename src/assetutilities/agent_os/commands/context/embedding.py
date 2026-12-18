@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 import numpy as np
+from loguru import logger
 
 try:
     from sentence_transformers import SentenceTransformer
@@ -40,10 +41,12 @@ class EmbeddingGenerator:
             try:
                 self.model = SentenceTransformer(model_name)
             except Exception as e:
-                print(f"Warning: Could not load sentence transformer model: {e}")
+                logger.warning(f"Could not load sentence transformer model: {e}")
                 self.model = None
         else:
-            print("Warning: sentence-transformers not available. Embeddings will be mock vectors.")
+            logger.warning(
+                "sentence-transformers not available. Embeddings will be mock vectors."
+            )
 
     def generate_text_embedding(self, text: str) -> np.ndarray:
         """Generate embedding for a single text.
@@ -169,7 +172,9 @@ class ContextCache:
         Returns:
             True if cache is valid
         """
-        if not self.cache_file.exists():
+        # A zero age accepts nothing. Without this, a clock tick that has not
+        # moved on since the write makes the age negative and the cache valid.
+        if max_age_hours <= 0 or not self.cache_file.exists():
             return False
         
         # Check age

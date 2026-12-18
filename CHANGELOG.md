@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plotly pages from the XY plots and the validation report embed the Plotly library instead of
   loading it from the internet. Each page grows by 3 to 4 MB.
 
+### Clean-up of dead code and start-up races
+
+- Runs that share a folder can start at the same time. The log folder was checked and then
+  created, so the slower run stopped with `FileExistsError`.
+- Removed `common.ApplicationManager.setupApplicationRuns`. It used two classes that do not
+  exist in this package, so every decorated call failed with `NameError`.
+- Removed the file `common/visualization.py`. The package `common/visualization/` has the
+  same name and is the one Python loads, so the file could not be imported.
+- `ContextCache.is_valid(max_age_hours=0)` is always false; it depended on the clock.
+
 ### Bug fixes found by new tests of the most-used modules
 
 Behaviour changes callers may notice:

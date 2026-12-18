@@ -5,7 +5,6 @@ description: Generate interactive Plotly and Matplotlib visualizations from Data
 globs:
   - src/assetutilities/common/visualization/**
   - src/assetutilities/common/visualizations.py
-  - src/assetutilities/common/visualization.py
 alwaysApply: false
 ---
 
