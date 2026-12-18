@@ -1,6 +1,7 @@
 # ABOUTME: Value assertions for the YAML plotting adapter using synthetic data.
 # ABOUTME: Covers key-chain extraction and payload forwarding without rendering.
 
+import os
 from copy import deepcopy
 from pathlib import Path
 
@@ -132,7 +133,7 @@ def test_keychain_missing_file(yaml_plot_cfg):
     with pytest.raises(FileNotFoundError) as error:
         WorkingWithYAML().get_data_from_file_keychain(yaml_plot_cfg, file_keychain)
 
-    assert str(expected_path) in str(error.value)
+    assert str(expected_path) in str(error.value).replace("/", os.sep)
 
 
 def test_plot_adapter_forwards_values(yaml_plot_cfg, monkeypatch):

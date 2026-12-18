@@ -87,7 +87,7 @@ class TestGetFilenameWithoutExtension:
         result = fm.get_filename_without_extension("/path/to/report.xlsx")
 
         # Assert
-        assert result["with_path"] == "/path/to/report"
+        assert pathlib.Path(result["with_path"]) == pathlib.Path("/path/to/report")
 
     def test_multiple_dots_strips_only_last_extension(self):
         # Arrange

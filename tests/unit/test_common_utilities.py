@@ -3,6 +3,7 @@
 
 import os
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -174,7 +175,7 @@ class TestAddCwdToFilename:
         result = add_cwd_to_filename(relative, cwd=cwd)
 
         # Assert
-        assert result == "/my/working/dir/my_file.txt"
+        assert Path(result) == Path("/my/working/dir/my_file.txt")
 
     def test_absolute_path_returned_unchanged(self):
         # Arrange
@@ -195,7 +196,7 @@ class TestAddCwdToFilename:
         result = add_cwd_to_filename(relative, cwd=cwd)
 
         # Assert
-        assert result == "/root/sub/dir/file.yml"
+        assert Path(result) == Path("/root/sub/dir/file.yml")
 
 
 # ---------------------------------------------------------------------------

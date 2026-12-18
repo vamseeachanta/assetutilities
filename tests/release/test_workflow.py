@@ -63,15 +63,16 @@ def release_history(tmp_path):
     }
 
     def git(*args, input=None):
-        return subprocess.run(
+        # Bytes: in text mode Windows adds carriage returns to the input.
+        result = subprocess.run(
             ["git", *args],
             cwd=tmp_path,
             env=env,
-            input=input,
-            encoding="utf-8",
+            input=None if input is None else input.encode("utf-8"),
             capture_output=True,
             check=True,
-        ).stdout.strip()
+        )
+        return result.stdout.decode("utf-8").strip()
 
     git("init")
     tree = git("mktree", input="")

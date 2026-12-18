@@ -470,4 +470,7 @@ def test_cli_missing_input_reports_stderr(tmp_path, command):
     result = run_legacy_cli(*args)
     assert result.returncode == 1
     assert result.stdout == b""
-    assert result.stderr == b"Invalid configuration: cannot read input file\n"
+    # Error text uses the line end of the platform.
+    assert result.stderr.splitlines() == [
+        b"Invalid configuration: cannot read input file"
+    ]
