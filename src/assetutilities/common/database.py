@@ -630,10 +630,10 @@ class Database:
                     time_column = cfg["sets"][table_index]["time"]
                     min_time = entire_table_statistics_df[
                         entire_table_statistics_df.ColumnName == time_column
-                    ].Minimum[0]
+                    ].Minimum.iloc[0]
                     max_time = entire_table_statistics_df[
                         entire_table_statistics_df.ColumnName == time_column
-                    ].Maximum[0]
+                    ].Maximum.iloc[0]
                     min_time = parser.parse(min_time).replace(
                         microsecond=0, second=0, minute=0
                     )

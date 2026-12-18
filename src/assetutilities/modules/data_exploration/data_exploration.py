@@ -1,5 +1,4 @@
 # Standard library imports
-import logging
 import copy
 import datetime
 import os
@@ -60,7 +59,7 @@ class DataExploration:
         df_statistics_summary = {}
 
         for column in df_statistics_columns:
-            df_statistics_summary.update({column: pd.DataFrame()})
+            df_statistics_summary.update({column: {}})
 
         for df_item in df_array:
             label = next(iter(df_item.keys()))
@@ -69,6 +68,14 @@ class DataExploration:
 
             for column in df_statistics_columns:
                 df_statistics_summary[column][label] = df_statistics[column].tolist()
+
+        # Files can have different numbers of columns; the shorter ones end empty.
+        df_statistics_summary = {
+            column: pd.DataFrame(
+                {label: pd.Series(values) for label, values in by_label.items()}
+            )
+            for column, by_label in df_statistics_summary.items()
+        }
 
         df_statistics_summary_columns = self.get_df_statistics_summary_columns(
             df_statistics_summary
@@ -117,6 +124,7 @@ class DataExploration:
         }
 
     def get_df_with_basic_statistics(self, cfg_df_basic_statistics, df):
+        df = df.copy()
         df_column_data_types = self.get_inferred_df_data_types(df)
         df_columns = list(df.columns)
 
@@ -165,7 +173,7 @@ class DataExploration:
         column_df = df_statistics_summary["column"]
         df_statistics_summary_columns = []
         for i in range(0, len(column_df)):
-            unique_columns = list(set(column_df.iloc[i]))
+            unique_columns = list(dict.fromkeys(column_df.iloc[i].dropna()))
             if len(unique_columns) > 1:
                 logger.info(f"Column mismatch: {unique_columns}")
                 column = ",".join(unique_columns)
@@ -179,34 +187,31 @@ class DataExploration:
         df_columns = list(df.columns)
         df_column_data_types = []
         for column in df_columns:
-            logger.debug(f"Data type for '{column}' : {type(df[column].iloc[0])}")
-            logger.debug(f"First element for '{column}': {df[column].iloc[0]}")
-
-            column_data_type = None
+            values = df[column].dropna()
             if is_numeric_dtype(df[column]):
                 column_data_type = "numeric"
-
-            if is_string_dtype(df[column]):
-                column_data_type = "string"
-
-            if column_data_type == "string":
-                try:
-                    pd.to_datetime(df[column].iloc[0])
-                    column_data_type = "datetime"
-                except:
-                    pass
-
-            if isinstance(df[column].iloc[0], datetime.datetime) or isinstance(
-                df[column].iloc[0], datetime.date
-            ):
+            elif len(values) == 0:
+                # No rows or no values, so there is nothing to infer from.
+                column_data_type = None
+            elif isinstance(values.iloc[0], datetime.date):
                 column_data_type = "datetime"
+            elif is_string_dtype(values):
+                # All values count: a first value such as "May" also reads as a date.
+                try:
+                    pd.to_datetime(values)
+                    column_data_type = "datetime"
+                except (ValueError, TypeError, OverflowError):
+                    column_data_type = "string"
+            else:
+                column_data_type = None
 
+            logger.debug(f"Data type for '{column}': {column_data_type}")
             df_column_data_types.append(column_data_type)
-            logging.debug(f"Data type array is :{df_column_data_types}")
 
         return df_column_data_types
 
     def get_df_statistics(self, df):
+        df = df.copy()
         df_statistics = pd.DataFrame(columns=df_statistics_columns)
         df_column_data_types = self.get_inferred_df_data_types(df)
         df_columns = list(df.columns)
@@ -231,15 +236,17 @@ class DataExploration:
 
             unique_values = df[column].unique()
             no_of_unique_values = len(unique_values)
-            row_count_per_unique_values = row_count / no_of_unique_values
+            row_count_per_unique_values = (
+                row_count / no_of_unique_values if no_of_unique_values else 0
+            )
 
             if no_of_unique_values > 20:
                 unique_values = None
             else:
                 unique_values = str(unique_values)
 
-            df_col_start_value = df[column].iloc[0]
-            df_col_end_value = df[column].iloc[-1]
+            df_col_start_value = df[column].iloc[0] if row_count else None
+            df_col_end_value = df[column].iloc[-1] if row_count else None
 
             output_row = [
                 df_column,
@@ -263,13 +270,15 @@ class DataExploration:
 
     def get_cfg_with_master_data(self, cfg):
         if "master_settings" in cfg:
-            master_settings = cfg["master_settings"].copy()
+            master_groups = cfg["master_settings"]["groups"]
             data_settings = cfg["data"]
 
             for group_index in range(0, len(data_settings["groups"])):
-                group = data_settings["groups"][group_index].copy()
-                group = update_deep_dictionary(master_settings["groups"], group)
-                data_settings["groups"][group_index] = copy.deepcopy(group)
+                group = data_settings["groups"][group_index]
+                # A fresh copy each time, so one group's settings never reach the next.
+                data_settings["groups"][group_index] = update_deep_dictionary(
+                    copy.deepcopy(master_groups), copy.deepcopy(group)
+                )
 
         return cfg
 

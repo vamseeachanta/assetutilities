@@ -18,6 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plotly pages from the XY plots and the validation report embed the Plotly library instead of
   loading it from the internet. Each page grows by 3 to 4 MB.
 
+### Downloads and data statistics
+
+- `GetData.download_file_from_url` works. It needed the package `wget`, which is not a
+  dependency. A failed download now leaves the previous file in place. `requests` is a
+  declared dependency; the package already used it.
+- `data_exploration` compares files with different numbers of columns, accepts empty files,
+  and recognises date and text columns that have blank values. A text column whose first
+  value reads as a date ("May") no longer stops the run. Settings of one group no longer
+  reach the next, and the caller's DataFrame is not changed.
+- `Database.get_timeline_statistics` finds the time column in any position. Before, it saved
+  nothing unless that column came first.
+
 ### Bug fixes found by new tests of the most-used modules
 
 Behaviour changes callers may notice:
