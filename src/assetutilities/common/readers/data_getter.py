@@ -3,33 +3,54 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+import time
 from typing import Any
+from urllib.parse import unquote, urlparse
+
+from loguru import logger
 
 
 class GetData:
     def download_file_from_url(self, cfg: dict[str, Any]) -> dict[str, Any]:
-        import time
+        """Download ``url`` into the directory ``download_to``.
 
-        import wget  # type: ignore[import-not-found]
+        An existing file of the same name is replaced only after the download is
+        complete, so a failed download leaves it as it was.
 
-        {
-            "url": "https://www.data.bsee.gov/Well/Files/APIRawData.zip",
-            "download_to": os.path.abspath(Path("../data_manager/data/bsee")),
-        }
+        Args:
+            cfg: ``url`` is the address, ``download_to`` the target directory.
+
+        Returns:
+            ``filename`` of the saved file and ``result`` True.
+
+        Raises:
+            ValueError: The address does not end in a file name.
+            requests.RequestException: The download failed.
+        """
+        import requests
 
         url = cfg["url"]
-        filename = os.path.join(cfg["download_to"] + "/" + os.path.basename(url))
-
-        if os.path.exists(filename):
-            os.remove(filename)
+        name = os.path.basename(unquote(urlparse(url).path))
+        if not name:
+            raise ValueError("The address does not end in a file name")
+        os.makedirs(cfg["download_to"], exist_ok=True)
+        filename = os.path.join(cfg["download_to"], name)
+        partial = filename + ".part"
 
         start_time = time.perf_counter()
-        print(f"Dowloading file: {filename}")
-        wget.download(url, out=filename)
-        end_time = time.perf_counter()
-        print(f"Downloading file: {filename} .... COMPLETE")
-        print(
-            f"Time Taken to download: {(end_time - start_time).__round__(3)} .... COMPLETE"
-        )
+        logger.info(f"Downloading file: {filename}")
+        try:
+            # (connect, read) timeout, so a server that hangs cannot stall the run.
+            with requests.get(url, stream=True, timeout=(5, 30)) as response:
+                response.raise_for_status()
+                with open(partial, "wb") as file:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        file.write(chunk)
+            os.replace(partial, filename)
+        finally:
+            if os.path.exists(partial):
+                os.remove(partial)
+
+        duration = round(time.perf_counter() - start_time, 3)
+        logger.info(f"Downloading file: {filename} .... COMPLETE in {duration} s")
         return {"filename": filename, "result": True}
