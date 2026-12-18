@@ -27,8 +27,7 @@ def set_logging(cfg: dict[str, Any]) -> dict[str, Any]:
 
     if log_to_file:
         # Create log directory if not existing (only when writing a file).
-        if not os.path.exists(cfg["Analysis"]["log_folder"]):
-            os.makedirs(cfg["Analysis"]["log_folder"])
+        os.makedirs(cfg["Analysis"]["log_folder"], exist_ok=True)
 
         # Basic configuration for logging
         logfilename = os.path.join(

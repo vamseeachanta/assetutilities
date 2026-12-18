@@ -4,12 +4,10 @@ from collections.abc import Callable
 from typing import Any
 import datetime
 from copy import deepcopy
-import functools
 import os
 import pkgutil
 import sys
 from pathlib import Path
-from assetutilities.common.path_resolver import PathResolver
 # Standard library imports
 
 import numpy as np
@@ -47,57 +45,6 @@ def applicationTimer(func: Callable[..., Any]) -> Callable[..., Any]:
         return function_value
 
     return wrapper_applicationTimer
-
-
-def setupApplicationRuns(func: Callable[..., Any]) -> Callable[..., Any]:
-    @functools.wraps(func)
-    def wrapper_applicationRuns(*args: Any, **kwargs: Any) -> Any:
-        app_runs = ApplicationRuns(basename=func.__name__)
-        logger.info("  ******Set Up Application Runs .... ******")
-        cfg = app_runs.configureApplication()
-        kwargs["cfg"] = cfg
-
-        # Standard library imports
-        import time
-
-        save_results = SaveApplicationResults()
-
-        start_time = time.perf_counter()
-        function_value = func(*args, **kwargs)
-        end_time = time.perf_counter()
-        run_time = end_time - start_time
-        if (
-            cfg.default.__contains__("data_source")
-            and cfg.default["data_source"] == "db"
-        ):
-            save_results.saveApplicationResultsToDB(
-                cfg=kwargs["cfg"], run_time=run_time, run_dict=None
-            )
-
-        if (
-            cfg.default.__contains__("data_source")
-            and cfg.default["data_source"] == "db"
-        ):
-            run_df = app_runs.getRuns()
-            if (run_df is not None) and (len(run_df) > 0):
-                for row_index in range(0, len(run_df)):
-                    start_time = time.perf_counter()
-                    run_dict = run_df.to_dict("records")[row_index]
-                    cfg = app_runs.configureApplication(run_dict)
-                    kwargs["cfg"] = cfg
-                    function_value = func(*args, **kwargs)
-
-                    end_time = time.perf_counter()
-                    run_time = end_time - start_time
-                    save_results.saveApplicationResultsToDB(
-                        cfg=kwargs["cfg"], run_time=run_time, run_dict=run_dict
-                    )
-
-        logger.info("  ****** Application Runs .... COMPLETE ******")
-
-        return function_value
-
-    return wrapper_applicationRuns
 
 
 class ConfigureApplicationInputs:
@@ -384,8 +331,8 @@ class ConfigureApplicationInputs:
 
         log_folder = os.path.join(analysis_root_folder, "logs")
         if log_to_file:
-            if not os.path.exists(log_folder):
-                os.mkdir(log_folder)
+            # Parallel runs in one folder may create it at the same time.
+            os.makedirs(log_folder, exist_ok=True)
 
         cfg_array_file_names = None
 

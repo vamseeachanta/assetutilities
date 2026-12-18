@@ -97,8 +97,7 @@ class FileConcatenate:
                 output_dir = os.path.join(
                     cfg["Analysis"]["analysis_root_folder"], output_dir
                 )
-                if not os.path.exists(output_dir):
-                    os.makedirs(output_dir)
+                os.makedirs(output_dir, exist_ok=True)
 
             file_extension = input_set.get("file_extension", "dat")
 
