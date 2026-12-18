@@ -221,7 +221,8 @@ class WorkingWithYAML:
         plot_yml["data"] = cfg["data"].copy()
 
         au_engine(inputfile=None, cfg=plot_yml, config_flag=False)  # type: ignore[arg-type]
-        if cfg["plot_yml_data"].get("report", {}).get("provenance", False):
+        report = (cfg.get("plot_yml_data") or {}).get("report") or {}
+        if report.get("provenance", False):
             self._append_plot_provenance(cfg, Path(file_name + ".html"))
         return cfg
 
