@@ -2,6 +2,7 @@
 # ABOUTME: Covers the packaged defaults, the live test's input file and rejected shapes.
 
 import io
+import logging
 import socket
 import zipfile
 from pathlib import Path
@@ -91,6 +92,21 @@ def test_unusable_addresses_are_rejected_before_any_download(
     with pytest.raises(ValueError, match=message):
         run(tmp_path, input_data)
     assert served == []
+
+
+def test_unreadable_member_is_named_and_skipped(tmp_path, served, monkeypatch, caplog):
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as archive:
+        archive.writestr("empty.txt", "")
+        archive.writestr("wells.txt", "a,b\n1,2\n")
+    response = requests.get(FIRST)
+    response.content = content.getvalue()
+    monkeypatch.setattr(requests, "get", lambda *_args, **_options: response)
+    cfg = {"input_data": {"urls": [FIRST], "out_directory": str(tmp_path)}}
+    with caplog.at_level(logging.WARNING):
+        DownloadDataFromURL().router(cfg)
+    assert [path.name for path in tmp_path.iterdir()] == ["first_wells.csv"]
+    assert "Could not read empty.txt" in caplog.text
 
 
 def test_live_input_file_has_a_supported_shape(tmp_path, served):

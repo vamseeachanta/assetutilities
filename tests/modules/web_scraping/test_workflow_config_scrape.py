@@ -4,6 +4,7 @@
 import logging
 import socket
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -45,6 +46,15 @@ def test_router_says_that_no_crawl_is_started(caplog):
     with caplog.at_level(logging.WARNING):
         SpiderScrapy().router({"input_settings": {}, "input": [{"label": "a"}]})
     assert "no crawl was started" in caplog.text
+
+
+@pytest.mark.parametrize(("status", "written"), [(200, True), (500, False)])
+def test_export_is_written_only_for_a_good_response(tmp_path, caplog, status, written):
+    spider = SpiderScrapy(input_item={"label": "a", "output_dir": str(tmp_path)})
+    with caplog.at_level(logging.INFO):
+        spider.parse_csv_data(SimpleNamespace(status=status, body=b"x\n1\n"))
+    assert (tmp_path / "a.csv").exists() is written
+    assert ("Failed to export" in caplog.text) is not written
 
 
 @pytest.mark.parametrize(
