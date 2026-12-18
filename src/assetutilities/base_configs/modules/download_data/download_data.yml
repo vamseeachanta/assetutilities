@@ -1,4 +1,4 @@
-basename: downloading_data
+basename: download_data
 
 default:
   log_level: INFO
@@ -7,7 +7,7 @@ default:
       output: True
 
 input_data:
-  urls:
-    - url: https://www.data.bsee.gov/Well/Files/APDRawData.zip
-
-     
+  # Give a mapping of names to addresses, or a list of addresses.
+  urls: []
+  # Left empty, files go to the results folder of the run.
+  out_directory: NULL

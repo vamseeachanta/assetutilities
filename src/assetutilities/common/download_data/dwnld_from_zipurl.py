@@ -1,11 +1,32 @@
 # Standard library imports
 import io
+import logging
 import os
 import zipfile
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlparse
 
 import pandas as pd
 import requests
+
+logger = logging.getLogger(__name__)
+
+
+def _url_list(urls: Any) -> list[str]:
+    """Return the addresses in ``input_data.urls``.
+
+    Accepts a mapping of names to addresses, or a list whose items are addresses
+    or ``{url: address}`` mappings.
+    """
+    items = list(urls.values()) if isinstance(urls, Mapping) else urls
+    if not isinstance(items, list) or not items:
+        raise ValueError("input_data.urls needs at least one address")
+    addresses = [item.get("url") if isinstance(item, Mapping) else item for item in items]
+    for number, address in enumerate(addresses, start=1):
+        if not isinstance(address, str) or not address.strip():
+            raise ValueError(f"input_data.urls entry {number} is not an address")
+    return addresses
 
 
 class DownloadDataFromURL:
@@ -13,9 +34,13 @@ class DownloadDataFromURL:
         pass
 
     def router(self, cfg):
-        urls = cfg["input_data"]["urls"]
+        settings = cfg["input_data"]
+        urls = _url_list(settings.get("urls"))
+        if not settings.get("out_directory"):
+            settings["out_directory"] = cfg["Analysis"]["result_folder"]
+        os.makedirs(settings["out_directory"], exist_ok=True)
 
-        for url in urls.values():
+        for url in urls:
             self.download_and_process_zip(url, cfg)
 
         return cfg
@@ -49,7 +74,7 @@ class DownloadDataFromURL:
                         nrows=100,
                     )
                 except Exception as e:
-                    print(f"Could not read {file} as CSV: {e}")
+                    logger.warning("Could not read %s as CSV: %s", file.name, e)
                     continue
 
                 df.to_csv(os.path.join(output_dir, csv_filename), index=False)

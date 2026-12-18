@@ -62,6 +62,10 @@ def test_default_and_explicit_selection(tmp_path, selection, expected):
         "-q",
         "-p",
         "no:cacheprovider",
+        # Do not scan the shared temporary folder, where other tests add and remove
+        # directories while this one collects.
+        "--confcutdir",
+        str(tmp_path),
     ]
     if selection is not None:
         command.extend(["-m", selection])

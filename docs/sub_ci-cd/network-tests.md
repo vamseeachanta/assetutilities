@@ -69,10 +69,15 @@ cases return that configuration without calling either backend.
 ## Limits
 
 This coverage establishes selection, routing and ZIP conversion behavior. It
-does not establish external service availability or validate the live engine
-configuration. The download router's list-versus-mapping URL shape and the
-scraper's `input_settings` configuration remain separate defects. Live tests
-can still fail until those defects are resolved.
+does not establish external service availability. The offline tests also run the
+packaged and live configurations through the engine, so their shapes are checked.
+
+| Workflow | Status |
+|---|---|
+| `download_data` | Operational in code: downloads each ZIP file and writes its first 100 rows per member as CSV. The live source was not contacted. |
+| `web_scraping`, `scrapy` | Not operational: checks the configuration and warns; no crawl is started. |
+| `web_scraping`, `bs4`, source `loopnet` | Calls the listing scraper. The live source was not contacted. |
+| `web_scraping`, `bs4`, other sources | Not operational: returns the configuration unchanged. `BS4Scraper` can be called directly. |
 
 The generic quarantine mechanism remains available for unrelated defects; the
 network entries associated with
