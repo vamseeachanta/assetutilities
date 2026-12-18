@@ -18,6 +18,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plotly pages from the XY plots and the validation report embed the Plotly library instead of
   loading it from the internet. Each page grows by 3 to 4 MB.
 
+### Plot fixes
+
+- `common.visualizations`: titled plots no longer get two empty axes on top, which hid the
+  data. `axhline` works, plots side by side each get their own data, grouped bars do not
+  overlap, and `orcaflex_range_plot` draws every file. Removed two example methods.
+- XY and polar plots accept any number of groups and curves; more than four polar groups,
+  groups of different sizes or more than 20 curves used to stop with `IndexError`. From the
+  fifth group on, each group has its own marker.
+- A group with several curves labels them `name, 1`, `name, 2`. Before, the second curve got
+  the label of the next group. `label` may also be a list with one label per curve.
+- Polar plots: groups that share one list of angles (a YAML anchor) are drawn at the right
+  angles. Interactive polar plots draw all curves and read the angles correctly.
+- Interactive XY plots can show markers, and day, week and year steps on date axes work.
+- `locator: yearly` works in Matplotlib, and a legend keeps its position when a font is set.
+- Removed `common/visualization/picture_manipulation.py`. It needs a package that is not a
+  dependency and reads fixed file names.
+
 ### Bug fixes found by new tests of the most-used modules
 
 Behaviour changes callers may notice:
