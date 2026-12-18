@@ -13,3 +13,4 @@ Canonical routing: docs/README.md, docs/maps/assetutilities-operator-map.md, doc
 Hygiene gate: bash scripts/hygiene/check-source-hygiene.sh
 
 Publish only synthetic examples and public references. Run `uv run python -m pytest tests` before release.
+CI: Python 3.12 only. Pull request checks finish in 2 to 3 minutes: the tests of the touched modules plus the smoke set (`tests.yml`). The full suite runs every night on main (`nightly-full.yml`). A slow test goes to the nightly run; never skip or weaken a check to save time.
