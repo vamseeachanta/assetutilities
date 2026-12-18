@@ -1,0 +1,227 @@
+# ABOUTME: Tests for exporting Excel ranges as pictures without Microsoft Excel.
+# ABOUTME: Reads the text and colours handed to the table, so the expected values are exact.
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.axes
+import openpyxl
+import pytest
+from assetutilities.modules.excel_utilities import excel_utilities
+from assetutilities.modules.excel_utilities.excel_utilities import ExcelUtilities
+from openpyxl.styles import Font, PatternFill
+
+
+@pytest.fixture
+def tables(monkeypatch):
+    """Collect every table drawn, with its text and the finished table object."""
+    drawn = []
+    real_table = matplotlib.axes.Axes.table
+
+    def record(self, *args, **kwargs):
+        table = real_table(self, *args, **kwargs)
+        drawn.append((kwargs["cellText"], table, kwargs["colWidths"]))
+        return table
+
+    monkeypatch.setattr(matplotlib.axes.Axes, "table", record)
+    return drawn
+
+
+def _export(folder, book, cell_range, sheets=("data",), **options):
+    book.save(folder / "book.xlsx")
+    cfg = {
+        "task": "excel_to_image",
+        "use_matplotlib_fallback": True,
+        "files": [
+            {
+                "io": "book.xlsx",
+                "sheet_name": list(sheets),
+                "range": [cell_range],
+                "output_extension": ["png"],
+                "output_dir": None,
+            }
+        ],
+        "Analysis": {
+            "analysis_root_folder": str(folder),
+            "result_folder": str(folder),
+        },
+    }
+    cfg.update(options)
+    ExcelUtilities().excel_utility_router(cfg)
+
+
+def _book(name="data"):
+    book = openpyxl.Workbook()
+    book.active.title = name
+    return book, book.active
+
+
+def test_values_follow_the_cell_number_format(tmp_path, tables):
+    book, sheet = _book()
+    cells = [
+        (0.256, "0.0%", "25.6%"),
+        (0.15, "0%", "15%"),
+        (0.95, "0.00", "0.95"),
+        (3.14159, "0.00", "3.14"),
+        (41.9, "0", "41"),
+        (2.5, "General", "2.50"),
+        ("text", "General", "text"),
+        (None, "General", ""),
+        (True, "General", "1.00"),
+    ]
+    for row, (value, number_format, _) in enumerate(cells, start=1):
+        sheet.cell(row, 1, value).number_format = number_format
+    _export(tmp_path, book, ["A1", "A9"])
+    (text, _, _), = tables
+    assert [row[0] for row in text] == [expected for _, _, expected in cells]
+    assert (tmp_path / "book_data_A1A9.png").stat().st_size > 0
+
+
+def test_references_are_followed_to_other_cells_and_sheets(tmp_path, tables):
+    book, sheet = _book()
+    inputs = book.create_sheet("inputs")
+    inputs["A1"], inputs["B1"], inputs["C1"] = 7, "=inputs!A1", "run_hwl_l095"
+    sheet["A1"] = "=inputs!A1"
+    sheet["A2"] = "=inputs!B1"  # a reference to a reference
+    sheet["A3"] = "=$B$3"
+    sheet["B3"] = 12
+    sheet["A4"] = "=SUM(B1:B3)"  # not evaluated: shown empty, not as a wrong number
+    sheet["A5"] = "=inputs!Z9"
+    sheet["A6"] = "=absent!A1"
+    _export(tmp_path, book, ["A1", "A6"])
+    (text, _, _), = tables
+    assert [row[0] for row in text] == ["7.00", "7.00", "12.00", "", "", ""]
+
+
+def test_merged_cells_show_their_value_once(tmp_path, tables):
+    book, sheet = _book()
+    sheet["A1"] = "title"
+    sheet.merge_cells("A1:B2")
+    sheet["C2"] = "x"
+    _export(tmp_path, book, ["A1", "C2"])
+    (text, _, _), = tables
+    assert text == [["title", "", ""], ["", "", "x"]]
+
+
+def test_colours_bold_and_column_widths_are_kept(tmp_path, tables):
+    book, sheet = _book()
+    sheet["A1"], sheet["B1"], sheet["A2"] = "a", "b", "header"
+    sheet["A1"].fill = PatternFill("solid", fgColor="FF00FF00")
+    sheet["A1"].font = Font(bold=True, color="FFFF0000")
+    sheet.column_dimensions["A"].width = 30
+    sheet.column_dimensions["B"].width = 10
+    sheet.row_dimensions[1].height = 40
+    _export(tmp_path, book, ["A1", "B2"])
+    (_, table, widths), = tables
+    to_hex = matplotlib.colors.to_hex
+    assert to_hex(table[0, 0].get_facecolor()) == "#00ff00"
+    assert to_hex(table[0, 0].get_text().get_color()) == "#ff0000"
+    assert table[0, 0].get_text().get_weight() == "bold"
+    assert to_hex(table[0, 1].get_facecolor()) == "#ffffff"
+    assert to_hex(table[0, 1].get_text().get_color()) == "#000000"
+    # The second and third rows are drawn as header rows.
+    assert to_hex(table[1, 0].get_facecolor()) == "#ffcc99"
+    assert widths == [0.75, 0.25]
+
+
+def test_missing_sheets_and_files_are_skipped(tmp_path, tables):
+    book, sheet = _book()
+    sheet["A1"] = 1
+    _export(tmp_path, book, ["A1", "A1"], sheets=("absent", "data"))
+    assert len(tables) == 1
+    cfg_file = {"io": "absent.xlsx"}
+    ExcelUtilities().excel_to_image(
+        {
+            "use_matplotlib_fallback": True,
+            "files": [cfg_file],
+            "Analysis": {"analysis_root_folder": str(tmp_path)},
+        }
+    )
+    assert len(tables) == 1
+
+
+def test_an_unreadable_workbook_is_reported_not_raised(tmp_path, tables):
+    (tmp_path / "bad.xlsx").write_text("not a workbook")
+    ExcelUtilities()._export_with_openpyxl(str(tmp_path / "bad.xlsx"), {}, "bad", {})
+    assert tables == []
+
+
+def test_output_directory_is_used_when_it_exists(tmp_path):
+    (tmp_path / "pictures").mkdir()
+    book, sheet = _book()
+    sheet["A1"] = 1
+    book.save(tmp_path / "book.xlsx")
+    file = {
+        "sheet_name": ["data"],
+        "range": [["A1", "A1"]],
+        "output_extension": ["png"],
+        "output_dir": str(tmp_path / "pictures"),
+    }
+    ExcelUtilities()._export_with_openpyxl(
+        str(tmp_path / "book.xlsx"), file, "book", {}
+    )
+    assert [p.name for p in (tmp_path / "pictures").iterdir()] == ["book_data_A1A1.png"]
+
+
+def test_excel_is_required_unless_the_fallback_is_chosen(monkeypatch):
+    monkeypatch.setattr(excel_utilities, "XLWINGS_AVAILABLE", False)
+    with pytest.raises(ImportError, match="xlwings is required"):
+        ExcelUtilities().excel_to_image({"files": []})
+
+
+@pytest.mark.parametrize("excel_only", [True, False])
+def test_missing_excel_falls_back_unless_excel_is_forced(monkeypatch, excel_only):
+    class NoExcel:
+        @staticmethod
+        def App(**_kwargs):
+            raise OSError("no Excel here")
+
+    monkeypatch.setattr(excel_utilities, "XLWINGS_AVAILABLE", True)
+    monkeypatch.setattr(excel_utilities, "xw", NoExcel, raising=False)
+    cfg = {"files": [], "force_excel_only": excel_only}
+    if excel_only:
+        with pytest.raises(RuntimeError, match="Excel is required"):
+            ExcelUtilities().excel_to_image(cfg)
+    else:
+        ExcelUtilities().excel_to_image(cfg)
+
+
+@pytest.mark.parametrize(
+    ("name", "pattern", "expected"),
+    [
+        ("case_l015_x", "l015", 0.15),
+        ("case_l095_x", "l095", 0.95),
+        ("125km3_a", "125km3", "125K m3"),
+        ("180km3_a", "180km3", "180K m3"),
+        ("a_pb", "_pb", "Port"),
+        ("a_sb", "_sb", "SB"),
+        ("a_HWL", "hwl", "HHWL"),
+        ("a_lwl", "lwl", "LLWL"),
+        ("a_cl_b", "_cl_", "Colinear"),
+        ("a_ncl_b", "_ncl_", "Non-colinear"),
+        ("other", "l015", ""),
+    ],
+)
+def test_search_formulas_read_the_label_from_the_inputs_sheet(name, pattern, expected):
+    book, _ = _book("inputs")
+    book["inputs"]["A3"] = name
+    formula = f'=IF(ISNUMBER(SEARCH("{pattern}",inputs!A3)),"x","")'
+    assert ExcelUtilities()._evaluate_simple_formula(formula, book) == expected
+
+
+def test_closed_workbook_reference_is_written_as_a_formula(tmp_path):
+    cfg = {
+        "task": "cross_reference_values_from_closed_workbooks",
+        "files": {
+            "target": {
+                "path": f"{tmp_path}/",
+                "workbook": "refs.xlsx",
+                "worksheet": "links",
+            }
+        },
+    }
+    for router in ("router", "excel_utility_router"):
+        getattr(ExcelUtilities(), router)(cfg)
+        sheet = openpyxl.load_workbook(tmp_path / "refs.xlsx")["links"]
+        assert sheet["A2"].value.startswith("=VLOOKUP(B3")
