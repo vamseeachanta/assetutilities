@@ -3,11 +3,11 @@ import pandas as pd  # noqa
 import scrapy
 from scrapy import FormRequest
 
-# from scrapy.crawler import CrawlerProcess
 from scrapy.utils.response import (  # noqa useful while program is running
     open_in_browser,
 )
 import os  # noqa
+from collections.abc import Mapping
 from io import BytesIO  # noqa
 import logging  # noqa
 
@@ -29,15 +29,16 @@ class SpiderScrapy(scrapy.Spider):
         self.cfg = cfg
 
     def router(self, cfg):
+        """Check the configuration. Starting a crawl is not implemented."""
+        if not isinstance(cfg.get("input_settings"), Mapping):
+            raise ValueError("web_scraping needs an input_settings mapping")
+        items = cfg.get("input")
+        if not isinstance(items, list) or not all(isinstance(i, Mapping) for i in items):
+            raise ValueError("web_scraping needs an input list of mappings")
 
-        # process = CrawlerProcess(settings=settings)
-
-        input_settings = cfg["input_settings"]
-        for input_item in cfg["input"]:
-            input_item = {**input_settings, **input_item}
-            # process.crawl(SpiderScrapy, input_item=input_item, cfg=cfg)
-
-        # process.start()
+        logging.getLogger(__name__).warning(
+            "The scrapy workflow only checks its configuration; no crawl was started"
+        )
 
     def parse(self, response):
         first_request_data = self.cfg["form_data"]["first_request"]

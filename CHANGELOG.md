@@ -36,6 +36,11 @@ Behaviour changes callers may notice:
 - `UnitFormatter.format_quantity(precision=...)` is applied and arrays can be formatted.
 - `workflow_api` failure signatures are the same for Windows and POSIX stack frames, so
   signatures recorded on Windows before this change differ from new ones.
+- `download_data` accepts its addresses as a mapping or a list, writes to the results folder by
+  default and creates a missing output folder. Its packaged configuration no longer names a
+  default address, so a run downloads only what its input lists.
+- `web_scraping` reads `input_settings` in its packaged configuration too (it was named
+  `settings_master`), and the `scrapy` engine warns that it does not start a crawl.
 
 Calls that always failed and now work: `ReadFromCSV.to_df`, the `NonAlias`, `ruamel` and
 `round_trip_dump` styles of `SaveData.saveDataYaml`, `DataFrame_To_xlsx_xlsxwriter`,
