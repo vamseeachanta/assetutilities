@@ -1,4 +1,4 @@
-import logging
+from loguru import logger
 
 
 class Visualization:
@@ -168,7 +168,7 @@ class Visualization:
                         self.plot_object.scatter(x, y, label=label, s=markersize)
                         self.annotate(df, x, y)
                     except Exception as e:
-                        print(e)
+                        logger.warning(f"Scatter plot not complete: {e}")
                         if "datetime.date" in str(e):
                             # Raise instead of exiting so the caller keeps
                             # control of the run (issue #80). Any other scatter
@@ -191,9 +191,15 @@ class Visualization:
 
                         no_of_bar_groups = len(x)
                         ind = np.arange(no_of_bar_groups)
-                        width = 0.3
-                        self.plot_object.bar(ind + width * column_index, y, label=label)
-                        self.plot_object.xticks(ind + width / 2, x)
+                        no_of_bars = len(plt_settings["y"])
+                        # Side by side, with a gap between the groups.
+                        width = min(0.3, 0.8 / no_of_bars)
+                        self.plot_object.bar(
+                            ind + width * column_index, y, width=width, label=label
+                        )
+                        self._active_axes().set_xticks(
+                            ind + width * (no_of_bars - 1) / 2, x
+                        )
 
         if len(plt_settings["y"]) == 1 and len(plt_settings["x"]) > 1:
             for column_index in range(0, len(plt_settings["x"])):
@@ -218,6 +224,16 @@ class Visualization:
 
         self.add_x_y_scale_formats()
         self.add_x_y_lim_formats()
+
+    def _active_axes(self):
+        """Return the axes the data is drawn on.
+
+        ``pyplot.axes()`` is no substitute: without arguments it adds new, empty
+        axes on top of the plot, and these hide the data.
+        """
+        if self.cfg_mult is None:
+            return self.plt.gca()
+        return self.current_ax
 
     def prepare_polar_plot(self, df, plt_settings, x, column_index, y, label):
         if plt_settings["plt_kind"] == "polar":
@@ -293,10 +309,10 @@ class Visualization:
     def add_x_y_scale_formats(self):
         if self.plt_settings.__contains__("yscale"):
             if self.plt_settings["yscale"]["log"]:
-                self.plt.yscale("log")
+                self._active_axes().set_yscale("log")
         if self.plt_settings.__contains__("xscale"):
             if self.plt_settings["xscale"]["log"]:
-                self.plt.xscale("log")
+                self._active_axes().set_xscale("log")
 
     def add_x_y_lim_formats(self):
         if self.plt_settings.__contains__("ylim"):
@@ -347,33 +363,6 @@ class Visualization:
             if self.polar_fig is not None:
                 self.polar_fig.write_image(file_name)
 
-    def gist1(self):
-        pass
-        # fig, ax = plt.subplots(figsize=(10, 5))
-        # df_unstack = grouped_items.size().unstack()
-        # # color_list = self.color_lists(len(df_unstack.columns))
-        # color_list = self.color_lists(len(df_unstack.columns))
-        # pos = list(range(len(df_unstack)))
-        # width = 1/(len(df_unstack.columns)+1)
-        # for column_index in range(0, len(df_unstack.columns)):
-        #     column = df_unstack.columns[column_index]
-        #     plt.bar([p + width*column_index for p in pos], df_unstack[column], width,
-        #             alpha=0.5, color=color_list[column_index],label=column)
-        # ax.set_ylabel(cfg['Analysis']['group_by'][group_by_index]['ylabel'])
-        # ax.set_title(cfg['Analysis']['group_by'][group_by_index]['title'])
-        # ax.set_xticks([p + len(df_unstack.columns)/2 * width for p in pos])
-        # plt.xlim(min(pos), max(pos) + width * len(df_unstack.columns))
-        # if cfg['Analysis']['group_by'][group_by_index]['xticklabels'] is None:
-        #     ax.set_xticklabels(df_unstack.index)
-        # else:
-        #     ax.set_xticklabels(cfg['Analysis']['group_by'][group_by_index]['xticklabels'])
-        # # plt.ylim([0, max(grouped_items.size().unstack()[column])])
-        # plt.legend(df_unstack.columns, loc='best')
-        # plt.grid()
-        # self.plt.savefig(cfg['Analysis']['result_folder'] + cfg['Analysis']['file_name'] +'_' + '{0}'.format(group_by_index) + '.png',
-        #                  dpi=800)
-        # self.plt.close()
-
     def add_title_and_axis_labels(self, plt_settings=None):
         if plt_settings is None:
             plt_settings = self.plt_settings
@@ -410,18 +399,7 @@ class Visualization:
                     self.plt_settings["title"], fontsize=10, color="black"
                 )
 
-        try:
-            ax = self.plot_object.axes()
-            if max(ax.get_yticks().tolist()) < 0.001:
-                ax.set_yticklabels([f"{item:.1e}" for item in ax.get_yticks().tolist()])
-        except Exception as e:
-            print(f"Axis not formatted: {e}")
-        try:
-            ax = self.plot_object.axes()
-            if max(ax.get_xticks().tolist()) < 0.001:
-                ax.set_xticklabels([f"{item:.1e}" for item in ax.get_xticks().tolist()])
-        except Exception as e:
-            print(f"Axis not formatted: {e}")
+        self._use_exponents_for_tiny_values()
 
         if self.cfg_mult is None:
             self.plot_object.xlabel(
@@ -446,10 +424,10 @@ class Visualization:
 
         invert_xaxis = self.plt_settings.get("invert_xaxis", False)
         if invert_xaxis:
-            self.plt.gca().invert_xaxis()
+            self._active_axes().invert_xaxis()
         invert_yaxis = self.plt_settings.get("invert_yaxis", False)
         if invert_yaxis:
-            self.plt.gca().invert_yaxis()
+            self._active_axes().invert_yaxis()
 
         if self.plt_settings["grid"]:
             if self.cfg_mult is None:
@@ -458,18 +436,19 @@ class Visualization:
                 self.plot_object.grid()
 
         if self.plt_settings.__contains__("grid_minor"):
-            if self.plt_settings["grid_minor"]["x"]["flag"]:
-                if self.cfg_mult is None:
-                    self.plt.grid(which="minor", linestyle="--", axis="x")
-                else:
-                    self.plot_object.grid(which="minor", linestyle="--", axis="x")
-            elif self.plt_settings["grid_minor"]["y"]["flag"]:
-                if self.cfg_mult is None:
-                    self.plt.grid(which="minor", linestyle="--", axis="y")
-                else:
-                    self.plot_object.grid(which="minor", linestyle="--", axis="y")
+            ax = self._active_axes()
+            ax.minorticks_on()
+            for axis in ("x", "y"):
+                if self.plt_settings["grid_minor"][axis]["flag"]:
+                    ax.grid(which="minor", linestyle="--", axis=axis)
 
-            self.plt.minorticks_on()
+    def _use_exponents_for_tiny_values(self):
+        """Label an axis as 1.0e-04 when all its values are below 0.001."""
+        ax = self._active_axes()
+        for axis in (ax.xaxis, ax.yaxis):
+            low, high = axis.get_view_interval()
+            if 0 < max(abs(low), abs(high)) < 0.001:
+                axis.set_major_formatter(lambda value, _position: f"{value:.1e}")
 
     def add_legend(self):
         if self.plt_settings.__contains__("legend") and self.plt_settings["legend"]:
@@ -508,7 +487,7 @@ class Visualization:
                     try:
                         self.plot_object.locator_params(nbins=10, axis="x")
                     except Exception as e:
-                        print(f"Error encountered while autoformat : {e}")
+                        logger.warning(f"Error encountered while autoformat : {e}")
 
     def add_text_fields(self):
         if self.plt_settings.__contains__("text_fields"):
@@ -557,9 +536,14 @@ class Visualization:
 
     def add_reference_lines_and_spans(self):
         if self.plt_settings.__contains__("axhline"):
-            self.plt.ayvline(y=self.plt_settings["axhline"], color="r", dashes=[4, 2])
+            self._active_axes().axhline(
+                y=self.plt_settings["axhline"], color="r", dashes=[4, 2]
+            )
+        # Older input files use this spelling for the same line.
         if self.plt_settings.__contains__("ayhline"):
-            self.plt.axhline(y=self.plt_settings["ayhline"], color="r", dashes=[4, 2])
+            self._active_axes().axhline(
+                y=self.plt_settings["ayhline"], color="r", dashes=[4, 2]
+            )
 
         if self.plt_settings.__contains__("axvspan"):
             facecolor = self.plt_settings["axvspan"]["facecolor"]
@@ -576,8 +560,9 @@ class Visualization:
                 x0 = date2num(x0)
                 x1 = date2num(x1)
 
-            self.plt.axvspan(x0, x1, facecolor=facecolor, alpha=alpha, label=label)
-            self.plt.axes().legend()
+            ax = self._active_axes()
+            ax.axvspan(x0, x1, facecolor=facecolor, alpha=alpha, label=label)
+            ax.legend()
 
     def multiple_plots(self, cfg_mult):
         self.cfg_mult = cfg_mult
@@ -598,11 +583,8 @@ class Visualization:
         self.mult_row = plt_index // self.ncols
         self.mult_column = plt_index % self.ncols
         if self.nrows > 1 or self.ncols > 1:
-            ax_shape = self.ax.shape
-            if len(ax_shape) > 1:
-                self.current_ax = self.ax[self.mult_row][self.mult_column]
-            else:
-                self.current_ax = self.ax[self.mult_row]
+            # One row or one column gives a flat array, otherwise it has two axes.
+            self.current_ax = self.ax.flat[plt_index]
         else:
             self.current_ax = self.ax
 
@@ -665,7 +647,7 @@ class Visualization:
             self.plt_settings["title"] = cfg["PlotSettings"]["SupTitle"]
             self.plt_settings["suptitle"] = cfg["RangeGraph"][RangeGraphIndex]["Title"]
 
-            for fileIndex in range(0, len(cfg["Files"])):
+            for fileIndex in range(0, len(cfg["Files"]["data"])):
                 x = RangeAllFiles[fileIndex][RangeGraphIndex]["X"]
                 VariableName = cfg["RangeGraph"][RangeGraphIndex]["Variable"]
                 y = RangeAllFiles[fileIndex][RangeGraphIndex][VariableName]
@@ -698,100 +680,12 @@ class Visualization:
             except Exception as e:
                 # Optional setting; keep the no-op fallback but stop discarding
                 # the reason entirely (issue #80).
-                logging.debug(f"ylim not applied: {e}")
+                logger.debug(f"ylim not applied: {e}")
 
             self.plt.savefig(FileName, dpi=800)
             self.plt.close()
 
-        print("Saved {} Range Graphs".format(len(cfg["RangeGraph"])))
-
-    def example_group_bar_plot1_gist(self):
-        # Third party imports
-        import matplotlib.pyplot as plt
-        import pandas as pd
-
-        raw_data = {
-            "first_name": ["Jason", "Molly", "Tina", "Jake", "Amy"],
-            "pre_score": [4, 24, 31, 2, 3],
-            "mid_score": [25, 94, 57, 62, 70],
-            "post_score": [5, 43, 23, 23, 51],
-        }
-        df = pd.DataFrame(
-            raw_data, columns=["first_name", "pre_score", "mid_score", "post_score"]
-        )
-
-        # Setting the positions and width for the bars
-        pos = list(range(len(df["pre_score"])))
-        width = 0.25
-
-        # Plotting the bars
-        fig, ax = plt.subplots(figsize=(10, 5))
-        plt.bar(
-            pos,
-            # using df['pre_score'] data,
-            df["pre_score"],
-            # of width
-            width,
-            # with alpha 0.5
-            alpha=0.5,
-            # with color
-            color="#EE3224",
-            # with label the first value in first_name
-            label=df["first_name"][0],
-        )
-
-        # Create a bar with mid_score data,
-        # in position pos + some width buffer,
-        plt.bar(
-            [p + width for p in pos],
-            # using df['mid_score'] data,
-            df["mid_score"],
-            # of width
-            width,
-            # with alpha 0.5
-            alpha=0.5,
-            # with color
-            color="#F78F1E",
-            # with label the second value in first_name
-            label=df["first_name"][1],
-        )
-
-        # Create a bar with post_score data,
-        # in position pos + some width buffer,
-        plt.bar(
-            [p + width * 2 for p in pos],
-            # using df['post_score'] data,
-            df["post_score"],
-            # of width
-            width,
-            # with alpha 0.5
-            alpha=0.5,
-            # with color
-            color="#FFC222",
-            # with label the third value in first_name
-            label=df["first_name"][2],
-        )
-
-        # Set the y axis label
-        ax.set_ylabel("Score")
-
-        # Set the chart's title
-        ax.set_title("Test Subject Scores")
-
-        # Set the position of the x ticks
-        ax.set_xticks([p + 1.5 * width for p in pos])
-
-        # Set the labels for the x ticks
-        ax.set_xticklabels(df["first_name"])
-
-        # Setting the x-axis and y-axis limits
-        plt.xlim(min(pos) - width, max(pos) + width * 4)
-        plt.ylim([0, max(df["pre_score"] + df["mid_score"] + df["post_score"])])
-
-        # Adding the legend and showing the plot
-        plt.legend(["Pre Score", "Mid Score", "Post Score"], loc="upper left")
-        plt.grid()
-        plt.show()
+        logger.info("Saved {} Range Graphs".format(len(cfg["RangeGraph"])))
 
     def plotCustomFatigue(self, DF, data):
         # matplotlib.use('Agg')
@@ -894,16 +788,3 @@ class Visualization:
             plt.savefig(data["FileName"] + "_" + str(plotIndex) + ".png", dpi=800)
 
         plt.close()
-
-
-if __name__ == "__main__":
-    # Third party imports
-    import pandas as pd
-
-    data = pd.read_csv(
-        r".\Documents\Utilities\aceengineer\data_manager\TimeLine.csv",
-        parse_dates=True,
-        index_col=0,
-    )
-    ax = GenerateTimeLine(data)
-    plt.show()

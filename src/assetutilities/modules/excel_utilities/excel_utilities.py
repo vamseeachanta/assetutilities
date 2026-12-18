@@ -149,6 +149,8 @@ class ExcelUtilities:
                     if os.path.exists(target_file):
                         logger.info(f"Removing {target_file} as it is not updated")
                         os.remove(target_file)
+                    # The workbook is gone, so its other sheets cannot be written.
+                    break
                 else:
                     df = pd.read_csv(inputs_csv)
                     wb = load_workbook(
@@ -242,8 +244,8 @@ class ExcelUtilities:
             if app:
                 try:
                     app.quit()
-                except:
-                    pass
+                except Exception as e:
+                    logger.debug(f"Excel did not close cleanly: {e}")
     
     def _export_with_openpyxl(self, io, file, io_basename, cfg):
         """Export Excel ranges using openpyxl (no Excel required)"""
@@ -511,7 +513,8 @@ class ExcelUtilities:
                                             ref_cell_formula = worksheet_formulas[ref]
                                             if ref_cell_formula.value:
                                                 value = self._evaluate_simple_formula(ref_cell_formula.value, wb_data, 0)
-                                    except:
+                                    except Exception as e:
+                                        logger.debug(f"Could not read {ref}: {e}")
                                         value = ""
                                 else:
                                     value = ""
@@ -543,7 +546,7 @@ class ExcelUtilities:
                                 formatted_value = str(int(value))
                             else:
                                 formatted_value = f"{value:.2f}"
-                        except:
+                        except (ValueError, OverflowError):
                             formatted_value = str(value)
                     else:
                         if value == int(value):
@@ -583,8 +586,8 @@ class ExcelUtilities:
                             # Keep header color for header rows
                             if row - start_row + 1 not in [2, 3]:
                                 bg_color = '#FFFFFF'
-                    except:
-                        pass
+                    except (AttributeError, TypeError) as e:
+                        logger.debug(f'Cell colour not read: {e}')
                 row_colors.append(bg_color)
                 
                 # Get text color
@@ -601,11 +604,11 @@ class ExcelUtilities:
                                     text_color = '#000000'  # Default to black
                                 else:
                                     text_color = f'#{rgb}'
-                        elif cell.font.color.theme is not None:
+                        elif cell_formula.font.color.theme is not None:
                             # Handle theme colors - default to black for now
                             text_color = '#000000'
-                    except:
-                        pass
+                    except (AttributeError, TypeError) as e:
+                        logger.debug(f'Cell colour not read: {e}')
                 row_text_colors.append(text_color)
                 
                 # Get font weight
@@ -670,7 +673,7 @@ class ExcelUtilities:
                 # Set background color
                 try:
                     cell.set_facecolor(cell_colors[i][j])
-                except:
+                except ValueError:
                     cell.set_facecolor('#FFFFFF')
                 
                 # Set text properties
@@ -679,7 +682,7 @@ class ExcelUtilities:
                         color=text_colors[i][j],
                         weight=font_weights[i][j]
                     )
-                except:
+                except ValueError:
                     cell.set_text_props(color='black')
                 
                 # Set border

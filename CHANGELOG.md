@@ -11,6 +11,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Plot fixes
+
+- `common.visualizations`: titled plots no longer get two empty axes on top, which hid the
+  data. `axhline` works, plots side by side each get their own data, grouped bars do not
+  overlap, and `orcaflex_range_plot` draws every file. Removed two example methods.
+- XY and polar plots accept any number of groups and curves; more than four polar groups,
+  groups of different sizes or more than 20 curves used to stop with `IndexError`. From the
+  fifth group on, each group has its own marker.
+- A group with several curves labels them `name, 1`, `name, 2`. Before, the second curve got
+  the label of the next group. `label` may also be a list with one label per curve.
+- Polar plots: groups that share one list of angles (a YAML anchor) are drawn at the right
+  angles. Interactive polar plots draw all curves and read the angles correctly.
+- Interactive XY plots can show markers, and day, week and year steps on date axes work.
+- `locator: yearly` works in Matplotlib, and a legend keeps its position when a font is set.
+- Removed `common/visualization/picture_manipulation.py`. It needs a package that is not a
+  dependency and reads fixed file names.
+
+### Downloads and data statistics
+
+- `GetData.download_file_from_url` works. It needed the package `wget`, which is not a
+  dependency. A failed download now leaves the previous file in place. `requests` is a
+  declared dependency; the package already used it.
+- `data_exploration` compares files with different numbers of columns, accepts empty files,
+  and recognises date and text columns that have blank values. A text column whose first
+  value reads as a date ("May") no longer stops the run. Settings of one group no longer
+  reach the next, and the caller's DataFrame is not changed.
+- `Database.get_timeline_statistics` finds the time column in any position. Before, it saved
+  nothing unless that column came first.
+
 ### Plots from YAML, and HTML plots that work offline
 
 - New registered workflow `yaml_to_plot`: plots arrays read from a YAML file and can add the
@@ -22,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Behaviour changes callers may notice:
 
+- `ExcelUtilitiesParallel`: groups that write to the same workbook now run one after another.
+  Before, they ran at the same time and could lose sheets or leave a broken file. Results
+  come back in the order of the groups.
+- `ExcelUtilities.csv_copy_to_excel` skips a workbook when one of its CSV files is missing;
+  before, the next CSV file of that workbook stopped the run.
+- Removed `modules/excel_utilities/excel_utilities_enhanced.py`. Nothing used it, and it
+  wrote all the sheets of one workbook at the same time.
 - `units.UnitSystemPolicy(strict=True)` always raises on a wrong unit, as documented;
   before, it converted silently unless `auto_convert=False` was also given. With both
   switches off the value is returned unchanged and a warning is logged.
