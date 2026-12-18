@@ -39,6 +39,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Behaviour changes callers may notice:
 
+- `ExcelUtilitiesParallel`: groups that write to the same workbook now run one after another.
+  Before, they ran at the same time and could lose sheets or leave a broken file. Results
+  come back in the order of the groups.
+- `ExcelUtilities.csv_copy_to_excel` skips a workbook when one of its CSV files is missing;
+  before, the next CSV file of that workbook stopped the run.
+- Removed `modules/excel_utilities/excel_utilities_enhanced.py`. Nothing used it, and it
+  wrote all the sheets of one workbook at the same time.
 - `units.UnitSystemPolicy(strict=True)` always raises on a wrong unit, as documented;
   before, it converted silently unless `auto_convert=False` was also given. With both
   switches off the value is returned unchanged and a warning is logged.
