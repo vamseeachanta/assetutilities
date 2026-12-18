@@ -254,15 +254,19 @@ def test_default_clobber_preserves_cwd_over_stale_preset(tmp_path):
     assert out["Analysis"]["analysis_root_folder"] == os.getcwd()
 
 
-def test_cli_path_output_locations_unchanged_golden():
+def test_cli_path_output_locations_unchanged_golden(tmp_path):
     """(backward-compat golden) the file-based CLI path lands outputs under the
     input file's results/ dir, same as the pre-change baseline."""
-    os.chdir(REPO_ROOT)
-    engine(DF_BASIC_STATS_YML)
+    import shutil
 
-    results_dir = os.path.join(
-        REPO_ROOT, "tests", "modules", "data_exploration", "results"
-    )
+    # Run a copy: outputs beside the committed input would race with the tests
+    # that check tests/modules/data_exploration stays unchanged.
+    input_yml = str(tmp_path / "df_basic_statistics.yml")
+    shutil.copy(DF_BASIC_STATS_YML, input_yml)
+    os.chdir(REPO_ROOT)
+    engine(input_yml)
+
+    results_dir = str(tmp_path / "results")
     assert os.path.isdir(results_dir)
     assert glob.glob(os.path.join(results_dir, "*.csv"))
 

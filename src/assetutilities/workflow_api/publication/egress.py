@@ -179,7 +179,7 @@ class EgressGate:
             if reason is not None:
                 raise EgressDenied("A_source", [{"type": "license", "reason": reason,
                                                  "role": rec.get("role")}])
-        texts = [identity.canonicalize(projection.run_record())]
+        texts: list[str | bytes] = [identity.canonicalize(projection.run_record())]
         for blob in projection.object_bytes.values():
             texts.append(blob)
         return self._scan("A_source", texts)

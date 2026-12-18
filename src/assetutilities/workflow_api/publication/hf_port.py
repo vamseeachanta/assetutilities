@@ -157,7 +157,7 @@ class InMemoryHfPort(HfPort):
         self.corrupt_card = False
         return revision
 
-    def _mint_revision(self, objects: Mapping[str, bytes], card: bytes | None) -> str:
+    def _mint_revision(self, objects: Mapping[str, bytes], card: bytes) -> str:
         if self._force_revision is not None:
             return self._force_revision
         manifest = "\n".join(sorted(objects)) + "\n" + hashlib.sha256(bytes(card)).hexdigest()

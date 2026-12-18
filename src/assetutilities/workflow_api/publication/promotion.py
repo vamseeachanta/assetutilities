@@ -281,9 +281,9 @@ class PromotionMachine:
         self.ledger = ledger
         self.egress = egress
         self.state = "emitted"
-        self.candidate_revision = None
-        self._source_report_commit = None
-        self._pinned_report_html = None
+        self.candidate_revision: str | None = None
+        self._source_report_commit: str | None = None
+        self._pinned_report_html: str | None = None
         self.journal = PromotionJournal(projection)
 
     # -- helpers -----------------------------------------------------------
@@ -322,7 +322,7 @@ class PromotionMachine:
         """emitted -> validated. Gate A over source bytes + per-input license."""
         self._require_state("emitted")
         gate = self.egress.gate_source(self.projection)  # fail-closed
-        proof = {t: True for t in REQUIREMENTS["validated"]}
+        proof: dict[str, Any] = {t: True for t in REQUIREMENTS["validated"]}
         proof["gate"] = {"available": gate.available, "uncovered": gate.uncovered}
         self.journal.record("validated", "emitted", REQUIREMENTS["validated"], proof)
         self.state = "validated"
@@ -336,7 +336,7 @@ class PromotionMachine:
         """validated -> replayed. Clean-environment replay + status-dependent one_of."""
         self._require_state("validated")
         requires = requirements_for("replayed", self.projection.terminal_status)
-        proof = {"clean_environment_replay": True}
+        proof: dict[str, Any] = {"clean_environment_replay": True}
         if self.projection.terminal_status == "succeeded":
             recorded = self.projection.output_equality_digest.get("digest")
             observed = observed_output_equality if observed_output_equality is not None else recorded
