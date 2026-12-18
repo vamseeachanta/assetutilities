@@ -3,6 +3,7 @@
 
 import os
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -43,7 +44,7 @@ class TestResolvePathAbsolute:
 
         # Assert
         assert isinstance(result, str)
-        assert result == "/absolute/path"
+        assert Path(result) == Path("/absolute/path")
 
 
 class TestResolvePathRelative:
@@ -58,7 +59,7 @@ class TestResolvePathRelative:
         result = PathResolver.resolve_path(relative, cfg=cfg)
 
         # Assert
-        assert result == "/config/dir/sub/file.txt"
+        assert Path(result) == Path("/config/dir/sub/file.txt")
 
     def test_relative_path_uses_analysis_root_folder_fallback(self):
         # Arrange: _config_dir_path not set, use Analysis.analysis_root_folder
@@ -69,7 +70,7 @@ class TestResolvePathRelative:
         result = PathResolver.resolve_path(relative, cfg=cfg)
 
         # Assert
-        assert result == "/analysis/root/data/input.csv"
+        assert Path(result) == Path("/analysis/root/data/input.csv")
 
     def test_relative_path_uses_fallback_dir(self):
         # Arrange
@@ -79,7 +80,7 @@ class TestResolvePathRelative:
         result = PathResolver.resolve_path(relative, fallback_dir="/my/fallback")
 
         # Assert
-        assert result == "/my/fallback/output/results.csv"
+        assert Path(result) == Path("/my/fallback/output/results.csv")
 
     def test_relative_path_falls_back_to_cwd_when_no_config(self):
         # Arrange
@@ -104,7 +105,7 @@ class TestResolvePathRelative:
         result = PathResolver.resolve_path(relative, cfg=cfg)
 
         # Assert — _config_dir_path has priority
-        assert result == "/config/dir/data.yml"
+        assert Path(result) == Path("/config/dir/data.yml")
 
     def test_empty_cfg_dict_falls_back_to_cwd(self):
         # Arrange
@@ -143,7 +144,7 @@ class TestResolveOutputDirectory:
         result = PathResolver.resolve_output_directory(cfg)
 
         # Assert
-        assert result == "/cfg/plots"
+        assert Path(result) == Path("/cfg/plots")
 
     def test_falls_back_to_visualization_plot_directory(self):
         # Arrange
@@ -156,7 +157,7 @@ class TestResolveOutputDirectory:
         result = PathResolver.resolve_output_directory(cfg)
 
         # Assert
-        assert result == "/cfg/figs"
+        assert Path(result) == Path("/cfg/figs")
 
     def test_falls_back_to_file_management(self):
         # Arrange
@@ -170,7 +171,7 @@ class TestResolveOutputDirectory:
         result = PathResolver.resolve_output_directory(cfg)
 
         # Assert
-        assert result == "/cfg/fm_output"
+        assert Path(result) == Path("/cfg/fm_output")
 
     def test_falls_back_to_analysis_result_folder(self):
         # Arrange
@@ -185,7 +186,7 @@ class TestResolveOutputDirectory:
         result = PathResolver.resolve_output_directory(cfg)
 
         # Assert
-        assert result == "/cfg/results"
+        assert Path(result) == Path("/cfg/results")
 
     def test_uses_default_fallback_when_no_keys(self):
         # Arrange
@@ -195,7 +196,7 @@ class TestResolveOutputDirectory:
         result = PathResolver.resolve_output_directory(cfg)
 
         # Assert — default fallback is "output"
-        assert result == "/cfg/output"
+        assert Path(result) == Path("/cfg/output")
 
     def test_custom_fallback_string(self):
         # Arrange
@@ -205,7 +206,7 @@ class TestResolveOutputDirectory:
         result = PathResolver.resolve_output_directory(cfg, fallback="custom_out")
 
         # Assert
-        assert result == "/cfg/custom_out"
+        assert Path(result) == Path("/cfg/custom_out")
 
 
 class TestEnsureConfigTracking:

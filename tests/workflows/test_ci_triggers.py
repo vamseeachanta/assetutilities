@@ -427,8 +427,8 @@ def _commit(directory: Path, branch: str, filename: str, content: str) -> str:
         ["git", "fast-import", "--quiet"],
         cwd=directory,
         env=env,
-        input=stream,
-        text=True,
+        # Bytes: in text mode Windows adds carriage returns, and the sizes are wrong.
+        input=stream.encode(),
         capture_output=True,
         check=True,
     )
@@ -478,6 +478,8 @@ def test_local_merge_behaviour(tmp_path: Path, case: str) -> None:
         GITHUB_OUTPUT=str(tmp_path / "output"),
     )
     if case == "no-api":
+        if os.name == "nt":
+            pytest.skip("Windows programs do not start from a folder of symlinks")
         binaries = tmp_path / "bin"
         binaries.mkdir()
         for name in ("git", "sed"):
@@ -486,7 +488,7 @@ def test_local_merge_behaviour(tmp_path: Path, case: str) -> None:
         assert shutil.which("gh", path=env["PATH"]) is None
         assert shutil.which("curl", path=env["PATH"]) is None
     result = subprocess.run(
-        ["/bin/bash", "-e", "-o", "pipefail", "-c", merge["run"]],
+        [shutil.which("bash"), "-e", "-o", "pipefail", "-c", merge["run"]],
         cwd=runner,
         env=env,
         text=True,

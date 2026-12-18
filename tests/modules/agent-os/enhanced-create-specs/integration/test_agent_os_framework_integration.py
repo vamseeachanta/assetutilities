@@ -748,7 +748,7 @@ class TestCrossReferenceIntegration:
         # Create cross-repo configuration
         (agent_os_dir / "cross-repo-config.yaml").write_text(f"""
 hub_repository: "assetutilities"
-hub_path: "{self.hub_path}"
+hub_path: '{self.hub_path}'
 shared_components:
   - "agent-os/enhanced-create-specs/enhanced_documentation_generator.py"
 version_requirements:

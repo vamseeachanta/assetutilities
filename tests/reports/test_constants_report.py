@@ -205,7 +205,8 @@ def test_utf8_lf_and_explicit_text_io():
     for path in paths:
         raw = path.read_bytes()
         raw.decode("utf-8")
-        assert b"\r" not in raw, path.name
+        # A checkout with CRLF is fine; a lone or doubled carriage return is not.
+        assert b"\r" not in raw.replace(b"\r\n", b"\n"), path.name
     for path in (SCRIPT, Path(__file__)):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):

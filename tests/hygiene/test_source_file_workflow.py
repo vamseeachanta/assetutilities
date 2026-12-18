@@ -12,7 +12,7 @@ import pytest
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples/source-file-workflow"
 
 
-def _git(repo: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
+def _git(repo: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess[bytes]:
     env = {
         key: value
         for key, value in os.environ.items()
@@ -30,9 +30,9 @@ def _git(repo: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess
         ["git", *args],
         cwd=repo,
         env=env,
-        input=stdin,
+        # Bytes: in text mode Windows adds a carriage return to every name.
+        input=stdin.encode("utf-8"),
         capture_output=True,
-        text=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
@@ -72,7 +72,7 @@ def _ignored(repo: Path, paths: list[str]) -> set[str]:
     # Git returns 1 when none of the requested paths match.
     assert result.returncode in (0, 1), result.stderr
     assert _snapshot(repo) == before
-    return set(result.stdout.splitlines())
+    return set(result.stdout.decode("utf-8").splitlines())
 
 
 def test_only_generated_directories_at_run_root_are_ignored(tmp_path: Path) -> None:
