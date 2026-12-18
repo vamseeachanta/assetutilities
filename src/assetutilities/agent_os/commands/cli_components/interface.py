@@ -5,7 +5,9 @@
 import sys
 import argparse
 import logging
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, TextIO
+
+import yaml
 
 from assetutilities.agent_os.commands.cli_components.models import ParsedCommand
 from assetutilities.agent_os.commands.cli_components.error_handler import ErrorHandler
@@ -13,6 +15,12 @@ from assetutilities.agent_os.commands.cli_components.help_system import HelpSyst
 from assetutilities.agent_os.commands.cli_components.interactive import InteractiveMode
 from assetutilities.agent_os.commands.cli_components.manager import CLIManager
 from assetutilities.agent_os.commands.cli_components.progress import ProgressIndicator
+
+
+def _write(text: str, stream: Optional[TextIO] = None) -> None:
+    """Write one line of command output."""
+    (stream or sys.stdout).write(f"{text}\n")
+
 
 class CommandLineInterface:
     """Main command line interface."""
@@ -38,12 +46,12 @@ class CommandLineInterface:
         try:
             # Handle help requests
             if not args or "--help" in args or "-h" in args:
-                print(self.help_system.get_general_help())
+                _write(self.help_system.get_general_help())
                 return 0
             
             # Handle command-specific help
             if len(args) >= 2 and args[1] == "--help":
-                print(self.help_system.get_command_help(args[0]))
+                _write(self.help_system.get_command_help(args[0]))
                 return 0
             
             # Parse command
@@ -93,13 +101,13 @@ class CommandLineInterface:
                     parsed_command.repos = corrected_options.get("repos", parsed_command.repos)
                 else:
                     for error in validation_result.errors:
-                        print(f"Error: {error}", file=sys.stderr)
+                        _write(f"Error: {error}", sys.stderr)
                     return 1
             
             # Show warnings
             if validation_result.warnings:
                 for warning in validation_result.warnings:
-                    print(f"Warning: {warning}", file=sys.stderr)
+                    _write(f"Warning: {warning}", sys.stderr)
             
             # Handle dry run
             if parsed_command.options.get("dry_run"):
@@ -129,7 +137,7 @@ class CommandLineInterface:
         if parsed_command.command == "create-module-agent":
             return self._execute_create_module_agent(parsed_command)
         else:
-            print(f"Unknown command: {parsed_command.command}", file=sys.stderr)
+            _write(f"Unknown command: {parsed_command.command}", sys.stderr)
             return 1
 
     def _execute_create_module_agent(self, parsed_command: ParsedCommand) -> int:
@@ -182,10 +190,10 @@ class CommandLineInterface:
                 progress.complete("Agent created successfully!")
             
             if result.success:
-                print(f"✓ {result.message}")
+                _write(f"✓ {result.message}")
                 return 0
             else:
-                print(f"Error: {result.message}", file=sys.stderr)
+                _write(f"Error: {result.message}", sys.stderr)
                 return 1
                 
         except Exception as e:
@@ -199,19 +207,19 @@ class CommandLineInterface:
         Args:
             parsed_command: Parsed command
         """
-        print("Dry run - showing what would be done:")
-        print(f"  Command: {parsed_command.command}")
-        print(f"  Module name: {parsed_command.module_name}")
-        print(f"  Agent type: {parsed_command.agent_type}")
+        _write("Dry run - showing what would be done:")
+        _write(f"  Command: {parsed_command.command}")
+        _write(f"  Module name: {parsed_command.module_name}")
+        _write(f"  Agent type: {parsed_command.agent_type}")
         
         if parsed_command.repos:
-            print(f"  Repositories: {', '.join(parsed_command.repos)}")
+            _write(f"  Repositories: {', '.join(parsed_command.repos)}")
         
         if parsed_command.templates:
-            print(f"  Templates: {', '.join(parsed_command.templates)}")
+            _write(f"  Templates: {', '.join(parsed_command.templates)}")
         
-        print(f"  Context cache: {parsed_command.context_cache}")
-        print("\nWould create agent structure with above configuration.")
+        _write(f"  Context cache: {parsed_command.context_cache}")
+        _write("\nWould create agent structure with above configuration.")
 
     def _build_parsed_command_from_options(self, options: Dict[str, Any]) -> ParsedCommand:
         """Build ParsedCommand from options dictionary.
@@ -241,7 +249,7 @@ class CommandLineInterface:
         """
         try:
             with open(config_path, 'r') as f:
-                config = yaml.safe_load(f)
+                config = yaml.safe_load(f) or {}
             
             # Apply configuration defaults
             if "default_agent_type" in config and not parsed_command.agent_type:
@@ -254,7 +262,7 @@ class CommandLineInterface:
                 parsed_command.context_cache = config["context_cache"]
             
         except Exception as e:
-            print(f"Warning: Failed to load configuration from {config_path}: {e}", file=sys.stderr)
+            _write(f"Warning: Failed to load configuration from {config_path}: {e}", sys.stderr)
 
     def _setup_logging(self) -> logging.Logger:
         """Setup logging configuration.
