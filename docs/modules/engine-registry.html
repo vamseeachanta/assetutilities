@@ -11,8 +11,8 @@ td, th { padding: .5rem; border-bottom: 1px solid #bccbd2; text-align: left; }
 <h1>Engine runner registry</h1>
 <p>The engine resolves a configuration basename to a registered class, constructs
 a new instance, and calls <code>run(cfg)</code>. Registration follows the existing
-<code>ReportWriterRegistry</code> pattern. Unregistered names still enter the
-legacy dispatch branches.</p>
+<code>ReportWriterRegistry</code> pattern. All built-in
+workflows are registered. An unknown name raises an error that lists the known names.</p>
 <h2>Extension contract</h2>
 <pre>from assetutilities.engine_registry import EngineRunner, register_runner
 
@@ -28,8 +28,9 @@ abstract or unrelated classes are rejected. Registration of aliases is atomic:
 a conflict leaves all new names unregistered. The runner constructor must accept
 no arguments, and <code>run</code> must return the configuration to save.</p>
 <p>Registration is explicit trusted Python code. YAML cannot select arbitrary
-import paths. Registered runners take precedence over legacy handlers; choose a
-new basename for extensions. Built-in registered names cannot be replaced.
+import paths. The built-in workflows use the same
+registry. A name can be registered once; pass <code>replace=True</code> to override a
+built-in workflow on purpose.
 Register during startup, before concurrent dispatch. No plugin discovery,
 unregistration or hot-reload mechanism is provided.</p>
 <h2>Compatibility</h2>
@@ -37,13 +38,15 @@ unregistration or hot-reload mechanism is provided.</p>
 <tr><th>Registered basename</th><th>Preserved behavior</th></tr>
 <tr><td>read_pdf</td><td>Stores the handler return value in cfg["result"].</td></tr>
 <tr><td>edit_pdf</td><td>Retains cfg after the handler runs; ignores its return value.</td></tr>
-<tr><td>zip_utilities</td><td>Uses the configuration returned by the router.</td></tr>
+<tr><td>zip_utilities, excel_utilities, gitpython, text_analytics, data_exploration,
+web_scraping, download_data, csv_utilities, yaml_utilities (alias yml_utilities)</td><td>Uses the configuration returned by the router.</td></tr>
+<tr><td>visualization, file_management, file_edit, word_utilities, reportgen</td><td>Retains cfg after the handler runs; ignores its return value.</td></tr>
 </table>
 <p>Table: migrated workflows and their original return conventions.</p>
 <p>Handler imports remain lazy. Handler and constructor errors propagate; they
-never trigger legacy fallback. Existing configuration preparation, basename/meta
+are never swallowed. Existing configuration preparation, basename/meta
 selection, logging, embedding, save behavior and unknown-name errors are retained.
-This migration changes dispatch, not PDF or ZIP algorithms.</p>
+The registry changes dispatch only, not what a workflow does.</p>
 <h2>Worked example: inputs, method and answer</h2>
 <p>The executable example is <code>examples/engine_registry.py</code>. With the
 package installed, run it from the repository root, selecting an output directory:</p>

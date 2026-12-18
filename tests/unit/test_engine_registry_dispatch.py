@@ -67,6 +67,97 @@ def test_runner_error_propagates_without_save(monkeypatch, save_cfg):
             "router",
             "replace",
         ),
+        (
+            "excel_utilities",
+            "modules.excel_utilities.excel_utilities",
+            "ExcelUtilities",
+            "excel_utility_router",
+            "replace",
+        ),
+        (
+            "visualization",
+            "common.visualization_components",
+            "VisualizationComponents",
+            "visualization_router",
+            "ignore",
+        ),
+        (
+            "file_management",
+            "common.file_management",
+            "FileManagement",
+            "router",
+            "ignore",
+        ),
+        (
+            "file_edit",
+            "common.file_edit",
+            "FileEdit",
+            "router",
+            "ignore",
+        ),
+        (
+            "gitpython",
+            "modules.git_utilities.git_utilities",
+            "GitUtilities",
+            "router",
+            "replace",
+        ),
+        (
+            "text_analytics",
+            "common.text_analytics",
+            "TextAnalytics",
+            "router",
+            "replace",
+        ),
+        (
+            "word_utilities",
+            "common.word_utilities",
+            "WordUtilities",
+            "router",
+            "ignore",
+        ),
+        (
+            "data_exploration",
+            "modules.data_exploration.data_exploration",
+            "DataExploration",
+            "router",
+            "replace",
+        ),
+        (
+            "web_scraping",
+            "common.webscraping.web_scraping",
+            "WebScraping",
+            "router",
+            "replace",
+        ),
+        (
+            "download_data",
+            "common.download_data.dwnld_from_zipurl",
+            "DownloadDataFromURL",
+            "router",
+            "replace",
+        ),
+        (
+            "yaml_utilities",
+            "common.yml_utilities",
+            "WorkingWithYAML",
+            "router",
+            "replace",
+        ),
+        (
+            "yml_utilities",
+            "common.yml_utilities",
+            "WorkingWithYAML",
+            "router",
+            "replace",
+        ),
+        (
+            "csv_utilities",
+            "modules.csv_utilities.csv_utilities_router",
+            "CSVUtilitiesRouter",
+            "router",
+            "replace",
+        ),
     ],
 )
 def test_migrated_return_conventions(
@@ -90,13 +181,26 @@ def test_migrated_return_conventions(
     save_cfg.assert_called_once_with(cfg_base=result)
 
 
-@pytest.mark.parametrize("basename", ["yaml_utilities", "yml_utilities"])
-def test_legacy_aliases_keep_dispatch(monkeypatch, save_cfg, basename):
-    cfg = {"basename": basename}
-    handler = Mock(return_value=cfg)
-    monkeypatch.setattr(engine_module.wwyaml, "router", handler)
+def test_reportgen_keeps_the_configuration(monkeypatch, save_cfg):
+    from assetutilities.common.reportgen import reportgen
+
+    run = Mock(return_value=None)
+    monkeypatch.setattr(reportgen, "run", run)
+    cfg = {"basename": "reportgen"}
     assert engine_module.engine(cfg=cfg, config_flag=False) is cfg
-    handler.assert_called_once_with(cfg)
+    run.assert_called_once_with(cfg)
+
+
+def test_every_registered_workflow_is_a_known_basename():
+    """The workflow registry file may not name a basename the engine lacks."""
+    from pathlib import Path
+
+    import yaml
+    from assetutilities.engine_registry import runner_registry
+
+    path = Path(__file__).resolve().parents[2] / "docs/registry/workflows.yaml"
+    rows = yaml.safe_load(path.read_text(encoding="utf-8"))["workflows"]
+    assert {row["basename"] for row in rows} <= set(runner_registry.names())
 
 
 def test_worked_example_saves_answer(tmp_path, monkeypatch):
@@ -175,7 +279,9 @@ def test_registry_import_keeps_optional_handlers_lazy(tmp_path):
                 "assert 'PyPDF2' not in sys.modules; "
                 "assert 'tabula' not in sys.modules; "
                 "assert 'assetutilities.modules.zip_utilities.zip_utilities' "
-                "not in sys.modules"
+                "not in sys.modules; "
+                "import assetutilities.engine; "
+                "assert not {'scrapy', 'docx', 'PyPDF2'} & set(sys.modules)"
             ),
         ],
         cwd=tmp_path,

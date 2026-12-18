@@ -10,8 +10,9 @@ from assetutilities.engine import engine
 @pytest.mark.parametrize(
     "basename, target",
     [
-        ("csv_utilities", "assetutilities.engine.CSVUtilitiesRouter.router"),
-        ("text_analytics", "assetutilities.engine.TextAnalytics.router"),
+        ("csv_utilities", "assetutilities.modules.csv_utilities.csv_utilities_router."
+            "CSVUtilitiesRouter.router"),
+        ("text_analytics", "assetutilities.common.text_analytics.TextAnalytics.router"),
         (
             "gitpython",
             "assetutilities.modules.git_utilities.git_utilities.GitUtilities.router",
@@ -67,3 +68,4 @@ def test_unknown_basename_still_raises():
     # Not a NotImplementedError -- the generic "not found" path.
     assert not isinstance(exc.value, NotImplementedError)
     assert "not found" in str(exc.value)
+    assert "csv_utilities" in str(exc.value)  # the message lists the known names

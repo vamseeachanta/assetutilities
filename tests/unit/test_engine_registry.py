@@ -55,3 +55,14 @@ def test_noncallable_run_is_rejected():
 
     with pytest.raises(TypeError):
         RunnerRegistry().register("broken")(BrokenRunner)
+
+
+def test_replace_overrides_a_registered_name():
+    class OtherRunner(EchoRunner):
+        pass
+
+    registry = RunnerRegistry()
+    registry.register("echo")(EchoRunner)
+    registry.register("echo", "new", replace=True)(OtherRunner)
+    assert registry.get("echo") is OtherRunner
+    assert registry.names() == ["echo", "new"]
