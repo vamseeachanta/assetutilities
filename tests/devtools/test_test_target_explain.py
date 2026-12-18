@@ -277,6 +277,33 @@ def test_cli_requires_changed_paths(tree):
     assert "required" in result.stderr
 
 
+def run_audit(tree, *extra):
+    return subprocess.run(
+        [sys.executable, "-B", str(COMMAND), "--root", str(tree), "--audit", *extra],
+        cwd=tree,
+        text=True,
+        capture_output=True,
+    )
+
+
+def test_audit_fails_only_while_a_source_has_no_tests(tree):
+    result = run_audit(tree)
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == [
+        {"source": "src/assetutilities/orphan/", "status": "unreachable", "targets": []}
+    ]
+    (tree / "tests/modules/orphan").mkdir()
+    result = run_audit(tree)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)[0]["targets"] == ["tests/modules/orphan"]
+
+
+def test_audit_takes_no_paths(tree):
+    result = run_audit(tree, "docs/guide.md")
+    assert result.returncode == 2
+    assert result.stdout == ""
+
+
 def test_focused_suites_run_unconditionally_in_gates():
     """Keep diagnostic and selector regressions covered even for skip selection."""
     workflow_path = COMMAND.parents[2] / ".github/workflows/tests.yml"

@@ -8,11 +8,14 @@ Usage::
 
     python scripts/diagnostics/explain_test_targets.py --root . docs/guide.md
     python scripts/diagnostics/explain_test_targets.py src/assetutilities/cli/run.py
+    python scripts/diagnostics/explain_test_targets.py --audit
 
 ``selection`` contains the aggregate selector result. ``paths`` preserves input
 order (including duplicates), with a reason and independent ``selection`` for
 each changed path. A source-without-test-home reason exposes the current skip
-behavior; it does not repair routing or establish repository-wide reachability.
+behavior. ``--audit`` takes no paths: it lists every source folder with the suites
+a change there would run, and exits 1 if a folder reaches no test and is not
+listed as untested in the selector.
 Only the standard library and the existing selector are used. No tests or Git
 commands run, and no files are written.
 """
@@ -37,12 +40,10 @@ def _reason(path: str, root: Path, selector: dict) -> str:
         return "contract"
     if selector["_MODULE_TEST_RE"].match(path):
         return "module-test"
-    for pattern in selector["_MODULE_SRC_RES"]:
-        match = pattern.match(path)
-        if match:
-            if (root / "tests" / "modules" / match.group(1)).is_dir():
-                return "source-with-test-home"
-            return "source-without-test-home"
+    if selector["source_targets"](path, root):
+        return "source-with-test-home"
+    if any(pattern.match(path) for pattern in selector["_MODULE_SRC_RES"]):
+        return "source-without-test-home"
     return "unclassified"
 
 
@@ -73,8 +74,19 @@ def main(argv: list[str] | None = None) -> int:
         default=REPO_ROOT,
         help="selection filesystem root (the selector is always loaded beside this script)",
     )
-    parser.add_argument("paths", nargs="+", help="repo-relative changed paths")
+    parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="list the suites each source folder reaches; exit 1 on a gap",
+    )
+    parser.add_argument("paths", nargs="*", help="repo-relative changed paths")
     args = parser.parse_args(argv)
+    if args.audit == bool(args.paths):
+        parser.error("changed paths are required, or --audit without paths")
+    if args.audit:
+        rows = runpy.run_path(str(SELECTOR))["audit_sources"](args.root)
+        print(json.dumps(rows, indent=2, sort_keys=True))
+        return int(any(row["status"] == "unreachable" for row in rows))
     print(json.dumps(explain(args.paths, args.root), indent=2, sort_keys=True))
     return 0
 
