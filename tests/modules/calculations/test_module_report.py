@@ -127,10 +127,11 @@ def test_calculation_source_digests(report_builder):
     )
     for source in data["sources"]:
         assert source["path"].startswith("src/assetutilities/calculations/")
-        assert (
-            source["sha256"]
-            == hashlib.sha256((ROOT / source["path"]).read_bytes()).hexdigest()
-        ), f"Calculation source changed; rebuild: {REBUILD}"
+        # The digest is that of the LF text, whatever the checkout's line endings.
+        content = (ROOT / source["path"]).read_bytes().replace(b"\r\n", b"\n")
+        assert source["sha256"] == hashlib.sha256(content).hexdigest(), (
+            f"Calculation source changed; rebuild: {REBUILD}"
+        )
 
 
 def test_document_structure_and_sources(report_builder):
