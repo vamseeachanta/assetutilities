@@ -48,6 +48,8 @@ Design invariants (from the approved+remediated #3431 plan):
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
 import hashlib
 import re
 
@@ -110,7 +112,7 @@ class OutputContractError(ValueError):
 # curated taxonomy
 # ---------------------------------------------------------------------------
 
-def is_curated_label(label) -> bool:
+def is_curated_label(label: Any) -> bool:
     """True iff ``label`` is a declared curated label; unlabeled -> ``False``.
 
     An unlabeled or unknown output defaults to EXCLUDED (fail-closed): it is never
@@ -123,7 +125,7 @@ def is_curated_label(label) -> bool:
 # digest helpers
 # ---------------------------------------------------------------------------
 
-def _is_hex_sha256(value) -> bool:
+def _is_hex_sha256(value: Any) -> bool:
     return (
         isinstance(value, str)
         and len(value) == 64
@@ -131,7 +133,7 @@ def _is_hex_sha256(value) -> bool:
     )
 
 
-def _validate_artifact_refs(artifact_refs):
+def _validate_artifact_refs(artifact_refs: Any) -> list[dict[str, Any]]:
     if not isinstance(artifact_refs, (list, tuple)) or not artifact_refs:
         raise OutputContractError("artifact_refs must be a non-empty list")
     normalized = []
@@ -153,7 +155,7 @@ def _validate_artifact_refs(artifact_refs):
     return normalized
 
 
-def _validate_exclusion_rule(rule):
+def _validate_exclusion_rule(rule: Any) -> dict[str, str]:
     """A digest exclusion is permitted ONLY via a declared + justified rule."""
     if not isinstance(rule, dict):
         raise OutputContractError(
@@ -175,19 +177,19 @@ def _validate_exclusion_rule(rule):
 
 def make_output_record(
     *,
-    role,
-    native_schema,
-    media_type,
-    curated_label,
-    artifact_refs,
-    shape=None,
-    row_count=None,
-    units=None,
-    convention=None,
-    validation_state=None,
-    review_state=None,
-    digest_contribution=None,
-    exclusion_rule=None,
+    role: Any,
+    native_schema: dict[str, Any],
+    media_type: Any,
+    curated_label: Any,
+    artifact_refs: Any,
+    shape: Any = None,
+    row_count: int | None = None,
+    units: Any = None,
+    convention: Any = None,
+    validation_state: Any = None,
+    review_state: Any = None,
+    digest_contribution: str | None = None,
+    exclusion_rule: dict[str, Any] | None = None,
 ) -> dict:
     """Build a curated Output record referencing Artifacts by content_digest.
 
@@ -246,7 +248,7 @@ def make_output_record(
     }
 
 
-def _is_digest_eligible(record) -> bool:
+def _is_digest_eligible(record: dict[str, Any]) -> bool:
     """A curated output contributes to the equality digest iff it is labelled
     curated AND its ``digest_contribution`` is ``included``."""
     if not isinstance(record, dict):
@@ -260,7 +262,7 @@ def _is_digest_eligible(record) -> bool:
 # native-schema validation
 # ---------------------------------------------------------------------------
 
-def _type_ok(spec: str, value) -> bool:
+def _type_ok(spec: str, value: Any) -> bool:
     if spec == "any":
         return True
     if spec == "null":
@@ -280,7 +282,7 @@ def _type_ok(spec: str, value) -> bool:
     raise OutputContractError(f"unknown native_schema field type {spec!r}")
 
 
-def assert_payload_conforms(native_schema, payload) -> bool:
+def assert_payload_conforms(native_schema: dict[str, Any], payload: Any) -> bool:
     """Reject a payload that violates its declared ``native_schema``.
 
     The schema declares ``fields`` (name -> type) and optional ``required``. A
@@ -317,7 +319,7 @@ def assert_payload_conforms(native_schema, payload) -> bool:
 # output_equality_digest (owned here; policy owned by identity)
 # ---------------------------------------------------------------------------
 
-def _validate_semantic_declaration(decl) -> dict:
+def _validate_semantic_declaration(decl: Any) -> dict:
     """A semantic canonicalizer is allowed ONLY when all five fields are declared."""
     if not isinstance(decl, dict):
         raise OutputContractError("semantic_canonicalizer declaration must be a dict")
@@ -330,7 +332,9 @@ def _validate_semantic_declaration(decl) -> dict:
     return decl
 
 
-def output_equality_digest(outputs, *, semantic_canonicalizer=None) -> dict:
+def output_equality_digest(
+    outputs: Any, *, semantic_canonicalizer: dict[str, Any] | None = None
+) -> dict:
     """Compute the versioned ``output_equality_digest`` over curated outputs.
 
     Default (``raw_bytes_sha256``) = ``sha256(identity.canonicalize(sorted list of
@@ -369,7 +373,9 @@ def output_equality_digest(outputs, *, semantic_canonicalizer=None) -> dict:
     }
 
 
-def assert_output_equality(recorded_digest, observed_digest, *, prior_record=None) -> bool:
+def assert_output_equality(
+    recorded_digest: Any, observed_digest: Any, *, prior_record: Any = None
+) -> bool:
     """Enforce the exact-rerun equality policy (owned by :mod:`identity`).
 
     Delegates to :func:`identity.assert_output_equality`: an exact-rerun mismatch
@@ -387,11 +393,11 @@ def assert_output_equality(recorded_digest, observed_digest, *, prior_record=Non
 
 def make_failure_normalization(
     *,
-    failure_phase,
-    failure_code,
-    failure_signature,
-    curated_diagnostic_digests,
-    replay_evidence,
+    failure_phase: Any,
+    failure_code: Any,
+    failure_signature: Any,
+    curated_diagnostic_digests: Any,
+    replay_evidence: Any,
 ) -> dict:
     """Build a reproducible-failure normalization record (all five fields required)."""
     record = {
@@ -409,7 +415,7 @@ def make_failure_normalization(
     return record
 
 
-def assert_status_requirements(status, record) -> bool:
+def assert_status_requirements(status: str, record: dict[str, Any]) -> bool:
     """Enforce that success/failure requirement sets are disjoint via the signature.
 
     ``failure_signature`` is the XOR discriminator: a ``succeeded`` record MUST NOT
@@ -474,6 +480,7 @@ def _module_from_file(path: str) -> str:
     the remaining ``pkg/sub/mod.py`` tail into ``pkg.sub.mod``. This makes a
     third-party/stdlib/venv frame identical across machines (path + line dropped).
     """
+    path = path.replace("\\", "/")  # Windows frames must match the same markers
     tail = path
     for marker in _MODULE_ROOT_MARKERS:
         idx = path.rfind(marker)
@@ -493,7 +500,7 @@ def _module_from_file(path: str) -> str:
     return tail.strip("/").replace("/", ".")
 
 
-def _normalize_frame(frame) -> str:
+def _normalize_frame(frame: Any) -> str:
     """Reduce a stack frame to ``module.func`` (drop file path + line number)."""
     if not isinstance(frame, dict):
         raise OutputContractError("each frame must be a dict")
@@ -507,7 +514,9 @@ def _normalize_frame(frame) -> str:
     return f"{module}.{func}"
 
 
-def failure_signature(*, phase, code, frames=(), detail="") -> str:
+def failure_signature(
+    *, phase: Any, code: Any, frames: Iterable[Any] = (), detail: str = ""
+) -> str:
     """Compute a stable, cross-machine failure signature.
 
     Strips volatile paths/timestamps/pids/hosts from ``detail`` and normalizes each
@@ -530,7 +539,7 @@ def failure_signature(*, phase, code, frames=(), detail="") -> str:
 # surface eligibility for failed runs
 # ---------------------------------------------------------------------------
 
-def assert_surface_allowed(status, surface) -> bool:
+def assert_surface_allowed(status: str, surface: str) -> bool:
     """Reject a failed run published to a forbidden surface (fail-closed).
 
     A ``reproducible_failure`` may surface only in run_health / diagnostics; it is

@@ -18,16 +18,24 @@ class DateTimeUtility:
         return next_month - datetime.timedelta(days=next_month.day)
 
 
-def transform_df_datetime_to_str(df: pd.DataFrame, date_format: str = "%Y-%m-%d %H:%M:%S") -> pd.DataFrame:
+def transform_df_datetime_to_str(
+    df: pd.DataFrame, date_format: str = "%Y-%m-%d %H:%M:%S"
+) -> pd.DataFrame:
     df = df.copy()
     if len(df) > 0:
         df_columns = list(df.columns)
         for column in df_columns:
-            if isinstance(df[column].iloc[0], datetime.datetime) or isinstance(
-                df[column].iloc[0], datetime.date
-            ):
-                df[column] = [
-                    item.strftime(date_format) for item in df[column].to_list()
-                ]
+            # NaT cannot be formatted, so missing dates become None. The first
+            # real value decides whether this is a date column.
+            present = df[column].dropna()
+            if len(present) > 0 and isinstance(present.iloc[0], datetime.date):
+                df[column] = pd.Series(
+                    [
+                        None if pd.isna(item) else item.strftime(date_format)
+                        for item in df[column].to_list()
+                    ],
+                    index=df.index,
+                    dtype=object,
+                )
 
     return df

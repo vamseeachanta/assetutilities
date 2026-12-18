@@ -1,0 +1,276 @@
+# ABOUTME: Regression and branch tests for the YAML loading, merging and diff helpers.
+# ABOUTME: Covers yml_utilities, update_deep, attribute_dict and the legacy ymlInput module.
+
+import copy
+
+import pytest
+import yaml
+from assetutilities.common import yml_utilities as yu
+from assetutilities.common import ymlInput as legacy
+from assetutilities.common.attribute_dict import AttributeDict, objdict
+from assetutilities.common.update_deep import AttributeDict as MergeAttributeDict
+from assetutilities.common.update_deep import update_deep_dictionary
+
+
+@pytest.fixture
+def wwy():
+    return yu.WorkingWithYAML()
+
+
+@pytest.fixture
+def log_messages():
+    from loguru import logger
+
+    messages = []
+    sink = logger.add(lambda message: messages.append(str(message)), level="DEBUG")
+    yield messages
+    logger.remove(sink)
+
+
+def write(path, text):
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+class TestYmlInput:
+    def test_missing_file_is_reported_with_its_path(self, wwy, tmp_path):
+        with pytest.raises(FileNotFoundError, match="Not valid file.*absent.yml"):
+            wwy.ymlInput(str(tmp_path / "absent.yml"))
+
+    def test_multi_document_file_is_merged_in_order(self, wwy, tmp_path):
+        path = write(tmp_path / "multi.yml", "a: 1\nb: {x: 1}\n---\nb: {y: 2}\na: 3\n")
+        assert wwy.ymlInput(path) == {"a": 3, "b": {"x": 1, "y": 2}}
+
+    def test_unreadable_update_file_keeps_the_defaults(self, wwy, tmp_path, log_messages):
+        path = write(tmp_path / "base.yml", "a: 1\n")
+        assert wwy.ymlInput(path, str(tmp_path / "absent.yml")) == {"a": 1}
+        assert any("could not be loaded" in message for message in log_messages)
+
+    def test_byte_order_mark_is_ignored(self, wwy, tmp_path):
+        path = tmp_path / "bom.yml"
+        path.write_bytes(b"\xef\xbb\xbfx: 1\n")
+        assert wwy.load_yml_with_utf_8_sig(str(path)) == {"x": 1}
+
+    def test_invalid_stream_returns_what_was_readable(self, wwy, tmp_path):
+        path = write(tmp_path / "bad.yml", "a: 1\n---\nb: [1\n")
+        assert wwy.yml_read_stream(path) == {"a": 1}
+
+    def test_missing_stream_raises(self, wwy, tmp_path):
+        with pytest.raises(Exception, match="inefficient data"):
+            wwy.yml_read_stream(str(tmp_path / "absent.yml"))
+
+
+MERGES = pytest.mark.parametrize(
+    "merge", [yu.update_deep, update_deep_dictionary, legacy.update_deep]
+)
+
+
+class TestUpdateDeep:
+    @MERGES
+    def test_none_section_is_replaced_without_sharing_the_update(self, merge):
+        update = {"a": {"b": 1}}
+        merged = merge({"a": None}, update)
+        merge(merged, {"a": {"b": 2}})
+        assert merged == {"a": {"b": 2}}
+        assert update == {"a": {"b": 1}}
+
+    @MERGES
+    def test_scalar_section_is_replaced_by_all_keys_of_a_mapping(self, merge):
+        assert merge({"a": 5}, {"a": {"b": 1, "c": {"d": 2}}}) == {
+            "a": {"b": 1, "c": {"d": 2}}
+        }
+
+
+class TestAttributeDictCopies:
+    @pytest.mark.parametrize("cls", [AttributeDict, MergeAttributeDict])
+    def test_deepcopy_keeps_attribute_access_and_is_independent(self, cls):
+        original = cls(a={"b": [1]})
+        clone = copy.deepcopy(original)
+        clone.a["b"].append(2)
+        clone.extra = 1
+        assert type(clone) is cls
+        assert clone == {"a": {"b": [1, 2]}, "extra": 1}
+        assert original == {"a": {"b": [1]}}
+
+    @pytest.mark.parametrize("cls", [AttributeDict, MergeAttributeDict])
+    def test_deepcopy_supports_a_self_reference(self, cls):
+        original = cls()
+        original["me"] = original
+        clone = copy.deepcopy(original)
+        assert clone["me"] is clone
+
+    def test_objdict_deepcopy_keeps_attribute_access(self):
+        assert copy.deepcopy(objdict(a=1)).a == 1
+
+
+class TestDiffFiles:
+    def run(self, wwy, tmp_path, left, right):
+        cfg = {
+            "file_name1": write(tmp_path / "run_a.yml", left),
+            "file_name2": write(tmp_path / "run_b.yml", right),
+        }
+        wwy.compare_yaml_files_deepdiff(cfg)
+        return cfg
+
+    def test_changed_value_is_saved(self, wwy, tmp_path):
+        self.run(wwy, tmp_path, "x: 1\n", "x: 5\n")
+        stem = tmp_path / "wwyaml_run_a_b"
+        assert (tmp_path / f"{stem.name}_updated_values.yml").read_text() == "root['x']: 5\n"
+        changed = yaml.safe_load((tmp_path / f"{stem.name}_values_changed.yml").read_text())
+        assert changed == {"root['x']": {"new_value": 5, "old_value": 1}}
+
+    def test_files_differing_only_by_an_added_key_do_not_fail(self, wwy, tmp_path):
+        self.run(wwy, tmp_path, "x: 1\n", "x: 1\nz: 3\n")
+        changed = tmp_path / "wwyaml_run_a_b_values_changed.yml"
+        assert yaml.safe_load(changed.read_text()) == {}
+        assert "root['z']" in (tmp_path / "wwyaml_run_a_b_items.yml").read_text()
+
+    def test_equal_files_write_nothing(self, wwy, tmp_path):
+        self.run(wwy, tmp_path, "x: 1\n", "x: 1\n")
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["run_a.yml", "run_b.yml"]
+
+    def test_bare_file_names_write_to_the_current_directory(
+        self, wwy, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        write(tmp_path / "run_a.yml", "x: 1\n")
+        write(tmp_path / "run_b.yml", "x: 2\n")
+        wwy.compare_yaml_files_deepdiff(
+            {"file_name1": "run_a.yml", "file_name2": "run_b.yml"}
+        )
+        assert (tmp_path / "wwyaml_run_a_b_items.yml").is_file()
+
+    def test_full_deepdiff_can_be_saved(self, wwy, tmp_path):
+        cfg = {
+            "file_name1": str(tmp_path / "run_a.yml"),
+            "file_name2": str(tmp_path / "run_b.yml"),
+        }
+        diff = {"values_changed": {"root['x']": {"new_value": 2, "old_value": 1}}}
+        wwy.save_diff_files(diff, cfg, deepdiff_save=True)
+        saved = tmp_path / "wwyaml_run_a_b_deepdiff.yml"
+        assert yaml.safe_load(saved.read_text()) == diff
+
+    def test_empty_diff_is_not_saved(self, wwy, tmp_path):
+        wwy.save_diff_files({}, {"file_name1": "a.yml", "file_name2": "b.yml"})
+        assert list(tmp_path.iterdir()) == []
+
+    def test_selected_sections_are_compared(self, wwy, tmp_path):
+        cfg = {
+            "file_name1": write(tmp_path / "run_a.yml", "g: {v: 1}\nother: 1\n"),
+            "file_name2": write(tmp_path / "run_b.yml", "h: {v: 2}\nother: 9\n"),
+            "map_list": {"file_name1": ["g"], "file_name2": ["h"]},
+        }
+        wwy.compare_yaml_file_contents_deepdiff(cfg)
+        saved = (tmp_path / "wwyaml_run_a_b_updated_values.yml").read_text()
+        assert saved == "root['v']: 2\n"
+
+    @pytest.mark.parametrize(
+        ("right", "expected"),
+        [("x: 9\n", "same root keys"), ("y: 1\n", "root keys for")],
+    )
+    def test_root_keys_are_compared(self, wwy, tmp_path, log_messages, right, expected):
+        left_path = write(tmp_path / "a.yml", "x: 1\n")
+        wwy.compare_yaml_root_keys(left_path, write(tmp_path / "b.yml", right))
+        wwy.analyze_yaml_keys(left_path)
+        assert any(expected in message for message in log_messages)
+
+
+class TestKeychain:
+    @pytest.mark.parametrize(
+        ("chain", "expected"),
+        [(["g", "v"], 3.5), (["g", "l"], [1, 2]), (["g", "l", "1"], 2), ([], None)],
+    )
+    def test_value_is_returned(self, wwy, tmp_path, chain, expected):
+        document = {"g": {"v": 3.5, "l": [1, 2]}}
+        path = write(tmp_path / "k.yml", yaml.safe_dump(document))
+        value = wwy.get_data_from_file_keychain({}, {"file_name": path, "key_chain": chain})
+        assert value == (document if expected is None else expected)
+
+    def test_relative_name_falls_back_to_the_analysis_root(self, wwy, tmp_path):
+        write(tmp_path / "k_only_here.yml", "v: 7\n")
+        cfg = {"Analysis": {"analysis_root_folder": str(tmp_path)}}
+        keychain = {"file_name": "k_only_here.yml", "key_chain": ["v"]}
+        assert wwy.get_data_from_file_keychain(cfg, keychain) == 7
+
+
+class TestLibraryFiles:
+    CFG = {
+        "library_name": "assetutilities",
+        "filename": "base_configs/modules/file_management/file_management.yml",
+    }
+
+    def test_packaged_yaml_is_loaded(self, wwy):
+        assert wwy.get_library_yaml_file(self.CFG)["basename"] == "file_management"
+
+    def test_packaged_filename_is_resolved(self, wwy):
+        path = wwy.get_library_filename(self.CFG)
+        assert wwy.get_library_yaml_file({**self.CFG, "filename": path}) is not None
+        assert wwy.get_library_filename({**self.CFG, "filename": path}) == path
+
+    def test_missing_packaged_file_raises(self, wwy):
+        with pytest.raises(FileNotFoundError):
+            wwy.get_library_filename({**self.CFG, "filename": "absent.yml"})
+
+    @pytest.mark.parametrize("method", ["get_library_filename", "get_library_filepath"])
+    def test_unknown_library_raises(self, wwy, method):
+        cfg = {"library_name": "no_such_lib_x", "filename": "a", "filepath": "a"}
+        with pytest.raises(ImportError, match="no_such_lib_x"):
+            getattr(wwy, method)(cfg)
+
+    def test_directory_relative_to_the_package(self, wwy):
+        cfg = {"library_name": "assetutilities", "filepath": "base_configs"}
+        path = wwy.get_library_filepath(cfg, src_relative_location_flag=True)
+        assert wwy.get_library_filepath({**cfg, "filepath": path}) == path
+
+    def test_missing_directory_raises(self, wwy):
+        cfg = {"library_name": "assetutilities", "filepath": "no_such_dir"}
+        with pytest.raises(FileNotFoundError):
+            wwy.get_library_filepath(cfg)
+
+
+class TestVariableChecks:
+    @pytest.mark.parametrize(
+        ("method", "good", "expected"),
+        [
+            ("test_single_variable", {"data": {"groups": [{"label": "L"}]}}, "L"),
+            (
+                "test_directive_block",
+                {"data": {"groups": [{"target": {"template": 1}}]}},
+                {"template": 1},
+            ),
+            ("test_variable_placeholder", {"placeholder_tests": {"method": "m"}}, "m"),
+        ],
+    )
+    def test_found_and_missing_values(self, wwy, log_messages, method, good, expected):
+        assert getattr(wwy, method)(good) == (True, expected)
+        missing = {"data": {"groups": [{}]}}
+        assert getattr(wwy, method)(missing) == (False, None)
+        # The missing key must be named; it used to be dropped from the message.
+        assert any(
+            "ccesible: '" in message or "accessible: '" in message
+            for message in log_messages
+        )
+
+    @pytest.mark.parametrize("method", ["single", "directive_block", "placeholder"])
+    def test_router_dispatches_variable_checks(self, wwy, method):
+        cfg = {
+            "test_variables": {"flag": True, "method": method},
+            "data": {"groups": [{"label": "L", "target": {"template": 1}}]},
+            "placeholder_tests": {"method": "m"},
+        }
+        assert wwy.router(cfg) is cfg
+
+
+class TestLegacyYmlInput:
+    def test_update_is_merged(self, tmp_path):
+        base = write(tmp_path / "a.yml", "a: {x: 1, y: 2}\nname: Ångström\n")
+        update = write(tmp_path / "b.yml", "a: {y: 3}\n")
+        assert legacy.ymlInput(base, update) == {"a": {"x": 1, "y": 3}, "name": "Ångström"}
+
+    def test_update_is_optional(self, tmp_path):
+        assert legacy.ymlInput(write(tmp_path / "a.yml", "a: 1\n")) == {"a": 1}
+
+    def test_missing_update_keeps_the_defaults(self, tmp_path, caplog):
+        base = write(tmp_path / "a.yml", "a: 1\n")
+        assert legacy.ymlInput(base, str(tmp_path / "absent.yml")) == {"a": 1}
+        assert "could not be loaded" in caplog.text

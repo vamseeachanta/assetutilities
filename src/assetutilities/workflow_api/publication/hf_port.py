@@ -47,6 +47,7 @@ adapter.
 
 from __future__ import annotations
 
+from typing import Any
 import hashlib
 from typing import Mapping
 
@@ -81,10 +82,10 @@ class HfPort:
     def fetch_card(self, revision: str) -> bytes:
         raise NotImplementedError
 
-    def list_objects(self, revision: str):
+    def list_objects(self, revision: str) -> tuple[str, ...]:
         raise NotImplementedError
 
-    def list_revisions(self):
+    def list_revisions(self) -> tuple[str, ...]:
         raise NotImplementedError
 
 
@@ -115,7 +116,7 @@ class InMemoryHfPort(HfPort):
       report rejects a non-exact revision.
     """
 
-    def __init__(self, *, force_revision: str | None = None):
+    def __init__(self, *, force_revision: str | None = None) -> None:
         self._revisions: dict[str, dict] = {}
         self._order: list[str] = []
         self.commit_count = 0
@@ -156,7 +157,7 @@ class InMemoryHfPort(HfPort):
         self.corrupt_card = False
         return revision
 
-    def _mint_revision(self, objects, card) -> str:
+    def _mint_revision(self, objects: Mapping[str, bytes], card: bytes | None) -> str:
         if self._force_revision is not None:
             return self._force_revision
         manifest = "\n".join(sorted(objects)) + "\n" + hashlib.sha256(bytes(card)).hexdigest()
@@ -166,11 +167,11 @@ class InMemoryHfPort(HfPort):
         return hashlib.sha256(payload).hexdigest()[:40]
 
     @staticmethod
-    def _paths(objects) -> dict:
+    def _paths(objects: Mapping[str, bytes]) -> dict:
         return {digest: artifact.storage_locator_for(digest) for digest in objects}
 
     # -- fetch -------------------------------------------------------------
-    def _tick_transient(self):
+    def _tick_transient(self) -> None:
         if self._transient_remaining > 0:
             self._transient_remaining -= 1
             raise HfTransientError("transient fetch failure (retryable)")
@@ -198,16 +199,16 @@ class InMemoryHfPort(HfPort):
         return rev["card"]
 
     # -- listings ----------------------------------------------------------
-    def list_objects(self, revision: str):
+    def list_objects(self, revision: str) -> tuple[str, ...]:
         rev = self._revisions.get(revision)
         if rev is None:
             raise HfError(f"unknown revision {revision!r}")
         return tuple(rev["objects"])
 
-    def list_revisions(self):
+    def list_revisions(self) -> tuple[str, ...]:
         return tuple(self._order)
 
-    def list_paths(self, revision: str):
+    def list_paths(self, revision: str) -> tuple[str, ...]:
         rev = self._revisions.get(revision)
         if rev is None:
             raise HfError(f"unknown revision {revision!r}")
@@ -217,7 +218,9 @@ class InMemoryHfPort(HfPort):
     def inject_transient_fetch_failures(self, n: int) -> None:
         self._transient_remaining = int(n)
 
-    def corrupt_stored_object(self, revision: str, digest: str, replacement: bytes | None = None) -> None:
+    def corrupt_stored_object(
+        self, revision: str, digest: str, replacement: bytes | None = None
+    ) -> None:
         rev = self._revisions.get(revision)
         base = rev["objects"].get(digest, b"") if rev else b""
         self._corrupted[(revision, digest)] = replacement if replacement is not None else b"IRREPARABLE::" + base
@@ -255,7 +258,7 @@ _AUTH_TYPE_NAMES = frozenset({
 })
 
 
-def _status_code(exc):
+def _status_code(exc: BaseException) -> int | None:
     resp = getattr(exc, "response", None)
     code = getattr(resp, "status_code", None)
     if code is None:
@@ -317,7 +320,7 @@ class HuggingFaceHubHfPort(HfPort):
     when the library is absent; an import failure raises :class:`HfUnavailableError`.
     """
 
-    def __init__(self, *, repo_id: str, private: bool = True):
+    def __init__(self, *, repo_id: str, private: bool = True) -> None:
         if not repo_id or not isinstance(repo_id, str):
             raise HfError("HuggingFaceHubHfPort requires a non-empty dataset repo_id")
         self._repo_id = repo_id
@@ -329,7 +332,7 @@ class HuggingFaceHubHfPort(HfPort):
 
     # -- lazy import -------------------------------------------------------
     @staticmethod
-    def _import():
+    def _import() -> Any:
         try:
             import huggingface_hub  # noqa: F401  (imported for its symbols below)
             from huggingface_hub import HfApi, CommitOperationAdd, hf_hub_download
@@ -337,7 +340,7 @@ class HuggingFaceHubHfPort(HfPort):
             raise HfUnavailableError(_IMPORT_HINT) from exc
         return HfApi, CommitOperationAdd, hf_hub_download
 
-    def _api(self):
+    def _api(self) -> Any:
         HfApi, _, _ = self._import()
         # No token argument: huggingface_hub resolves it from HF_TOKEN / the cached login.
         return HfApi()
@@ -399,7 +402,7 @@ class HuggingFaceHubHfPort(HfPort):
         return self._download(revision, CARD_PATH)
 
     # -- listings ----------------------------------------------------------
-    def list_objects(self, revision: str):
+    def list_objects(self, revision: str) -> tuple[str, ...]:
         api = self._api()
         try:
             files = api.list_repo_files(
@@ -409,7 +412,7 @@ class HuggingFaceHubHfPort(HfPort):
             raise _classify(exc) from exc
         return tuple(f.rsplit("/", 1)[-1] for f in files if f.startswith("objects/"))
 
-    def list_revisions(self):
+    def list_revisions(self) -> tuple[str, ...]:
         api = self._api()
         try:
             commits = api.list_repo_commits(repo_id=self._repo_id, repo_type="dataset")

@@ -29,6 +29,8 @@ Stdlib-only (composes :mod:`identity`, :mod:`artifact`, :mod:`inputs`,
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+from typing import Any
 from assetutilities.workflow_api import artifact, identity, inputs
 
 # ---- dataset layout constants ---------------------------------------------
@@ -50,7 +52,7 @@ DATASET_CARD_LICENSE = "other"
 DATASET_CARD_TAGS = ("algorithm-runs", "reproducible", "digitalmodel")
 
 
-def _yaml_dq(value) -> str:
+def _yaml_dq(value: Any) -> str:
     """A double-quoted YAML scalar with the two structural chars escaped.
 
     Stdlib-only (this module imports no yaml); sufficient for the plain string values we
@@ -62,14 +64,14 @@ def _yaml_dq(value) -> str:
 
 def render_dataset_card(
     *,
-    algorithm_id,
-    run_id=None,
-    algorithm_version_id=None,
-    terminal_status=None,
-    repo_id=None,
-    run_count=None,
-    license=DATASET_CARD_LICENSE,
-    tags=DATASET_CARD_TAGS,
+    algorithm_id: Any,
+    run_id: Any = None,
+    algorithm_version_id: Any = None,
+    terminal_status: str | None = None,
+    repo_id: str | None = None,
+    run_count: int | None = None,
+    license: str = DATASET_CARD_LICENSE,
+    tags: Iterable[str] = DATASET_CARD_TAGS,
 ) -> bytes:
     """Render a VALID Hugging Face dataset card for an algorithm-run ledger.
 
@@ -178,10 +180,23 @@ class RunProjection:
         "evidence", "_card",
     )
 
-    def __init__(self, *, run_id, algorithm_id, algorithm_version_id, input_set_id,
-                 terminal_status, input_records, artifacts, outputs,
-                 output_equality_digest, metric_observations, object_bytes,
-                 evidence, card=None):
+    def __init__(
+        self,
+        *,
+        run_id: Any,
+        algorithm_id: Any,
+        algorithm_version_id: Any,
+        input_set_id: Any,
+        terminal_status: str | None,
+        input_records: Iterable[dict[str, Any]],
+        artifacts: Iterable[dict[str, Any]],
+        outputs: Any,
+        output_equality_digest: dict[str, Any],
+        metric_observations: Iterable[dict[str, Any]],
+        object_bytes: Mapping[str, bytes],
+        evidence: dict[str, Any] | None,
+        card: bytes | None = None,
+    ) -> None:
         self.run_id = run_id
         self.algorithm_id = algorithm_id
         self.algorithm_version_id = algorithm_version_id
@@ -197,15 +212,15 @@ class RunProjection:
         self._card = card
 
     # -- derived views -----------------------------------------------------
-    def object_digests(self):
+    def object_digests(self) -> tuple[str, ...]:
         """The content_digests of every projected artifact (content-addressed)."""
         return tuple(a["content_digest"] for a in self.artifacts)
 
-    def storage_locators(self):
+    def storage_locators(self) -> dict[str, str]:
         """``{content_digest: objects/<..>/<digest>}`` for each artifact."""
         return {d: artifact.storage_locator_for(d) for d in self.object_digests()}
 
-    def run_record(self):
+    def run_record(self) -> dict[str, Any]:
         """The stable, identity-bearing run row (written ONCE, never mutated)."""
         return {
             "run_id": self.run_id,
@@ -217,7 +232,7 @@ class RunProjection:
             "object_digests": sorted(self.object_digests()),
         }
 
-    def dataset_card(self, *, repo_id=None, run_count=None) -> bytes:
+    def dataset_card(self, *, repo_id: str | None = None, run_count: int | None = None) -> bytes:
         """The dataset card bytes (a generated default unless a card was supplied).
 
         The generated default is a VALID Hugging Face dataset card -- YAML frontmatter
@@ -259,9 +274,19 @@ class RunProjection:
 # builder (strict identity + object integrity)
 # ---------------------------------------------------------------------------
 
-def build_projection(*, identity_context, input_records, artifacts, outputs,
-                     output_equality_digest, metric_observations, object_bytes,
-                     terminal_status, metric_store=None, evidence=None) -> RunProjection:
+def build_projection(
+    *,
+    identity_context: dict[str, Any],
+    input_records: Iterable[dict[str, Any]],
+    artifacts: Iterable[dict[str, Any]],
+    outputs: Any,
+    output_equality_digest: dict[str, Any],
+    metric_observations: Iterable[dict[str, Any]],
+    object_bytes: Mapping[str, bytes],
+    terminal_status: str | None,
+    metric_store: Any = None,
+    evidence: dict[str, Any] | None = None,
+) -> RunProjection:
     """Build a strict-identity-bound :class:`RunProjection` from the five records."""
     if terminal_status not in identity.IDENTITY_BEARING_STATUSES:
         raise ProjectionError(

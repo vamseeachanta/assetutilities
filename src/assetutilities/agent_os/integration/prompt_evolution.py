@@ -52,7 +52,7 @@ class PromptEvolutionTracker:
         """Load existing prompt history."""
         if self.data_file.exists():
             try:
-                with open(self.data_file, 'r') as f:
+                with open(self.data_file, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                     self.prompt_history = [
                         PromptEntry(**entry) for entry in data
@@ -62,7 +62,7 @@ class PromptEvolutionTracker:
     
     def _save_history(self) -> None:
         """Save prompt history to file."""
-        with open(self.data_file, 'w') as f:
+        with open(self.data_file, 'w', encoding='utf-8') as f:
             json.dump(
                 [asdict(entry) for entry in self.prompt_history],
                 f, indent=2
@@ -171,7 +171,7 @@ class PromptEvolutionTracker:
         """Update the evolution markdown file."""
         content = self._generate_evolution_summary()
         
-        with open(self.evolution_file, 'w') as f:
+        with open(self.evolution_file, 'w', encoding='utf-8') as f:
             f.write(content)
     
     def _generate_evolution_summary(self) -> str:

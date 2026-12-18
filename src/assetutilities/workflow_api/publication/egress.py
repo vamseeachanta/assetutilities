@@ -31,10 +31,15 @@ Stdlib-only (``re`` plus :mod:`identity`/:mod:`inputs`).
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
 import re
 from dataclasses import dataclass, field
 
 from assetutilities.workflow_api import identity, inputs
+
+if TYPE_CHECKING:
+    from assetutilities.workflow_api.publication.projection import RunProjection
 
 REDACTION = "***REDACTED***"
 
@@ -64,7 +69,7 @@ _ABS_PATH_SHAPES = (
 class EgressDenied(Exception):
     """Raised (fail-closed) when a gate finds a policy violation. Findings are REDACTED."""
 
-    def __init__(self, gate: str, findings):
+    def __init__(self, gate: str, findings: list[dict[str, Any]]) -> None:
         self.gate = gate
         self.findings = findings
         super().__init__(f"egress gate {gate!r} denied: {findings}")
@@ -85,7 +90,7 @@ class GateResult:
 # redaction + scanning
 # ---------------------------------------------------------------------------
 
-def _redact(text: str, secret_values) -> str:
+def _redact(text: str, secret_values: Iterable[str]) -> str:
     """Replace every known secret VALUE and token-shaped substring with the redaction."""
     if not text:
         return ""
@@ -101,7 +106,13 @@ def _redact(text: str, secret_values) -> str:
 class EgressGate:
     """A composed, fail-closed egress gate reused at all four gate points."""
 
-    def __init__(self, *, legal_deny_list=(), env_tokens=None, external_validator=None):
+    def __init__(
+        self,
+        *,
+        legal_deny_list: Iterable[str] = (),
+        env_tokens: Mapping[str, str] | None = None,
+        external_validator: Any = None,
+    ) -> None:
         self.legal_deny_list = tuple(legal_deny_list or ())
         # token VALUES come from the injected env mapping ONLY (never read os.environ here).
         self.env_tokens = dict(env_tokens or {})
@@ -109,7 +120,10 @@ class EgressGate:
         self.external_validator = external_validator
 
     # -- the core scan -----------------------------------------------------
-    def _scan(self, gate: str, texts) -> GateResult:
+    def _scan(self, gate: str, texts: Iterable[str | bytes | None]) -> GateResult:
+        # Scanned here and again by the external validator: a generator would reach
+        # the validator empty and be approved unseen.
+        texts = list(texts)
         findings: list = []
         for raw in texts:
             if raw is None:
@@ -153,11 +167,11 @@ class EgressGate:
         return GateResult(gate=gate, ok=True, available=available, uncovered=uncovered)
 
     # -- the four gate points ---------------------------------------------
-    def gate_source_texts(self, texts) -> GateResult:
+    def gate_source_texts(self, texts: Iterable[str | bytes | None]) -> GateResult:
         """Gate A: raw source text/bytes about to be emitted."""
         return self._scan("A_source", texts)
 
-    def gate_source(self, projection) -> GateResult:
+    def gate_source(self, projection: RunProjection) -> GateResult:
         """Gate A over a :class:`RunProjection`: metadata text + per-input license."""
         # per-input license: reuse the inputs admission layer (fail-closed)
         for rec in projection.input_records:
@@ -170,24 +184,24 @@ class EgressGate:
             texts.append(blob)
         return self._scan("A_source", texts)
 
-    def gate_report_draft(self, report_html) -> GateResult:
+    def gate_report_draft(self, report_html: str) -> GateResult:
         """Gate B: the rendered (unpinned) report draft."""
         return self._scan("B_report_draft", [report_html])
 
-    def gate_hf_upload(self, *, card, objects) -> GateResult:
+    def gate_hf_upload(self, *, card: bytes, objects: Mapping[str, bytes]) -> GateResult:
         """Gate C: the dataset card + EVERY upload byte, BEFORE the HF commit."""
         texts = [card]
         for blob in objects.values():
             texts.append(blob)
         return self._scan("C_hf_upload", texts)
 
-    def gate_final(self, *, pinned_report, publication_record) -> GateResult:
+    def gate_final(self, *, pinned_report: str, publication_record: dict[str, Any]) -> GateResult:
         """Gate D: the final pinned report + the Publication record before source commit."""
         texts = [pinned_report, identity.canonicalize(publication_record)]
         return self._scan("D_final", texts)
 
 
-def _deep_redact(finding, secret_values):
+def _deep_redact(finding: dict[str, Any], secret_values: Iterable[str]) -> dict[str, Any]:
     """Redact secret values from every string inside a finding dict."""
     out = {}
     for key, value in finding.items():

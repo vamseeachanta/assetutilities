@@ -32,6 +32,7 @@ during the migration.
 
 from __future__ import annotations
 
+from typing import Any
 import logging
 import os
 import sys
@@ -72,29 +73,29 @@ class _StdlibLoggerShim:
     def __init__(self, name: str = "assetutilities") -> None:
         self._log = logging.getLogger(name)
 
-    def bind(self, **_kwargs):  # loguru API parity — no-op binding
+    def bind(self, **_kwargs: Any) -> _StdlibLoggerShim:  # loguru API parity — no-op binding
         return self
 
-    def debug(self, msg, *a, **k):
+    def debug(self, msg: Any, *a: Any, **k: Any) -> None:
         self._log.debug(msg, *a, **k)
 
-    def info(self, msg, *a, **k):
+    def info(self, msg: Any, *a: Any, **k: Any) -> None:
         self._log.info(msg, *a, **k)
 
-    def warning(self, msg, *a, **k):
+    def warning(self, msg: Any, *a: Any, **k: Any) -> None:
         self._log.warning(msg, *a, **k)
 
-    def error(self, msg, *a, **k):
+    def error(self, msg: Any, *a: Any, **k: Any) -> None:
         self._log.error(msg, *a, **k)
 
-    def exception(self, msg, *a, **k):
+    def exception(self, msg: Any, *a: Any, **k: Any) -> None:
         self._log.exception(msg, *a, **k)
 
-    def critical(self, msg, *a, **k):
+    def critical(self, msg: Any, *a: Any, **k: Any) -> None:
         self._log.critical(msg, *a, **k)
 
 
-def _make_logger():
+def _make_logger() -> Any:
     """Return the loguru logger if available, else a stdlib shim.
 
     Imported lazily so module import never requires loguru.
@@ -128,7 +129,7 @@ def _configure_stdlib_fallback(logfilename: str, level: str) -> None:
     logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
 
 
-def setup_logging(cfg: dict):
+def setup_logging(cfg: dict) -> dict[str, Any]:
     """Configure loguru (or a stdlib fallback) to write the repo run-log file.
 
     Reproduces the run-log path/format/overwrite behavior of

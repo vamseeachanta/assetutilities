@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
 import datetime
 from copy import deepcopy
 import functools
@@ -23,12 +27,12 @@ from assetutilities.common.yml_utilities import resolve_placeholders
 save_data = SaveData()
 
 
-def applicationTimer(func):
+def applicationTimer(func: Callable[..., Any]) -> Callable[..., Any]:
     # Standard library imports
     import functools
 
     @functools.wraps(func)
-    def wrapper_applicationTimer(*args, **kwargs):
+    def wrapper_applicationTimer(*args: Any, **kwargs: Any) -> Any:
         # Standard library imports
         import time
 
@@ -45,9 +49,9 @@ def applicationTimer(func):
     return wrapper_applicationTimer
 
 
-def setupApplicationRuns(func):
+def setupApplicationRuns(func: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(func)
-    def wrapper_applicationRuns(*args, **kwargs):
+    def wrapper_applicationRuns(*args: Any, **kwargs: Any) -> Any:
         app_runs = ApplicationRuns(basename=func.__name__)
         logger.info("  ******Set Up Application Runs .... ******")
         cfg = app_runs.configureApplication()
@@ -97,19 +101,19 @@ def setupApplicationRuns(func):
 
 
 class ConfigureApplicationInputs:
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
     def configure(
         self,
-        run_dict,
-        library_name,
-        basename,
-        cfg_argv_dict,
-        inputfile=None,
-        root_folder=None,
-        log_to_file=True,
-    ):
+        run_dict: dict[str, Any] | None,
+        library_name: str,
+        basename: str,
+        cfg_argv_dict: dict[str, Any],
+        inputfile: str | None = None,
+        root_folder: str | None = None,
+        log_to_file: bool = True,
+    ) -> dict[str, Any]:
         cfg = self.unify_application_and_default_and_custom_yamls(
             run_dict, library_name, basename, cfg_argv_dict, inputfile
         )
@@ -126,13 +130,13 @@ class ConfigureApplicationInputs:
 
     def configure_embed(
         self,
-        cfg,
-        basename,
-        root_folder,
-        log_to_file=False,
+        cfg: dict[str, Any],
+        basename: str,
+        root_folder: str | None,
+        log_to_file: bool = False,
         *,
-        placeholders_resolved=False,
-    ):
+        placeholders_resolved: bool = False,
+    ) -> dict[str, Any]:
         """Embeddable configuration for an in-memory cfg (workspace-hub#3297).
 
         Unlike ``configure``, this does NOT run the
@@ -193,8 +197,13 @@ class ConfigureApplicationInputs:
         return cfg
 
     def unify_application_and_default_and_custom_yamls(
-        self, run_dict, library_name, basename, cfg_argv_dict, inputfile=None
-    ):
+        self,
+        run_dict: dict[str, Any] | None,
+        library_name: str,
+        basename: str,
+        cfg_argv_dict: dict[str, Any],
+        inputfile: str | None = None,
+    ) -> dict[str, Any]:
         application_input_file_path = os.path.join(
             os.getcwd(), "src", library_name, "tests", "test_data", basename + ".yml"
         )
@@ -218,7 +227,9 @@ class ConfigureApplicationInputs:
 
         return cfg
 
-    def get_custom_file(self, run_dict=None, inputfile=None):
+    def get_custom_file(
+        self, run_dict: dict[str, Any] | None = None, inputfile: str | None = None
+    ) -> None:
         # Detect if running under pytest.
         #
         # The argv-based check only works in the main pytest process. Under
@@ -239,7 +250,7 @@ class ConfigureApplicationInputs:
         try:
             # During pytest, use the inputfile parameter if provided
             if is_pytest and inputfile is not None:
-                self.customYaml = inputfile
+                self.customYaml: str | None = inputfile
             # Otherwise, only use sys.argv[1] if NOT running under pytest
             elif not is_pytest and len(sys.argv) > 1 and sys.argv[1] is not None:
                 self.customYaml = sys.argv[1]
@@ -263,7 +274,9 @@ class ConfigureApplicationInputs:
         else:
             self.CustomInputs = None
 
-    def generateYMLInput(self, run_dict, cfg_argv_dict):
+    def generateYMLInput(
+        self, run_dict: dict[str, Any] | None, cfg_argv_dict: dict[str, Any]
+    ) -> dict[str, Any]:
         if os.path.isfile(self.ApplicationInputFile):
             with open(self.ApplicationInputFile, encoding="utf-8") as ymlfile:
                 cfg = yaml.safe_load(ymlfile)
@@ -328,8 +341,13 @@ class ConfigureApplicationInputs:
         return resolve_placeholders(cfg)
 
     def get_application_configuration_parameters(
-        self, run_dict, basename, cfg, root_folder=None, log_to_file=True
-    ):
+        self,
+        run_dict: dict[str, Any] | None,
+        basename: str,
+        cfg: dict[str, Any],
+        root_folder: str | None = None,
+        log_to_file: bool = True,
+    ) -> dict[str, Any]:
         application_start_time = datetime.datetime.now()
 
         if self.customYaml is not None:
@@ -394,7 +412,11 @@ class ConfigureApplicationInputs:
 
         return cfg
 
-    def configure_result_folder(self, analysis_root_folder, cfg_with_fm=None):
+    def configure_result_folder(
+        self,
+        analysis_root_folder: str | None,
+        cfg_with_fm: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, str], dict[str, Any]]:
         if cfg_with_fm is None:
             cfg_with_fm = {}
         if analysis_root_folder is None:
@@ -445,7 +467,7 @@ class ConfigureApplicationInputs:
 
         return result_folder_dict, cfg_with_fm
 
-    def configure_overwrite_filenames(self, cfg):
+    def configure_overwrite_filenames(self, cfg: dict[str, Any]) -> dict[str, Any]:
         if cfg["default"]["config"]["overwrite"]["output"] is True:
             cfg["Analysis"]["file_name"] = cfg["Analysis"]["file_name_for_overwrite"]
         try:
@@ -458,12 +480,14 @@ class ConfigureApplicationInputs:
 
         return cfg
 
-    def convert_cfg_to_attribute_dictionary(self, cfg):
+    def convert_cfg_to_attribute_dictionary(self, cfg: dict[str, Any]) -> AttributeDict:
         cfg = AttributeDict(cfg)
 
         return cfg
 
-    def validate_arguments_run_methods(self, inputfile):
+    def validate_arguments_run_methods(
+        self, inputfile: str | None
+    ) -> tuple[str | None, dict[str, Any]]:
         """
         Validate inputs for following run methods:
         - module (i.e. python -m digitalmodel input.yml "{'key':'value'}")
@@ -478,7 +502,7 @@ class ConfigureApplicationInputs:
         # Use the new hybrid parser that handles both old and new formats
         return parse_hybrid_arguments(inputfile)
 
-    def save_cfg(self, cfg_base):
+    def save_cfg(self, cfg_base: dict[str, Any]) -> dict[str, Any]:
         output_dir = cfg_base["Analysis"]["analysis_root_folder"]
 
         filename = cfg_base["Analysis"]["file_name"]
@@ -488,7 +512,7 @@ class ConfigureApplicationInputs:
         save_data.saveDataYaml(cfg_base, filename_path, default_flow_style=False)
         return cfg_base
 
-    def standardize_yml_data(self, data):
+    def standardize_yml_data(self, data: Any) -> Any:
         """
         Recursively clean up the yml data structure to ensure readability
         and consistency.
@@ -497,16 +521,13 @@ class ConfigureApplicationInputs:
             return {
                 key: self.standardize_yml_data(value) for key, value in data.items()
             }
-        elif isinstance(data, list):  # Process lists
+        elif isinstance(data, (list, tuple)):  # Process lists; YAML has no tuple
             return [self.standardize_yml_data(item) for item in data]
         elif isinstance(data, Path):  # Convert WindowsPath to string
             return str(data)
         elif isinstance(data, np.ndarray):  # Convert NumPy arrays to lists
             return data.tolist()
-        elif isinstance(data, (np.integer, np.int32, np.int64)):
-            # Convert NumPy int to Python int
-            return int(data)
-        elif isinstance(data, (np.float32, np.float64)):
-            # Convert NumPy float to Python float
-            return float(data)
+        elif isinstance(data, np.generic):
+            # Any NumPy scalar (int, float, bool, str) to its Python equivalent
+            return data.item()
         return data

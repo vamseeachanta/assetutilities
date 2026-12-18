@@ -1,18 +1,27 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 import logging
 import os
 import re
 
+if TYPE_CHECKING:
+    import pandas as pd
 
-def get_db_connection(db_properties):
+
+def get_db_connection(db_properties: dict[str, Any]) -> tuple[Database, bool]:
     dbe = Database(db_properties)
     try:
         dbe.enable_connection_and_cursor()
-        connection_status = True
+        # The SQL drivers' errors are logged, not raised, so a missing
+        # connection object is the only sign of failure.
+        connection_status = dbe.conn is not None
         return dbe, connection_status
     except Exception as e:
         connection_status = False
-        print(f"Error as {e}")
-        print(
+        logging.error(f"Error as {dbe._redact(e)}")
+        logging.warning(
             "No connection for environment: {}".format(
                 db_properties.get("server", None)
             )
@@ -20,7 +29,7 @@ def get_db_connection(db_properties):
         return dbe, connection_status
 
 
-def get_db_properties_for_service(service):
+def get_db_properties_for_service(service: str) -> dict[str, Any]:
     import yaml
 
     working_directory = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -34,18 +43,18 @@ def get_db_properties_for_service(service):
     return db_properties
 
 
-def test_saving_service_data_to_db():
+def test_saving_service_data_to_db() -> None:
     pass
 
 
 class Database:
-    def __init__(self, db_properties):
+    def __init__(self, db_properties: dict[str, Any]) -> None:
         from assetutilities.common.data import AttributeDict
 
         self.init_assign_db_properties(db_properties)
         self.analysis = AttributeDict()
 
-    def init_assign_db_properties(self, db_properties):
+    def init_assign_db_properties(self, db_properties: dict[str, Any]) -> None:
         self.highAvailability = True
         self.server_type = db_properties.get("server_type", None)
         self.server = db_properties.get("server", None)
@@ -64,12 +73,11 @@ class Database:
     # stack overflow when an operation fails persistently.
     DB_RETRY_MAX_ATTEMPTS = 5
 
-    def db_retry_decorator(f):
-        import logging
+    def db_retry_decorator(f: Callable[..., Any]) -> Callable[..., Any]:
         from functools import wraps
 
         @wraps(f)
-        def wrapper(self, *args, **kwargs):
+        def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
             max_attempts = getattr(self, "DB_RETRY_MAX_ATTEMPTS", 5)
             last_exc = None
             for _ in range(max_attempts):
@@ -85,31 +93,36 @@ class Database:
 
         return wrapper
 
-    def get_input_data(self, cfg_input):
+    def get_input_data(self, cfg_input: dict[str, Any]) -> None:
         try:
             self.enable_connection_and_cursor()
         except Exception as e:
-            print(f"No connection to input db, error {e}")
+            logging.error(f"No connection to input db, error {self._redact(e)}")
         try:
             if cfg_input["source"] == "db":
                 self.get_input_data_from_db(cfg_input)
             else:
-                print("No input data source defined")
+                logging.warning("No input data source defined")
         except Exception as e:
-            print(f"Error getting input data in error {e}")
+            logging.error(f"Error getting input data in error {e}")
 
-    def _redact(self, message):
+    def _redact(self, message: Any) -> str:
         """Strip this connection's password out of arbitrary text.
 
         Driver errors routinely embed the whole DSN, password included, so the
         exception text is as much of a leak as printing the properties dict.
         """
+        from urllib.parse import quote, quote_plus
+
         text = str(message)
         if self.password:
-            text = text.replace(str(self.password), "***")
+            password = str(self.password)
+            # Drivers may echo the password as given or URL-encoded.
+            for secret in (password, quote_plus(password), quote(password)):
+                text = text.replace(secret, "***")
         return text
 
-    def describe_connection(self):
+    def describe_connection(self) -> str:
         """Non-secret identification of the configured connection.
 
         Never includes password or connection_string (issue #80).
@@ -119,25 +132,23 @@ class Database:
             "(credentials redacted)"
         )
 
-    def set_up_db_connection(self, db_properties):
+    def set_up_db_connection(self, db_properties: dict[str, Any]) -> bool:
         try:
             self.enable_connection_and_cursor()
-            return True
+            return self.conn is not None
         except Exception as e:
             # The previous implementation printed the whole db_properties dict,
             # which carries `password` and `connection_string` (issue #80).
-            print(f"Error as {self._redact(e)}")
-            print(f"No connection for environment: {self.describe_connection()}")
+            logging.error(f"Error as {self._redact(e)}")
+            logging.warning(f"No connection for environment: {self.describe_connection()}")
             return False
 
-    def enable_connection_and_cursor(self):
+    def enable_connection_and_cursor(self) -> None:
         from urllib.parse import quote_plus
 
         from sqlalchemy import create_engine  # type: ignore
 
         if self.server_type == "mssql":
-            import logging
-
             logging.info("  ******DATABASE******")
             logging.info(
                 f"Attempt to connect to Server: {self.server}, user: {self.user}, password:not displayed, database: {self.database}"
@@ -187,7 +198,7 @@ class Database:
                             connection_string_generic, echo=False
                         )
                     except Exception:
-                        print("Generic driver did not work. Utilizing specific driver")
+                        logging.warning("Generic driver did not work. Utilizing specific driver")
                         self.engine = create_engine(
                             connection_string_driver_specific,
                             echo=False,
@@ -210,18 +221,15 @@ class Database:
                     # self.get_db_version()
 
                 self.conn = self.engine.connect()
-                print(
+                logging.info(
                     f"Connection to Server: {self.server} Successful by user {self.user} to database {self.database}!"
                 )
 
             except Exception as e:
                 # Log the cause; it was discarded before (issue #80).
-                logging.info(f"MSSQL connection failed: {e}")
-                print("MSSQL connection failed")
+                logging.error(f"MSSQL connection failed: {self._redact(e)}")
 
         if self.server_type == "postgresql":
-            import logging
-
             import psycopg2  # type: ignore
 
             logging.info("  ******DATABASE******")
@@ -232,19 +240,19 @@ class Database:
                 if self.connection_string is not None:
                     self.engine = create_engine(self.connection_string)
                     self.conn = self.engine.connect()
-                    print(
+                    logging.info(
                         f"Connection to Server: {self.server} Successful by user {self.user} to database {self.database}!"
                     )
                 else:
                     connection_string = f"postgresql+psycopg2://{self.user}:{self.password}@{self.server}:{self.port}/{self.database}"
                     self.engine = create_engine(connection_string)
                     self.conn = self.engine.connect()
-                    print(
+                    logging.info(
                         f"Connection to Server: {self.server} Successful by user {self.user} to database {self.database}!"
                     )
             except (Exception, psycopg2.Error) as error:
-                print("Error while connecting to PostgreSQL", error)
-                logging.info(f"Error while connecting to PostgreSQL {error}")
+                message = self._redact(error)
+                logging.error(f"Error while connecting to PostgreSQL {message}")
 
         if self.server_type == "mongodb":
             from pprint import pprint
@@ -270,13 +278,11 @@ class Database:
                     "MongoDB SQLAlchemy engine wiring is not implemented; "
                     "use the MongoClient `client` directly."
                 )
-            except (Exception, psycopg2.Error) as error:
-                print("Error while connecting to PostgreSQL", error)
-                logging.info(f"Error while connecting to PostgreSQL {error}")
+            except Exception as error:
+                message = self._redact(error)
+                logging.error(f"Error while connecting to MongoDB {message}")
 
         if self.server_type in ["accdb", "mdb"]:
-            import logging
-
             logging.info("  ******DATABASE******")
             logging.info(
                 f"Attempt to connect to Server: {None}, user: {None}, password:not displayed, database: {self.database}"
@@ -317,13 +323,13 @@ class Database:
                 logging.info(f"Access file connection failed: {e}")
                 raise ConnectionError(f"Access file connection failed: {e}") from e
 
-    def perform_analysis(self, cfg_analysis):
+    def perform_analysis(self, cfg_analysis: dict[str, Any]) -> dict[str, Any]:
         db_analysis_result = {}
         if cfg_analysis["simple"]:
-            print("Performing db data analysis")
+            logging.info("Performing db data analysis")
             db_analysis_result = self.get_db_basic_analysis_outputs()
         if cfg_analysis["table_statistics"]["flag"]:
-            print("Performing db table statistics")
+            logging.info("Performing db table statistics")
             statistics_df_columns = cfg_analysis["table_statistics"][
                 "statistics_df_columns"
             ]
@@ -338,7 +344,7 @@ class Database:
             cfg_analysis.__contains__("extreme_events")
             and cfg_analysis["extreme_events"]["flag"]
         ):
-            print("Performing event identification analysis")
+            logging.info("Performing event identification analysis")
             cfg_extreme_events = cfg_analysis["extreme_events"]
             extreme_events_df_array = self.perform_extreme_event_analysis(
                 cfg_extreme_events
@@ -351,7 +357,7 @@ class Database:
             )
         return db_analysis_result
 
-    def get_db_basic_analysis_outputs(self):
+    def get_db_basic_analysis_outputs(self) -> dict[str, Any]:
         db_version_df = self.get_db_version()
         db_table_df = self.get_db_tables()
         db_function_df = self.get_db_functions()
@@ -368,82 +374,73 @@ class Database:
         }
         return db_analysis_result
 
-    def get_df_from_stored_procedure(self, sp, args):
-        import logging
-
+    def get_df_from_stored_procedure(self, sp: str, args: list[Any]) -> pd.DataFrame:
         import pandas as pd
 
-        if len(args) == 1:
-            if type(args[0]) is str:
-                query = f"exec dbo.{sp} '{args[0]}'"
+        values = []
+        for arg in args:
+            if isinstance(arg, str):
+                # A doubled apostrophe is a literal one inside a SQL string.
+                escaped = arg.replace("'", "''")
+                values.append(f"'{escaped}'")
             else:
-                query = f"exec dbo.{sp} {args[0]}"
+                values.append("NULL" if arg is None else str(arg))
+        query = f"exec dbo.{sp} {', '.join(values)}".rstrip()
 
         logging.debug(query)
         df = pd.read_sql_query(query, self.conn)
         return df
 
-    def get_df_from_query(self, query):
-        import logging
-
+    def get_df_from_query(self, query: str) -> pd.DataFrame:
         import pandas as pd
 
         logging.debug(query)
         df = pd.read_sql_query(query, self.conn)
         return df
 
-    def get_db_table_analysis_outputs(self):
+    def get_db_table_analysis_outputs(self) -> None:
         self.get_table_statistics()
 
-    def get_db_version(self):
-        import os
-
-        filename = os.path.join(
-            r"data_manager\data",
+    def _sql_script_path(self, script_name: str) -> str:
+        return os.path.join(
+            "data_manager",
+            "data",
             self.server_type,
-            "definitions\\functions",
-            "sql_version.sql",
+            "definitions",
+            "functions",
+            script_name,
         )
+
+    def get_db_version(self) -> pd.DataFrame | None:
+        filename = self._sql_script_path("sql_version.sql")
         if os.path.isfile(filename):
             df = self.executeScriptsFromFile(filename)
             self.analysis.update({"version": df})
             return df
         else:
-            print("Not a valid filename")
+            logging.warning("Not a valid filename")
 
-    def get_db_tables(self):
-        import os
-
-        filename = os.path.join(
-            r"data_manager\data",
-            self.server_type,
-            "definitions\\functions",
-            "tables_in_database.sql",
-        )
+    def get_db_tables(self) -> pd.DataFrame | None:
+        filename = self._sql_script_path("tables_in_database.sql")
         if os.path.isfile(filename):
             df = self.executeScriptsFromFile(filename)
             self.analysis.update({"tables": df})
             return df
         else:
-            print("Not a valid filename")
+            logging.warning("Not a valid filename")
 
-    def get_db_functions(self):
-        import os
-
-        filename = os.path.join(
-            r"data_manager\data",
-            self.server_type,
-            "definitions\\functions",
-            "functions_in_database.sql",
-        )
+    def get_db_functions(self) -> pd.DataFrame | None:
+        filename = self._sql_script_path("functions_in_database.sql")
         if os.path.isfile(filename):
             df = self.executeScriptsFromFile(filename)
             self.analysis.update({"store_procedures": df})
             return df
         else:
-            print("Not a valid filename")
+            logging.warning("Not a valid filename")
 
-    def get_columns_for_all_db_tables(self, db_table_df):
+    def get_columns_for_all_db_tables(
+        self, db_table_df: pd.DataFrame
+    ) -> tuple[list[pd.DataFrame], list[str]]:
         import pandas as pd
 
         column_df_array = []
@@ -455,7 +452,7 @@ class Database:
                 column_df = self.get_table_columns(table_name)
             except Exception:
                 column_df = pd.DataFrame()
-                print(
+                logging.error(
                     f"          ..... FAILURE DB table columns for table {row_index} of {len(self.analysis.tables)}: {table_name}"
                 )
             column_df_array.append(column_df)
@@ -463,7 +460,7 @@ class Database:
 
         return column_df_array, column_df_array_tables
 
-    def get_table_basic_statistics(self, statistics_df_columns):
+    def get_table_basic_statistics(self, statistics_df_columns: list[str]) -> None:
         import pandas as pd
 
         self.StatisticsClass_df = None
@@ -473,7 +470,7 @@ class Database:
             self.schema = self.analysis.tables.iloc[table_index].TABLE_SCHEMA
             self.StatisticsClass_df = self.get_schema_statistics_class()
             table_name = self.analysis.tables.iloc[table_index].TABLE_NAME
-            print(
+            logging.info(
                 f"          ..... DB table statistics for table {table_index} of {len(self.analysis.tables)}: {table_name}"
             )
             try:
@@ -481,28 +478,23 @@ class Database:
                 if len(self.table_statistics) > 0:
                     self.save_to_db(self.table_statistics, "TableStatistics")
             except Exception:
-                print(
+                logging.error(
                     f"          ..... FAILURE DB table statistics for table {table_index} of {len(self.analysis.tables)}: {table_name}"
                 )
 
-    def get_schema_statistics_class(self):
-        import os
-
+    def get_schema_statistics_class(self) -> pd.DataFrame | None:
         schema_table = self.schema + "." + "StatisticsClass"
         query_argument_array = [schema_table]
-        filename = os.path.join(
-            r"data_manager\data",
-            self.server_type,
-            "definitions\\functions",
-            "get_all_records_from_table.sql",
-        )
+        filename = self._sql_script_path("get_all_records_from_table.sql")
         if os.path.isfile(filename):
             df = self.executeScriptsFromFile(filename, query_argument_array)
             return df
         else:
-            print("Not a valid filename")
+            logging.warning("Not a valid filename")
 
-    def get_table_statistics(self, table_name, chosen_columns=None):
+    def get_table_statistics(
+        self, table_name: str, chosen_columns: list[str] | None = None
+    ) -> None:
         column_df = self.get_table_columns(table_name)
         for df_row in range(0, len(column_df)):
             # for df_row in range(0, 1):
@@ -552,8 +544,13 @@ class Database:
                     )
 
     def get_table_timetrace_statistics(
-        self, table_name, start_time, end_time, time_column, chosen_columns=None
-    ):
+        self,
+        table_name: str,
+        start_time: Any,
+        end_time: Any,
+        time_column: str,
+        chosen_columns: list[str] | None = None,
+    ) -> None:
         column_df = self.get_table_columns(table_name)
         for df_row in range(0, len(column_df)):
             # for df_row in range(0, 1):
@@ -604,7 +601,9 @@ class Database:
                         column_statistics_array
                     )
 
-    def get_timeline_statistics(self, cfg, statistics_df_columns):
+    def get_timeline_statistics(
+        self, cfg: dict[str, Any], statistics_df_columns: list[str]
+    ) -> None:
         import datetime
 
         import pandas as pd
@@ -617,7 +616,7 @@ class Database:
             self.schema = cfg["schema"]
             self.StatisticsClass_df = self.get_schema_statistics_class()
             table_name = cfg["sets"][table_index]["table"]
-            print(
+            logging.info(
                 "          ..... DB table statistics for table {} of {}: {}".format(
                     table_index, len(cfg["sets"]), table_name
                 )
@@ -667,43 +666,36 @@ class Database:
                     if len(self.table_statistics) > 0:
                         self.save_to_db(self.table_statistics, "TableStatistics")
                     else:
-                        print(
+                        logging.warning(
                             "          ..... No table statistics for table {} of {}: {}".format(
                                 table_index, len(cfg["sets"]), table_name
                             )
                         )
                 else:
-                    print(
+                    logging.error(
                         "          ..... FAILURE DB table timeline statistics for table {} of {}: {}".format(
                             table_index, len(cfg["sets"]), table_name
                         )
                     )
             except Exception as e:
-                print(f"Error is: {e}")
-                print(
+                logging.error(f"Error is: {e}")
+                logging.error(
                     "          ..... FAILURE DB table timeline statistics for table {} of {}: {}".format(
                         table_index, len(cfg["sets"]), table_name
                     )
                 )
 
-    def get_table_statistics_from_db(self, table_name):
-        import os
-
+    def get_table_statistics_from_db(self, table_name: str) -> pd.DataFrame | None:
         schema_table = self.schema + "." + "TableStatistics"
         query_argument_array = [schema_table, table_name]
-        filename = os.path.join(
-            r"data_manager\data",
-            self.server_type,
-            "definitions\\functions",
-            "get_table_statistics_by_table_name.sql",
-        )
+        filename = self._sql_script_path("get_table_statistics_by_table_name.sql")
         if os.path.isfile(filename):
             df = self.executeScriptsFromFile(filename, query_argument_array)
             return df
         else:
-            print("Not a valid filename")
+            logging.warning("Not a valid filename")
 
-    def save_application_data(self, app_object):
+    def save_application_data(self, app_object: Any) -> None:
         import pandas as pd
 
         save_sets = app_object.cfg.save_data["sets"]
@@ -713,60 +705,52 @@ class Database:
             if df is not None:
                 self.save_to_db(df, cfg=cfg_set)
 
-    def save_to_db(self, df, table_name=None, if_exists="append", index=False, cfg=None):
+    def save_to_db(
+        self,
+        df: pd.DataFrame,
+        table_name: str | None = None,
+        if_exists: str = "append",
+        index: bool = False,
+        cfg: dict[str, Any] | None = None,
+    ) -> None:
         if cfg is None:
             cfg = {}
         schema = getattr(self, "schema", None)
         schema = cfg.get("schema", schema)
         table_name = cfg.get("table_name", table_name)
         if_exists = cfg.get("if_exists", if_exists)
-        index = cfg.get("index", False)
+        index = cfg.get("index", index)
         index_label = cfg.get("index_label", None)
 
-        if self.engine.has_table(table_name):
-            if cfg.__contains__("pre_conditions") and cfg["pre_conditions"]["flag"]:
+        if cfg.__contains__("pre_conditions") and cfg["pre_conditions"]["flag"]:
+            if self._has_table(table_name, schema):
                 for set_index in range(0, len(cfg["pre_conditions"]["sets"])):
                     set_info = cfg["pre_conditions"]["sets"][set_index]
                     query = set_info["sql"]
                     arg_array = set_info["arg_array"]
                     self.executeQueryWithParameters(query=query, arg_array=arg_array)
 
-        chunk = 1000000
-        if len(df.columns) > 0 and len(df) > 0 and len(df) < chunk:
-            df.to_sql(
+        # Only the first chunk may replace (or refuse) an existing table; applying
+        # if_exists to a later chunk would drop the rows already written.
+        for start_index in range(0, len(df), self.SAVE_CHUNK_ROWS):
+            df_chunk = df.iloc[start_index : start_index + self.SAVE_CHUNK_ROWS]
+            df_chunk.to_sql(
                 name=table_name,
                 con=self.engine,
                 schema=schema,
-                if_exists=if_exists,
+                if_exists=if_exists if start_index == 0 else "append",
                 index=index,
                 index_label=index_label,
             )
-        else:
-            import math
 
-            number_of_chunks = math.ceil(len(df) / chunk)
-            for chuck_index in range(0, number_of_chunks):
-                start_index = chuck_index * chunk
-                end_index = (chuck_index + 1) * chunk
-                df_temp = df.iloc[start_index:end_index].copy()
-                if chuck_index == 1:
-                    df_temp.to_sql(
-                        name=table_name,
-                        con=self.engine,
-                        schema=schema,
-                        if_exists=if_exists,
-                        index=index,
-                        index_label=index_label,
-                    )
-                else:
-                    df_temp.to_sql(
-                        name=table_name,
-                        con=self.engine,
-                        schema=schema,
-                        if_exists="append",
-                        index=index,
-                        index_label=index_label,
-                    )
+    # Rows per to_sql call in save_to_db.
+    SAVE_CHUNK_ROWS = 1000000
+
+    def _has_table(self, table_name: str, schema: str | None = None) -> bool:
+        # Engine.has_table was removed in SQLAlchemy 2.0 in favour of inspect().
+        from sqlalchemy import inspect  # type: ignore
+
+        return inspect(self.engine).has_table(table_name, schema=schema)
 
     # A SQL identifier: a leading letter/underscore then letters, digits or
     # underscores, optionally schema-qualified with a single dot. Deliberately
@@ -777,7 +761,7 @@ class Database:
     )
 
     @classmethod
-    def _validate_sql_identifier(cls, identifier, role):
+    def _validate_sql_identifier(cls, identifier: Any, role: Any) -> str:
         if not isinstance(identifier, str) or not cls.SQL_IDENTIFIER_PATTERN.match(
             identifier
         ):
@@ -788,7 +772,9 @@ class Database:
             )
         return identifier
 
-    def build_upsert_statement(self, df, cfg):
+    def build_upsert_statement(
+        self, df: pd.DataFrame, cfg: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Build a parameterised single-row upsert.
 
         Returns ``(statement_text, parameters)``. Values are always bound, never
@@ -852,7 +838,7 @@ class Database:
         return statement, parameters
 
     @staticmethod
-    def _as_bindable(value):
+    def _as_bindable(value: Any) -> Any:
         """Convert a pandas scalar to something the DBAPI can bind.
 
         numpy scalars are not accepted by every driver; ``item()`` unwraps them
@@ -872,7 +858,9 @@ class Database:
             pass
         return value
 
-    def save_1_row_df_to_postgresql_db_using_primary_key(self, df, cfg=None):
+    def save_1_row_df_to_postgresql_db_using_primary_key(
+        self, df: pd.DataFrame, cfg: dict[str, Any] | None = None
+    ) -> None:
         if cfg is None:
             cfg = {"table_name": None, "primary_key": None}
         if len(df) == 0:
@@ -885,35 +873,37 @@ class Database:
         statement, parameters = self.build_upsert_statement(df, cfg)
         self.executeNoDataQuery(statement, params=parameters)
 
-    def get_table_column_statistics(self, table_name, column_name, column_data_type):
-        import os
+    def get_table_columns(self, table_name: str) -> pd.DataFrame | None:
+        """Columns of ``table_name``, with "Column Name" and "Data type" fields."""
+        schema_table = self.schema + "." + table_name
+        filename = self._sql_script_path("table_columns_info.sql")
+        if os.path.isfile(filename):
+            return self.executeScriptsFromFile(filename, [schema_table])
+        logging.warning("Not a valid filename")
+        return None
 
+    def get_table_column_statistics(
+        self, table_name: str, column_name: str, column_data_type: str
+    ) -> pd.DataFrame | None:
         schema_table = self.schema + "." + table_name
         query_argument_array = [column_name, schema_table]
-        filename = os.path.join(
-            r"data_manager\data",
-            self.server_type,
-            "definitions\\functions",
-            "table_statistics.sql",
-        )
+        filename = self._sql_script_path("table_statistics.sql")
         if os.path.isfile(filename):
-            print(f"          ............................ Column : {column_name}")
+            logging.info(f"          ............................ Column : {column_name}")
             df_statistics = self.executeScriptsFromFile(filename, query_argument_array)
             return df_statistics
         else:
-            print("Not a valid filename")
+            logging.warning("Not a valid filename")
 
     def get_table_column_time_traces(
         self,
-        table_name,
-        column_name,
-        column_data_type,
-        start_time,
-        end_time,
-        time_column,
-    ):
-        import os
-
+        table_name: str,
+        column_name: str,
+        column_data_type: str,
+        start_time: Any,
+        end_time: Any,
+        time_column: str,
+    ) -> pd.DataFrame | None:
         schema_table = self.schema + "." + table_name
         query_argument_array = [
             time_column,
@@ -923,25 +913,22 @@ class Database:
             end_time,
         ]
         if start_time is not None and end_time is not None:
-            print(
+            logging.info(
                 f"          .....getting timetrace for Column : {column_name} from {start_time} to {end_time}"
             )
-            filename = os.path.join(
-                r"data_manager\data",
-                self.server_type,
-                "definitions\\functions",
-                "get_column_timetraces.sql",
-            )
+            filename = self._sql_script_path("get_column_timetraces.sql")
             if os.path.isfile(filename):
-                print(f"          ............................ Column : {column_name}")
+                logging.info(f"          ............................ Column : {column_name}")
                 df_timetraces = self.executeScriptsFromFile(
                     filename, query_argument_array
                 )
                 return df_timetraces
             else:
-                print("Not a valid filename")
+                logging.warning("Not a valid filename")
 
-    def executeScriptsFromFile(self, filename, arg_array=None):
+    def executeScriptsFromFile(
+        self, filename: str, arg_array: list[Any] | None = None
+    ) -> pd.DataFrame | None:
         """Execute a SQL script file, substituting positional ``arg_array`` values.
 
         .. warning::
@@ -960,39 +947,8 @@ class Database:
         if arg_array is None:
             arg_array = []
         sqlFile = self.read_from_file(filename)
-        if len(arg_array) == 1:
-            sqlFile = sqlFile.format(arg_array[0])
-        elif len(arg_array) == 2:
-            sqlFile = sqlFile.format(arg_array[0], arg_array[1])
-        elif len(arg_array) == 3:
-            sqlFile = sqlFile.format(arg_array[0], arg_array[1], arg_array[2])
-        elif len(arg_array) == 4:
-            sqlFile = sqlFile.format(
-                arg_array[0], arg_array[1], arg_array[2], arg_array[3]
-            )
-        elif len(arg_array) == 5:
-            sqlFile = sqlFile.format(
-                arg_array[0], arg_array[1], arg_array[2], arg_array[3], arg_array[4]
-            )
-        elif len(arg_array) == 6:
-            sqlFile = sqlFile.format(
-                arg_array[0],
-                arg_array[1],
-                arg_array[2],
-                arg_array[3],
-                arg_array[4],
-                arg_array[5],
-            )
-        elif len(arg_array) == 7:
-            sqlFile = sqlFile.format(
-                arg_array[0],
-                arg_array[1],
-                arg_array[2],
-                arg_array[3],
-                arg_array[4],
-                arg_array[5],
-                arg_array[6],
-            )
+        if len(arg_array) > 0:
+            sqlFile = sqlFile.format(*arg_array)
 
         try:
             logging.debug(f"     .....Executing query: {sqlFile}")
@@ -1001,30 +957,20 @@ class Database:
         except Exception as e:
             logging.error(f"Command skipped: {e}")
 
-    def read_from_file(self, filename):
-        fd = open(filename)
-        sqlFileQuery = fd.read()
-        fd.close()
-        return sqlFileQuery
+    def read_from_file(self, filename: str) -> str:
+        with open(filename, encoding="utf-8") as fd:
+            return fd.read()
 
-    def executeQueryWithParameters(self, query, arg_array=None):
+    def executeQueryWithParameters(
+        self, query: str, arg_array: list[Any] | None = None
+    ) -> pd.DataFrame | None:
         import pandas as pd
 
         if arg_array is None:
             arg_array = []
         sql = query
-        if len(arg_array) == 1:
-            sql = sql.format(arg_array[0])
-        elif len(arg_array) == 2:
-            sql = sql.format(arg_array[0], arg_array[1])
-        elif len(arg_array) == 3:
-            sql = sql.format(arg_array[0], arg_array[1], arg_array[2])
-        elif len(arg_array) == 4:
-            sql = sql.format(arg_array[0], arg_array[1], arg_array[2], arg_array[3])
-        elif len(arg_array) == 5:
-            sql = sql.format(
-                arg_array[0], arg_array[1], arg_array[2], arg_array[3], arg_array[4]
-            )
+        if len(arg_array) > 0:
+            sql = sql.format(*arg_array)
 
         try:
             logging.debug(f"     .....Executing query: {sql}")
@@ -1032,12 +978,17 @@ class Database:
             return df
         except Exception as e:
             # self.conn.execute(query)
-            print("Command skipped: ", e)
+            logging.error(f"Command skipped: {e}")
 
-    def executeNoDataQuery_using_dict(self, query, dict):
+    def executeNoDataQuery_using_dict(self, query: str, dict: dict[str, Any]) -> None:
         pass
 
-    def executeNoDataQuery(self, query, arg_array=None, params=None):
+    def executeNoDataQuery(
+        self,
+        query: str,
+        arg_array: list[Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> None:
         """Execute a statement that returns no rows.
 
         ``params`` carries bound parameters, which is how callers should pass
@@ -1048,18 +999,9 @@ class Database:
         if arg_array is None:
             arg_array = []
         sql = query
-        if len(arg_array) == 1:
-            sql = sql.format(arg_array[0])
-        elif len(arg_array) == 2:
-            sql = sql.format(arg_array[0], arg_array[1])
-        elif len(arg_array) == 3:
-            sql = sql.format(arg_array[0], arg_array[1], arg_array[2])
-        elif len(arg_array) == 4:
-            sql = sql.format(arg_array[0], arg_array[1], arg_array[2], arg_array[3])
-        elif len(arg_array) == 5:
-            sql = sql.format(
-                arg_array[0], arg_array[1], arg_array[2], arg_array[3], arg_array[4]
-            )
+        if len(arg_array) > 0:
+            sql = sql.format(*arg_array)
+
         try:
             # Log only the leading verb, never the statement body: the previous
             # print echoed every interpolated data value into stdout/logs
@@ -1071,15 +1013,17 @@ class Database:
             from sqlalchemy.orm import scoped_session, sessionmaker  # type: ignore
 
             Session = scoped_session(sessionmaker(bind=self.engine))
-            s = Session()
-            s.execute(text(sql), params or {})
-            s.commit()
+            try:
+                s = Session()
+                s.execute(text(sql), params or {})
+                s.commit()
+            finally:
+                # Returns the connection to the pool, also after a failure.
+                Session.remove()
         except Exception as e:
-            print("Command skipped: ", e)
+            logging.error(f"Command skipped: {e}")
 
-    def get_input_data_from_db(self, cfg_input):
-        import logging
-
+    def get_input_data_from_db(self, cfg_input: dict[str, Any]) -> None:
         for set_index in range(0, len(cfg_input["sets"])):
             set_info = cfg_input["sets"][set_index]
             logging.info("Preparing input data for: '{}'".format(set_info["label"]))
@@ -1090,15 +1034,8 @@ class Database:
                 if set_info["column_name"] is None:
                     df = df
             else:
-                import os
-
                 if set_info["query"].__contains__("filename"):
-                    filename = os.path.join(
-                        r"data_manager\data",
-                        self.server_type,
-                        "definitions\\functions",
-                        set_info["query"]["filename"],
-                    )
+                    filename = self._sql_script_path(set_info["query"]["filename"])
                     query_argument_array = set_info["query"]["arguments"]
                     df = self.executeScriptsFromFile(filename, query_argument_array)
                 elif set_info["query"].__contains__("sql"):
@@ -1117,24 +1054,19 @@ class Database:
                 "Preparing input data for: '{}'  ... COMPLETE".format(set_info["label"])
             )
 
-    def get_input_data_set(self, table_name):
-        import os
-
+    def get_input_data_set(self, table_name: str) -> pd.DataFrame | None:
         schema_table = self.schema + "." + table_name
         query_argument_array = [schema_table]
-        filename = os.path.join(
-            r"data_manager\data",
-            self.server_type,
-            "definitions\\functions",
-            "get_all_records_from_table.sql",
-        )
+        filename = self._sql_script_path("get_all_records_from_table.sql")
         if os.path.isfile(filename):
             df = self.executeScriptsFromFile(filename, query_argument_array)
             return df
         else:
-            print("Not a valid filename")
+            logging.warning("Not a valid filename")
 
-    def perform_extreme_event_analysis(self, cfg_extreme_events):
+    def perform_extreme_event_analysis(
+        self, cfg_extreme_events: dict[str, Any]
+    ) -> list[pd.DataFrame]:
         result_df_array = []
         for set_index in range(0, len(cfg_extreme_events["sets"])):
             cfg_setting = cfg_extreme_events["sets"][set_index]
@@ -1190,14 +1122,16 @@ class Database:
 
         return result_df_array
 
-    def prepare_input_statistics(self, data_set_cfg):
+    def prepare_input_statistics(self, data_set_cfg: dict[str, Any]) -> pd.DataFrame:
         df = getattr(self, data_set_cfg["df"])
         table_name = data_set_cfg["table_name"]
         temp_df = df[(df.TableName == table_name) & (df.StatisticsClassId == 2)].copy()
         statistics_df = self.format_table_statistics_df(temp_df, data_set_cfg)
         return statistics_df
 
-    def format_table_statistics_df(self, temp_df, data_set_cfg):
+    def format_table_statistics_df(
+        self, temp_df: pd.DataFrame, data_set_cfg: dict[str, Any]
+    ) -> pd.DataFrame:
         import pandas as pd
 
         if data_set_cfg.__contains__("x") and data_set_cfg.__contains__("y"):
@@ -1213,7 +1147,7 @@ class Database:
         for column_index in range(0, len(statistics_df_column_array)):
             column_name = statistics_df_column_array[column_index]
             if column_name == "StartTime":
-                import dateutil
+                import dateutil.parser
 
                 column_df = temp_df[
                     temp_df.ColumnName == statistics_df_column_array[1]
@@ -1237,7 +1171,9 @@ class Database:
 
         return statistics_df
 
-    def format_table_statistics_df_for_extreme_events(self, cfg_setting, temp_df):
+    def format_table_statistics_df_for_extreme_events(
+        self, cfg_setting: dict[str, Any], temp_df: pd.DataFrame
+    ) -> pd.DataFrame:
         import pandas as pd
 
         statistics_df_column_array = [
@@ -1249,7 +1185,7 @@ class Database:
         for column_index in range(0, len(statistics_df_column_array)):
             column_name = statistics_df_column_array[column_index]
             if column_name in ["StartTime", "EndTime"]:
-                import dateutil
+                import dateutil.parser
 
                 column_df = temp_df[
                     temp_df.ColumnName == statistics_df_column_array[2]
@@ -1272,8 +1208,11 @@ class Database:
         return statistics_df
 
     def get_create_table_sql_code_from_df(
-        self, df, table_name="table_name", file_name="results/filename.txt"
-    ):
+        self,
+        df: pd.DataFrame,
+        table_name: str = "table_name",
+        file_name: str = "results/filename.txt",
+    ) -> str:
         from assetutilities.common.data import SaveData
 
         save_data = SaveData()

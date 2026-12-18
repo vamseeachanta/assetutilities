@@ -46,6 +46,8 @@ Design invariants (from the approved+remediated #3430 plan):
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
+from typing import Any
 import re
 
 from assetutilities.workflow_api import artifact, identity
@@ -118,7 +120,7 @@ class InputError(ValueError):
 class AdmissionError(InputError):
     """Raised (fail-closed) when an input is not admissible. Carries ``reason``."""
 
-    def __init__(self, reason: str, message: str | None = None):
+    def __init__(self, reason: str, message: str | None = None) -> None:
         self.reason = reason
         super().__init__(message or f"input rejected: {reason}")
 
@@ -127,7 +129,7 @@ class AdmissionError(InputError):
 # kind classification (closed enum)
 # ---------------------------------------------------------------------------
 
-def classify_kind(kind) -> str:
+def classify_kind(kind: Any) -> str:
     """Return the canonical input kind, mapping ``api`` -> ``dataset_snapshot``.
 
     Raises :class:`InputError` for any kind outside the six closed kinds.
@@ -146,24 +148,24 @@ def classify_kind(kind) -> str:
 
 def make_input(
     *,
-    kind,
-    role,
-    schema_version,
-    required_for_replay=True,
-    canonical_repr=None,
-    content_digest=None,
-    replay_location=None,
-    redistribution_rights=None,
-    redistribution_evidence=None,
-    residency="public",
-    transformation_id="identity",
+    kind: Any,
+    role: Any,
+    schema_version: Any,
+    required_for_replay: bool = True,
+    canonical_repr: Any = None,
+    content_digest: Any = None,
+    replay_location: Any = None,
+    redistribution_rights: Any = None,
+    redistribution_evidence: Any = None,
+    residency: str = "public",
+    transformation_id: str = "identity",
     # dataset/snapshot provenance:
-    source_authority=None,
-    public_locator=None,
-    data_as_of=None,
-    retrieval_time=None,
-    selection=None,
-    snapshot_identity=None,
+    source_authority: Any = None,
+    public_locator: Any = None,
+    data_as_of: Any = None,
+    retrieval_time: Any = None,
+    selection: Any = None,
+    snapshot_identity: Any = None,
 ) -> dict:
     """Build an Input record (classifying ``kind``); admission is applied lazily.
 
@@ -203,7 +205,7 @@ def make_input(
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 
 
-def _is_abs_local_path(value) -> bool:
+def _is_abs_local_path(value: Any) -> bool:
     """True if ``value`` is (or embeds) an absolute local / home / UNC path.
 
     A proper remote URL (``https://``, ``s3://``, ``hf://`` ...) is NOT a leak; a
@@ -225,7 +227,7 @@ def _is_abs_local_path(value) -> bool:
     return False
 
 
-def _iter_strings(value):
+def _iter_strings(value: Any) -> Iterator[str]:
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
@@ -236,7 +238,7 @@ def _iter_strings(value):
             yield from _iter_strings(v)
 
 
-def _has_path_leak(rec) -> bool:
+def _has_path_leak(rec: dict[str, Any]) -> bool:
     for field in ("public_locator", "canonical_repr", "selection",
                   "source_authority", "replay_location"):
         for text in _iter_strings(rec.get(field)):
@@ -249,13 +251,13 @@ def _has_path_leak(rec) -> bool:
 # snapshot / materialization predicates
 # ---------------------------------------------------------------------------
 
-def _locator_uri(locator):
+def _locator_uri(locator: Any) -> Any:
     if isinstance(locator, dict):
         return locator.get("uri")
     return locator
 
 
-def _locator_versioned(locator) -> bool:
+def _locator_versioned(locator: Any) -> bool:
     """A public locator is versioned/immutable when it pins a version or digest."""
     if isinstance(locator, dict):
         return bool(locator.get("version") or locator.get("immutable_digest"))
@@ -264,12 +266,12 @@ def _locator_versioned(locator) -> bool:
     return False
 
 
-def _snapshot_pinned(rec) -> bool:
+def _snapshot_pinned(rec: dict[str, Any]) -> bool:
     """OPERATIVE pinned-snapshot predicate: byte snapshot identity AND versioned locator."""
     return bool(rec.get("snapshot_identity")) and _locator_versioned(rec.get("public_locator"))
 
 
-def _content_hash(rec):
+def _content_hash(rec: dict[str, Any]) -> Any:
     """The record's content hash: content_digest, embedded-repr digest, or snapshot id.
 
     An artifact ``content_digest`` (via #3429) or an embedded ``canonical_repr``
@@ -286,7 +288,7 @@ def _content_hash(rec):
     return None
 
 
-def _materialized(rec) -> bool:
+def _materialized(rec: dict[str, Any]) -> bool:
     """Replay bytes are materialized (content-addressed HF object or embedded repr)."""
     return bool(rec.get("content_digest")) or rec.get("canonical_repr") is not None
 
@@ -295,7 +297,7 @@ def _materialized(rec) -> bool:
 # fail-closed admission
 # ---------------------------------------------------------------------------
 
-def admission_reason(rec) -> str | None:
+def admission_reason(rec: dict[str, Any]) -> str | None:
     """Return the FIRST contract ``rejection_reason`` for ``rec``, or ``None`` if admissible.
 
     Fail-closed: order is deterministic so each rejection has a single stable reason.
@@ -336,7 +338,7 @@ def admission_reason(rec) -> str | None:
     return None
 
 
-def admit(rec) -> dict:
+def admit(rec: dict[str, Any]) -> dict:
     """Return ``rec`` if admissible, else raise :class:`AdmissionError` (fail-closed)."""
     reason = admission_reason(rec)
     if reason is not None:
@@ -348,12 +350,12 @@ def admit(rec) -> dict:
 # snapshot identity + record/set identity (minted THROUGH the identity module)
 # ---------------------------------------------------------------------------
 
-def snapshot_identity_subset(rec) -> dict:
+def snapshot_identity_subset(rec: dict[str, Any]) -> dict:
     """The identity-bearing snapshot subset (EXCLUDES retrieval_time + evidence)."""
     return {field: rec.get(field) for field in SNAPSHOT_IDENTITY_FIELDS}
 
 
-def _source_snapshot_token(rec) -> str:
+def _source_snapshot_token(rec: dict[str, Any]) -> str:
     """The ``source_snapshot`` identity component for a record.
 
     For snapshot kinds this is the domain-separated digest of the identity-bearing
@@ -365,7 +367,7 @@ def _source_snapshot_token(rec) -> str:
     return _content_hash(rec)
 
 
-def _record_components(rec) -> dict:
+def _record_components(rec: dict[str, Any]) -> dict:
     """Map an admitted record onto identity's seven ``input_record_id`` components."""
     return {
         "role": rec["role"],
@@ -378,13 +380,13 @@ def _record_components(rec) -> dict:
     }
 
 
-def input_record_id(rec) -> str:
+def input_record_id(rec: dict[str, Any]) -> str:
     """Admit ``rec`` then mint its ``input_record_id`` via :func:`identity.input_record_id`."""
     admit(rec)
     return identity.input_record_id(_record_components(rec))
 
 
-def canonical_input_set_digest(records) -> str:
+def canonical_input_set_digest(records: Iterable[dict[str, Any]]) -> str:
     """Admit every record and mint the ``input_set_id`` over ``(role, input_record_id)``.
 
     Delegates to :func:`identity.input_set_id`, which sorts pairs so the set identity
@@ -398,7 +400,9 @@ def canonical_input_set_digest(records) -> str:
 # parameter_set vs execution_parameters (cross-plan with #3428)
 # ---------------------------------------------------------------------------
 
-def check_no_parameter_double_count(parameter_set_records, execution_parameters) -> bool:
+def check_no_parameter_double_count(
+    parameter_set_records: Iterable[dict[str, Any]], execution_parameters: Any
+) -> bool:
     """Assert no key is BOTH a parameter_set input and an execution_parameter.
 
     ``parameter_set`` inputs are replay DATA (they flow through the input-set digest);

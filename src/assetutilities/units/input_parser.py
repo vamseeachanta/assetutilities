@@ -92,7 +92,8 @@ def parse_config_value(
     -------
     TrackedQuantity or the raw value if no unit can be determined.
     """
-    if not isinstance(value, (int, float)):
+    # bool is an int subclass, but a flag is never a physical magnitude.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
 
     if explicit_unit is not None:

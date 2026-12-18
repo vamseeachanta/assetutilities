@@ -1,4 +1,7 @@
 # Standard library imports
+from __future__ import annotations
+
+from typing import Any
 import os
 
 # Third party imports
@@ -16,10 +19,10 @@ class DataManagement:
     def __init__(self) -> None:
         pass
 
-    def router(self, cfg):
+    def router(self, cfg: dict[str, Any]) -> None:
         pass
 
-    def get_df_data(self, cfg):
+    def get_df_data(self, cfg: dict[str, Any]) -> list[dict[str, pd.DataFrame]]:
         if cfg["data"]["type"] == "file_management":
             file_list = cfg["file_management"]["input_files"]["csv"].copy()
             cfg["data"]["groups"] = [{"file_name": file} for file in file_list]
@@ -28,7 +31,7 @@ class DataManagement:
 
         return df_array
 
-    def get_df_array_from_cfg(self, cfg):
+    def get_df_array_from_cfg(self, cfg: dict[str, Any]) -> list[dict[str, pd.DataFrame]]:
         df_array = []
         for group_cfg in cfg["data"]["groups"]:
             analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
@@ -47,13 +50,13 @@ class DataManagement:
 
         return df_array
 
-    def get_filtered_df(self, data_set_cfg, df):
+    def get_filtered_df(self, data_set_cfg: dict[str, Any], df: pd.DataFrame) -> pd.DataFrame:
         df = df.copy()
         if data_set_cfg.__contains__("filter"):
             df = read_data.df_filter_by_column_values(data_set_cfg.copy(), df)
         return df.copy()
 
-    def get_transformed_df(self, data_set_cfg, df):
+    def get_transformed_df(self, data_set_cfg: dict[str, Any], df: pd.DataFrame) -> pd.DataFrame:
         df = df.copy()
         if data_set_cfg.__contains__("transform"):
             df = trans.get_transformed_df(data_set_cfg["transform"].copy(), df)

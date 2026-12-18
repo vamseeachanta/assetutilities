@@ -3,16 +3,23 @@ Path resolution utility for consistent handling of relative paths.
 Ensures all relative paths are resolved from config directory when available.
 """
 
+from __future__ import annotations
+
 import os
+from collections.abc import MutableMapping
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 
 class PathResolver:
     """Utility class for consistent path resolution across digitalmodel and assetutilities."""
     
     @staticmethod
-    def resolve_path(path: Union[str, Path], cfg: dict = None, fallback_dir: str = None) -> str:
+    def resolve_path(
+        path: Union[str, Path],
+        cfg: Optional[MutableMapping[str, Any]] = None,
+        fallback_dir: Optional[str] = None,
+    ) -> str:
         """
         Resolve a path consistently, preferring config directory over current directory.
         
@@ -56,9 +63,12 @@ class PathResolver:
         return str(resolved)
     
     @staticmethod
-    def resolve_output_directory(cfg: dict, primary_key: str = "output_directory", 
-                                secondary_key: str = "plot_directory",
-                                fallback: str = "output") -> str:
+    def resolve_output_directory(
+        cfg: MutableMapping[str, Any],
+        primary_key: str = "output_directory",
+        secondary_key: str = "plot_directory",
+        fallback: str = "output",
+    ) -> str:
         """
         Resolve output directory from config with fallback options.
         
@@ -72,7 +82,8 @@ class PathResolver:
             Resolved absolute path
         """
         # Check visualization section first
-        viz_cfg = cfg.get("visualization", {})
+        # ``visualization:`` with no body loads as None, hence ``or {}``.
+        viz_cfg = cfg.get("visualization") or {}
         output_dir = viz_cfg.get(primary_key)
         
         if not output_dir:
@@ -80,15 +91,16 @@ class PathResolver:
             
         # Check file_management section
         if not output_dir:
-            fm_cfg = cfg.get("file_management", {})
+            fm_cfg = cfg.get("file_management") or {}
             output_dir = fm_cfg.get(primary_key)
             
         # Check Analysis section for result folders
         if not output_dir:
             analysis_cfg = cfg.get("Analysis", {})
             if isinstance(analysis_cfg, dict):
-                output_dir = analysis_cfg.get("result_plot_folder", 
-                            analysis_cfg.get("result_folder", fallback))
+                output_dir = analysis_cfg.get("result_plot_folder") or analysis_cfg.get(
+                    "result_folder"
+                )
         
         # Use fallback if still not found
         if not output_dir:
@@ -98,7 +110,9 @@ class PathResolver:
         return PathResolver.resolve_path(output_dir, cfg)
     
     @staticmethod
-    def ensure_config_tracking(cfg: dict, config_file_path: str = None) -> dict:
+    def ensure_config_tracking(
+        cfg: MutableMapping[str, Any], config_file_path: Optional[str] = None
+    ) -> MutableMapping[str, Any]:
         """
         Ensure config dictionary has path tracking information.
         

@@ -19,13 +19,12 @@ class FromString:
             return float(frac_str)
         except ValueError:
             num, denom = frac_str.split("/")
-            try:
-                leading, num = num.split(" ")
-                whole = float(leading)
-            except ValueError:
-                whole = 0
-            frac = float(num) / float(denom)
-            return whole - frac if whole < 0 else whole + frac
+            leading, _, numerator = num.strip().rpartition(" ")
+            leading = leading.strip()
+            whole = float(leading) if leading else 0.0
+            frac = float(numerator) / float(denom)
+            # Test the text, not the value: "-0 1/2" is -0.5 but -0.0 < 0 is False.
+            return whole - frac if leading.startswith("-") else whole + frac
 
     def remove_strings(self, text: Optional[str], string_array: list[str]) -> Optional[str]:
         for string_index in range(0, len(string_array)):

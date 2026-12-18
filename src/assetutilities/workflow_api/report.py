@@ -24,6 +24,8 @@ Stdlib-only (``html``, ``re``) plus :mod:`output_contract` for its error type.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
 import html
 import re
 
@@ -41,7 +43,7 @@ MANDATORY_SECTIONS = ("inputs", "outputs")
 _EXACT_REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
-def is_exact_revision(revision) -> bool:
+def is_exact_revision(revision: Any) -> bool:
     """True iff ``revision`` is an exact (full 40-hex) commit sha.
 
     A moving ref -- ``main``, ``HEAD``, ``refs/heads/*``, a tag like ``v1.0.0``, or a
@@ -50,7 +52,7 @@ def is_exact_revision(revision) -> bool:
     return isinstance(revision, str) and bool(_EXACT_REVISION_RE.match(revision))
 
 
-def eligible_run_ids(ledger) -> set:
+def eligible_run_ids(ledger: Iterable[dict[str, Any]] | None) -> set:
     """Return the set of published run_ids from a source-repo ``publications.jsonl``.
 
     ``ledger`` is a list of entries (dicts). An entry makes its run eligible when it
@@ -69,12 +71,12 @@ def eligible_run_ids(ledger) -> set:
     return published
 
 
-def _esc(value) -> str:
+def _esc(value: Any) -> str:
     """HTML-escape any interpolated value (never trust caller-supplied text)."""
     return html.escape("" if value is None else str(value), quote=True)
 
 
-def _render_kv_section(title, items) -> str:
+def _render_kv_section(title: str, items: Any) -> str:
     rows = []
     for item in items or ():
         name = _esc(item.get("name") if isinstance(item, dict) else item)
@@ -84,7 +86,7 @@ def _render_kv_section(title, items) -> str:
     return f"<section class='{_esc(title.lower())}'><h4>{_esc(title)}</h4><ul>{body}</ul></section>"
 
 
-def _render_optional_sections(optional) -> str:
+def _render_optional_sections(optional: dict[str, Any] | None) -> str:
     """Render ONLY the optional sections a run actually declares (non-empty)."""
     if not optional:
         return ""
@@ -99,7 +101,7 @@ def _render_optional_sections(optional) -> str:
     return "\n".join(parts)
 
 
-def _render_run(run, *, pinned, latest) -> str:
+def _render_run(run: dict[str, Any], *, pinned: bool, latest: bool) -> str:
     run_id = _esc(run.get("run_id"))
     status = run.get("status")
     revision = run.get("hf_revision")
@@ -133,7 +135,14 @@ def _render_run(run, *, pinned, latest) -> str:
     )
 
 
-def render_report(*, algorithm, runs, ledger, pinned=False, title=None) -> str:
+def render_report(
+    *,
+    algorithm: str,
+    runs: Iterable[dict[str, Any]] | None,
+    ledger: Iterable[dict[str, Any]] | None,
+    pinned: bool = False,
+    title: str | None = None,
+) -> str:
     """Render the rolling HTML report for one algorithm.
 
     ``runs`` is ordered latest-first. Only runs published in the source-repo

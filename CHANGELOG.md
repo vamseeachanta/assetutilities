@@ -11,6 +11,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Bug fixes found by new tests of the most-used modules
+
+Behaviour changes callers may notice:
+
+- `units.UnitSystemPolicy(strict=True)` always raises on a wrong unit, as documented;
+  before, it converted silently unless `auto_convert=False` was also given. With both
+  switches off the value is returned unchanged and a warning is logged.
+- `common.database.get_db_connection` and `set_up_db_connection` report `False` when a
+  PostgreSQL, SQL Server or MongoDB connection fails; before, they reported success.
+  Driver errors are redacted before logging. Messages go to `logging`, not stdout.
+- `common.database.save_to_db` keeps every row when a frame needs several chunks and
+  `if_exists="replace"`; before, the second chunk dropped the first million rows. It
+  also honours `index=True` and works with SQLAlchemy 2.
+- `SaveData.df_to_sheet_in_existing_workbook` writes to `saved_file_name` when that
+  differs from `template_file_name`, and leaves the template unchanged.
+- A new relative `file_management.output_directory` is created under the analysis root,
+  not in the working directory.
+- Plot settings of one group no longer leak into the following groups when
+  `master_settings` is used.
+- `file_management` filters accept a plain string; `contains: abc` used to match any
+  file name holding the letters a, b and c.
+- `ReadData` honours `lines_from_end`, and its keyword search works with `.xlsx` files.
+- `UnitFormatter.format_quantity(precision=...)` is applied and arrays can be formatted.
+- `workflow_api` failure signatures are the same for Windows and POSIX stack frames, so
+  signatures recorded on Windows before this change differ from new ones.
+
+Calls that always failed and now work: `ReadFromCSV.to_df`, the `NonAlias`, `ruamel` and
+`round_trip_dump` styles of `SaveData.saveDataYaml`, `DataFrame_To_xlsx_xlsxwriter`,
+`DataFrame_To_xlsx_openpyxl`, `get_colors("multi")`, `Database.get_table_columns`,
+comparing YAML files that differ only by added or removed keys, and `unit_checked` on
+functions with `*args` or `**kwargs`.
+
+Type hints now cover the public functions of `common` (configuration, YAML, readers,
+writers, database, paths), `units`, `modules.zip_utilities` and `workflow_api`.
+
 ### Constants and calculations — steel-grade data removed (#225)
 
 assetutilities is generic and no longer ships SMYS/SMTS or steel-grade tables;

@@ -5,8 +5,6 @@ import os
 import pathlib
 from typing import Any
 
-from assetutilities.common.path_resolver import PathResolver
-
 from assetutilities.common.utilities import is_dir_valid_func
 
 
@@ -84,6 +82,12 @@ class FileManagement:
         # value from a copy. The previous `filtered_files.remove(file)` removed
         # the first element equal to `file`, so duplicate entries (possible from
         # glob) dropped the wrong item (review 2026-05-23).
+        def as_list(filter_key: str) -> list[str]:
+            # ``contains: abc`` in YAML is a string; iterating it would test each
+            # character separately and match any anagram.
+            filter_value = cfg_filter[filter_key]
+            return [filter_value] if isinstance(filter_value, str) else filter_value
+
         filtered_files = []
         for file in files:
             file_path = pathlib.Path(file)
@@ -93,13 +97,13 @@ class FileManagement:
             # 1. CONTAINS (must include ALL specified substrings)
             if apply_filter("contains"):
                 conditions.append(
-                    all(item in file_stem for item in cfg_filter["contains"])
+                    all(item in file_stem for item in as_list("contains"))
                 )
 
             # 2. NOT_CONTAINS (must exclude ALL specified substrings)
             if apply_filter("not_contains"):
                 conditions.append(
-                    all(item not in file_stem for item in cfg_filter["not_contains"])
+                    all(item not in file_stem for item in as_list("not_contains"))
                 )
 
             # 3. FILE SIZE (min/max KB check)
@@ -186,12 +190,15 @@ class FileManagement:
 
         # Create user-provided-directory if not exists
         if not dir_is_valid:
-            file_management_output_directory = pathlib.Path(
-                file_management_output_directory
+            # Relative directories belong to the analysis root (where
+            # configure_result_folder also puts them), not to the caller's cwd.
+            # Joining keeps an absolute directory unchanged.
+            analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
+            file_management_output_directory = (
+                pathlib.Path(analysis_root_folder) / file_management_output_directory
             )
             file_management_output_directory.mkdir(parents=True, exist_ok=True)
 
-            analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
             dir_is_valid, file_management_output_directory = is_dir_valid_func(
                 file_management_output_directory, analysis_root_folder
             )

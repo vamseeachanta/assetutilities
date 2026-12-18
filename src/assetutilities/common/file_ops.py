@@ -2,6 +2,7 @@
 # ABOUTME: Extracted from common/data.py CopyAndPasteFiles and TransferDataFromExcelToWord classes.
 from __future__ import annotations
 
+import os
 from typing import Any, Optional
 
 
@@ -12,10 +13,10 @@ class TransferDataFromExcelToWord:
     def transfer_table_from_excel_to_word(self, cfg: Optional[dict[str, Any]] = None) -> None:
         if cfg is None:
             cfg = {
-                "excel_file": "K:\\0173 KM Extreme\\SLWR\\Fatigue\\Test.xlsx",
+                "excel_file": "Test.xlsx",
                 "sheet_name": "Sheet1",
                 "table_name": "Table1",
-                "word_file": "K:\\0173 KM Extreme\\SLWR\\Fatigue\\Test.docx",
+                "word_file": "Test.docx",
                 "word_table_name": "Table1",
             }
         # TODO implement this function
@@ -38,13 +39,18 @@ class CopyAndPasteFiles:
         """
         cfg = {
             'source_dir': '.\\Desktop\\Test\\',
-            'destination_dirs': '.\\Desktop\\Test2\\',
-            'file_names': ['test1.txt', 'test2.txt']
+            'destination_dirs': ['.\\Desktop\\Test2\\'],
+            'files': ['test1.txt', 'test2.txt']
         }
         """
         import shutil
 
-        file_names = cfg["files"]
-        for file_name in file_names:
-            for destination_dir in cfg["destination_dirs"]:
-                shutil.copy(cfg["source_dir"] + file_name, destination_dir + file_name)
+        destination_dirs = cfg["destination_dirs"]
+        if isinstance(destination_dirs, str):
+            destination_dirs = [destination_dirs]
+        for file_name in cfg["files"]:
+            for destination_dir in destination_dirs:
+                shutil.copy(
+                    os.path.join(cfg["source_dir"], file_name),
+                    os.path.join(destination_dir, file_name),
+                )

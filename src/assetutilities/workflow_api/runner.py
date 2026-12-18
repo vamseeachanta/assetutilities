@@ -15,6 +15,7 @@ This module owns ZERO engine/ApplicationManager edits; it only calls the embed p
 
 from __future__ import annotations
 
+from typing import Any
 import copy
 import hashlib
 import os
@@ -109,7 +110,9 @@ class ResultLocator:
         return cls()
 
 
-def extract_result(cfg_base: dict, locator: ResultLocator, root_folder: str):
+def extract_result(
+    cfg_base: dict, locator: ResultLocator, root_folder: str
+) -> tuple[dict[str, Any], list[str]]:
     """Return ``(payload, warnings)`` for an embed run.
 
     For ``kind: files`` the ACTUALLY emitted files are discovered recursively in
@@ -200,7 +203,7 @@ def build_cfg(row: dict, params: dict | None) -> dict:
     return cfg
 
 
-def _run_once(cfg: dict, locator: ResultLocator):
+def _run_once(cfg: dict, locator: ResultLocator) -> tuple[dict[str, Any], list[str], str]:
     """One side-effect-free embed run. Returns ``(payload, warnings, result_hash)``."""
     # Imported here to keep the (~30s cold) engine import off module load.
     from assetutilities.engine import engine

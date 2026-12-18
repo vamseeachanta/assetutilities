@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping, MutableMapping
 from typing import Any
 
@@ -9,6 +10,15 @@ class AttributeDict(dict):  # type: ignore[type-arg]
         super().__init__(*args, **kwargs)
         self.__dict__ = self
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> AttributeDict:
+        # The default protocol copies __dict__ (which is self) separately, so the
+        # result lost attribute access. Register first to support cycles.
+        result = type(self)()
+        memo[id(self)] = result
+        for key, value in self.items():
+            result[copy.deepcopy(key, memo)] = copy.deepcopy(value, memo)
+        return result
+
 
 def update_deep_dictionary(
     d: MutableMapping[str, Any], u: Mapping[str, Any]
@@ -17,8 +27,10 @@ def update_deep_dictionary(
     for k, v in u.items():
         # this condition handles the problem
         if not isinstance(d, Mapping):
-            d = u
-        elif isinstance(v, Mapping):
+            # Start a fresh mapping: returning ``u`` itself would let a later
+            # merge write into the caller's update values.
+            d = {}
+        if isinstance(v, Mapping):
             r = update_deep_dictionary(d.get(k, {}), v)
             d[k] = r
         else:

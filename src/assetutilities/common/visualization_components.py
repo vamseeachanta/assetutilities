@@ -1,6 +1,9 @@
 # Standard library imports
+from __future__ import annotations
+
 import copy
 import logging
+from typing import Any
 
 # Reader imports
 from assetutilities.common.update_deep import update_deep_dictionary
@@ -9,10 +12,10 @@ from assetutilities.common.visualization.visualization_xy import VisualizationXY
 
 
 class VisualizationComponents:
-    def __init__(self, cfg=None):
+    def __init__(self, cfg: Any = None) -> None:
         self.cfg = cfg
 
-    def visualization_router(self, cfg):
+    def visualization_router(self, cfg: Any) -> None:
         logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
         logging.getLogger("PIL").setLevel(logging.WARNING)
         # logging.getLogger('matplotlib.font_manager').disabled = True
@@ -39,14 +42,17 @@ class VisualizationComponents:
 
         logging.info("Starting visualization application ...")
 
-    def get_cfg_with_master_data(self, cfg):
+    def get_cfg_with_master_data(self, cfg: Any) -> Any:
         if "master_settings" in cfg:
-            master_settings = cfg["master_settings"].copy()
+            master_groups = cfg["master_settings"]["groups"]
             data_settings = cfg["data"]
 
             for group_index in range(0, len(data_settings["groups"])):
-                group = data_settings["groups"][group_index].copy()
-                group = update_deep_dictionary(master_settings["groups"], group)
-                data_settings["groups"][group_index] = copy.deepcopy(group)
+                group = data_settings["groups"][group_index]
+                # Merge into a fresh copy of the master settings each time, so one
+                # group's own settings (label, color, ...) never reach the next.
+                data_settings["groups"][group_index] = update_deep_dictionary(
+                    copy.deepcopy(master_groups), copy.deepcopy(group)
+                )
 
         return cfg
