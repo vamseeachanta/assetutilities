@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Pipeline screening functions
+
+- The burst, containment, combined-loading and buckle-arrest functions of `pipeline_dnv`
+  raise `ValueError` for a zero, negative or non-finite diameter, wall, strength or factor.
+  Before, a zero wall gave a combined utilization of 0, which reads as a pass.
+- Their documentation says that they are simplified and do not reproduce the standard. The
+  calculated values are unchanged.
+
 ### Bug fixes found by new tests of the most-used modules
 
 Behaviour changes callers may notice:
