@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Plots from YAML, and HTML plots that work offline
+
+- New registered workflow `yaml_to_plot`: plots arrays read from a YAML file and can add the
+  input and version to the page (`plot_yml_data.report.provenance`).
+- Plotly pages from the XY plots and the validation report embed the Plotly library instead of
+  loading it from the internet. Each page grows by 3 to 4 MB.
+
 ### Bug fixes found by new tests of the most-used modules
 
 Behaviour changes callers may notice:

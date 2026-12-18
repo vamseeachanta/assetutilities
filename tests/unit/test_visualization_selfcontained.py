@@ -51,7 +51,7 @@ def test_xy_writer_embeds_plotly(tmp_path):
         "Analysis": {"result_folder": str(tmp_path)},
     }
     VisualizationXY().save_xy_plot_and_close_plotly(go.Figure(), cfg)
-    assert_self_contained((tmp_path / "Plot/guard.html").read_text())
+    assert_self_contained((tmp_path / "Plot/guard.html").read_text(encoding="utf-8"))
 
 
 def test_validation_writer_embeds_plotly(tmp_path):
@@ -59,7 +59,7 @@ def test_validation_writer_embeds_plotly(tmp_path):
     result = validator.validate_dataframe(pd.DataFrame({"x": []}))
     path = tmp_path / "validation.html"
     validator.generate_interactive_report(result, path)
-    assert_self_contained(path.read_text())
+    assert_self_contained(path.read_text(encoding="utf-8"))
 
 
 def test_source_and_standards_do_not_request_cdn():
@@ -69,29 +69,29 @@ def test_source_and_standards_do_not_request_cdn():
         assert "include_plotlyjs='cdn'" not in text, path
     assert (
         "include_plotlyjs='cdn'"
-        not in (ROOT / "docs/HTML_REPORTING_STANDARDS.md").read_text()
+        not in (ROOT / "docs/HTML_REPORTING_STANDARDS.md").read_text(encoding="utf-8")
     )
 
 
 @pytest.fixture
 def report(tmp_path):
     html = tmp_path / "plot.html"
-    html.write_text("<html><body>plot</body></html>")
+    html.write_text("<html><body>plot</body></html>", encoding="utf-8")
     cfg = {"Analysis": {"CustomInputFile": str(EXAMPLE / "input.yml")}}
     return cfg, html
 
 
 def test_provenance_uses_original_yaml_and_escapes_echo(report, tmp_path):
     cfg, path = report
-    original = (EXAMPLE / "input.yml").read_text()
+    original = (EXAMPLE / "input.yml").read_text(encoding="utf-8")
     original += '\n# <script>alert("example")</script>\n'
     input_path = tmp_path / "input.yml"
-    input_path.write_text(original)
+    input_path.write_text(original, encoding="utf-8")
     cfg["Analysis"]["CustomInputFile"] = str(input_path)
     # Extraction has overwritten the live key chains with the raw arrays.
     cfg["data"] = {"groups_key_chain": [{"x": [[0, 1, 2]], "y": [[1, 3, 5]]}]}
     WorkingWithYAML()._append_plot_provenance(cfg, path)
-    html = path.read_text()
+    html = path.read_text(encoding="utf-8")
     assert "assetutilities" in html
     assert "Generated (UTC)" in html
     assert "linear_response.yml" in html
@@ -105,9 +105,9 @@ def test_provenance_uses_original_yaml_and_escapes_echo(report, tmp_path):
 def test_provenance_without_readable_input_keeps_plot(report, input_file):
     cfg, path = report
     cfg["Analysis"]["CustomInputFile"] = input_file
-    before = path.read_text()
+    before = path.read_text(encoding="utf-8")
     WorkingWithYAML()._append_plot_provenance(cfg, path)
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert "plot" in text
     if input_file is None:
         assert "Provenance" in text
@@ -119,7 +119,7 @@ def test_provenance_without_readable_input_keeps_plot(report, input_file):
 def test_provenance_with_invalid_yaml_keeps_plot(report, tmp_path):
     cfg, path = report
     source = tmp_path / "invalid.yml"
-    source.write_text("data: [")
+    source.write_text("data: [", encoding="utf-8")
     cfg["Analysis"]["CustomInputFile"] = str(source)
     before = path.read_bytes()
     WorkingWithYAML()._append_plot_provenance(cfg, path)
@@ -128,9 +128,9 @@ def test_provenance_with_invalid_yaml_keeps_plot(report, tmp_path):
 
 def test_provenance_without_body_marker_or_html(report):
     cfg, path = report
-    path.write_text("plot fragment")
+    path.write_text("plot fragment", encoding="utf-8")
     WorkingWithYAML()._append_plot_provenance(cfg, path)
-    assert path.read_text().startswith("plot fragment<details>")
+    assert path.read_text(encoding="utf-8").startswith("plot fragment<details>")
     WorkingWithYAML()._append_plot_provenance(cfg, path.with_suffix(".absent"))
     assert not path.with_suffix(".absent").exists()
 
@@ -142,7 +142,7 @@ def test_example_extracts_independently_calculated_coordinates():
     These are synthetic inputs, not material constants or acceptance limits.
     No calculation is performed by the plotting workflow: it preserves values.
     """
-    cfg = yaml.safe_load((EXAMPLE / "input.yml").read_text())
+    cfg = yaml.safe_load((EXAMPLE / "input.yml").read_text(encoding="utf-8"))
     cfg["Analysis"] = {"analysis_root_folder": str(EXAMPLE)}
     result = WorkingWithYAML().get_plotting_data(cfg)
     assert result["data"]["groups"][0]["x"] == [[0, 1, 2]]
@@ -176,7 +176,7 @@ def test_example_engine_offline_with_provenance(tmp_path, monkeypatch):
 
     monkeypatch.setattr(VisualizationXY, "save_xy_plot_and_close_plotly", capture)
     engine(str(example / "input.yml"))
-    text = (example / "results/Plot/input.html").read_text()
+    text = (example / "results/Plot/input.html").read_text(encoding="utf-8")
     assert coordinates == [([0, 1, 2], [1, 3, 5])]
     assert_self_contained(text)
     assert "Provenance &amp; input echo" in text
