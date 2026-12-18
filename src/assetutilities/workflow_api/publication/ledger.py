@@ -26,10 +26,14 @@ Stdlib-only; composes :mod:`promotion` (journal re-validation) + :mod:`report`.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
 import json
 
 from assetutilities.workflow_api import report as report_mod
 from assetutilities.workflow_api.publication import promotion as promotion_mod
+
+if TYPE_CHECKING:
+    from assetutilities.workflow_api.publication.projection import RunProjection
 
 # The ledger is a source-repo artifact (authority plane), never an HF data-plane table.
 PUBLICATIONS_LEDGER_PATH = "publications.jsonl"
@@ -43,13 +47,19 @@ class LedgerError(ValueError):
 class Ledger:
     """An append-only source-repo publication ledger (the sole eligibility authority)."""
 
-    def __init__(self, path: str = PUBLICATIONS_LEDGER_PATH):
+    def __init__(self, path: str = PUBLICATIONS_LEDGER_PATH) -> None:
         self.path = path
         self.plane = LEDGER_PLANE
         self._entries: list[dict] = []
 
     # -- append-only writes ------------------------------------------------
-    def append_publication(self, *, projection, journal_entries, accepted_proof) -> dict:
+    def append_publication(
+        self,
+        *,
+        projection: RunProjection,
+        journal_entries: list[dict[str, Any]],
+        accepted_proof: dict[str, Any],
+    ) -> dict:
         """Re-validate the journal proofs, then APPEND a published Publication record."""
         # NOT a bare append: re-run the full evidence-bearing journal verification.
         try:
@@ -77,7 +87,7 @@ class Ledger:
         self._entries.append(record)
         return record
 
-    def append_rejected_disposition(self, *, run_id, revision, reason) -> dict:
+    def append_rejected_disposition(self, *, run_id: Any, revision: Any, reason: str) -> dict:
         """Append an irreparable candidate's terminal rejected disposition (append-only)."""
         record = {
             "run_id": run_id,
@@ -91,7 +101,9 @@ class Ledger:
 
     # -- proof re-validation ----------------------------------------------
     @staticmethod
-    def _validate_accepted_proof(journal_entries, accepted_proof) -> None:
+    def _validate_accepted_proof(
+        journal_entries: list[dict[str, Any]], accepted_proof: dict[str, Any]
+    ) -> None:
         for token in promotion_mod.REQUIREMENTS["accepted"]:
             if not accepted_proof.get(token):
                 raise LedgerError(f"acceptance proof missing/false {token!r}")
@@ -115,7 +127,7 @@ class Ledger:
         """The published run_ids (reuses :func:`report.eligible_run_ids`)."""
         return report_mod.eligible_run_ids(self._entries)
 
-    def is_eligible(self, run_id) -> bool:
+    def is_eligible(self, run_id: Any) -> bool:
         return run_id in self.eligible_run_ids()
 
     # -- serialization -----------------------------------------------------

@@ -41,6 +41,7 @@ Design invariants (from the approved+remediated #3429 plan):
 
 from __future__ import annotations
 
+from typing import Any
 import hashlib
 
 from assetutilities.workflow_api import identity
@@ -100,7 +101,7 @@ class StorageLocatorError(ArtifactError):
 # content digests
 # ---------------------------------------------------------------------------
 
-def physical_byte_digest(stored_bytes) -> str:
+def physical_byte_digest(stored_bytes: Any) -> str:
     """SHA-256 of the EXACT immutable stored bytes (true content addressing).
 
     ``stored_bytes`` are the bytes as they physically reside in the object store.
@@ -114,7 +115,7 @@ def physical_byte_digest(stored_bytes) -> str:
     return hashlib.sha256(bytes(stored_bytes)).hexdigest()
 
 
-def structured_stored_bytes(obj) -> bytes:
+def structured_stored_bytes(obj: Any) -> bytes:
     """The exact bytes a structured artifact resides as: its JCS canonical form.
 
     These are the bytes the object store persists, so a plain re-hash of them
@@ -123,7 +124,7 @@ def structured_stored_bytes(obj) -> bytes:
     return identity.canonicalize(obj).encode("utf-8")
 
 
-def structured_object_digest(obj) -> str:
+def structured_object_digest(obj: Any) -> str:
     """Content_digest of a structured object = plain SHA-256 of its stored bytes.
 
     A ``content_digest`` is a CONTENT ADDRESS, not an identity: it must equal a
@@ -143,7 +144,7 @@ def structured_object_digest(obj) -> str:
 # storage locator
 # ---------------------------------------------------------------------------
 
-def _digest_ok(content_digest) -> bool:
+def _digest_ok(content_digest: Any) -> bool:
     return (
         isinstance(content_digest, str)
         and len(content_digest) == 64
@@ -151,14 +152,14 @@ def _digest_ok(content_digest) -> bool:
     )
 
 
-def _validate_digest(content_digest) -> None:
+def _validate_digest(content_digest: Any) -> None:
     if not _digest_ok(content_digest):
         raise ArtifactError(
             f"content_digest must be a 64-char lowercase hex SHA-256, got {content_digest!r}"
         )
 
 
-def storage_locator_for(content_digest) -> str:
+def storage_locator_for(content_digest: Any) -> str:
     """Return the canonical sharded locator ``objects/<d[:2]>/<d>`` for a digest."""
     _validate_digest(content_digest)
     return "objects/" + content_digest[:2] + "/" + content_digest
@@ -174,7 +175,7 @@ def _is_unsafe_locator(locator: str) -> bool:
     return False
 
 
-def validate_storage_locator(locator, content_digest) -> bool:
+def validate_storage_locator(locator: Any, content_digest: Any) -> bool:
     """Validate a storage locator: reject unsafe paths and enforce digest binding.
 
     Raises :class:`StorageLocatorError` for an absolute / ``~`` / UNC / ``..``
@@ -203,15 +204,15 @@ def validate_storage_locator(locator, content_digest) -> bool:
 
 def make_artifact(
     *,
-    content_digest,
-    size_bytes,
-    media_type,
-    native_format,
-    compression=None,
-    schema_ref=None,
-    storage_locator=None,
-    license_evidence_ref=None,
-    **forbidden,
+    content_digest: Any,
+    size_bytes: Any,
+    media_type: Any,
+    native_format: Any,
+    compression: str | None = None,
+    schema_ref: Any = None,
+    storage_locator: str | None = None,
+    license_evidence_ref: dict[str, Any] | None = None,
+    **forbidden: Any,
 ) -> dict:
     """Build a byte-intrinsic Artifact record.
 
@@ -247,13 +248,13 @@ def make_artifact(
 
 
 def physical_artifact(
-    stored_bytes,
+    stored_bytes: Any,
     *,
-    media_type,
-    native_format,
-    compression=None,
-    schema_ref=None,
-    license_evidence_ref=None,
+    media_type: Any,
+    native_format: Any,
+    compression: str | None = None,
+    schema_ref: Any = None,
+    license_evidence_ref: dict[str, Any] | None = None,
 ) -> dict:
     """Build an Artifact record from the exact stored bytes (content-addressed)."""
     digest = physical_byte_digest(stored_bytes)
@@ -269,13 +270,13 @@ def physical_artifact(
 
 
 def structured_artifact(
-    obj,
+    obj: Any,
     *,
-    media_type="application/json",
-    native_format="jcs",
-    compression=None,
-    schema_ref=None,
-    license_evidence_ref=None,
+    media_type: Any = "application/json",
+    native_format: Any = "jcs",
+    compression: str | None = None,
+    schema_ref: Any = None,
+    license_evidence_ref: dict[str, Any] | None = None,
 ) -> dict:
     """Build an Artifact record from a structured object via its JCS canonical form.
 
@@ -298,7 +299,9 @@ def structured_artifact(
 # integrity: re-hash the actual bytes; the manifest is untrusted
 # ---------------------------------------------------------------------------
 
-def verify_integrity(record, *, stored_bytes=None, structured_object=None) -> bool:
+def verify_integrity(
+    record: dict[str, Any], *, stored_bytes: Any = None, structured_object: Any = None
+) -> bool:
     """Re-hash the object's actual bytes and reject any disagreeing manifest.
 
     Exactly one of ``stored_bytes`` / ``structured_object`` must be given. The
@@ -330,11 +333,11 @@ def verify_integrity(record, *, stored_bytes=None, structured_object=None) -> bo
 # residency projection: eligibility = (byte-license) x (reference-role)
 # ---------------------------------------------------------------------------
 
-def _role_kind(role):
+def _role_kind(role: Any) -> Any:
     return role.get("kind") if isinstance(role, dict) else role
 
 
-def _license_permits_public(evidence):
+def _license_permits_public(evidence: Any) -> tuple[bool, str]:
     """Return ``(permits, reason)`` for byte-intrinsic license evidence.
 
     Only unambiguous, publicly-redistributable, non-path-leaking evidence
@@ -359,7 +362,7 @@ def _license_permits_public(evidence):
     return True, "public_redistributable"
 
 
-def _excluded(record, reason) -> dict:
+def _excluded(record: dict[str, Any], reason: str) -> dict:
     """A VISIBLE exclusion marker (never silent omission)."""
     return {
         "class": CLASS_EXCLUDED,
@@ -369,7 +372,9 @@ def _excluded(record, reason) -> dict:
     }
 
 
-def project_reference_residency(record, role, *, dataset_license=None) -> dict:
+def project_reference_residency(
+    record: dict[str, Any], role: Any, *, dataset_license: Any = None
+) -> dict:
     """Compute residency for one ``(artifact, referencing role)`` at projection time.
 
     Returns a ``class: content_addressed_hf_object`` marker only when the role is

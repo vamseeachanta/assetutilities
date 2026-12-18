@@ -7,6 +7,8 @@ import json
 from dataclasses import dataclass
 from typing import Optional
 
+import numpy as np
+
 from assetutilities.units.quantity import TrackedQuantity
 from assetutilities.units.traceability import CalculationAuditLog
 
@@ -61,6 +63,7 @@ class UnitFormatter:
         self,
         tracked_quantity: TrackedQuantity,
         template: Optional[FormatTemplate],
+        precision: int = 4,
     ) -> FormatTemplate:
         """Resolve which template to use for formatting."""
         if template is not None:
@@ -77,7 +80,7 @@ class UnitFormatter:
             if registered_dimensionality == dimensionality:
                 return registered
 
-        return FormatTemplate()
+        return FormatTemplate(precision=precision)
 
     def format_quantity(
         self,
@@ -95,7 +98,8 @@ class UnitFormatter:
         target_unit:
             If provided, convert to this unit before formatting.
         precision:
-            Number of decimal places (default 4). Overridden by *template*.
+            Number of decimal places (default 4). Overridden by *template* and
+            by a template registered for the quantity type.
         template:
             If provided, uses the template's precision, notation, and suffix.
 
@@ -106,7 +110,7 @@ class UnitFormatter:
         if target_unit is not None:
             tracked_quantity = tracked_quantity.to(target_unit)
 
-        tmpl = self._resolve_template(tracked_quantity, template)
+        tmpl = self._resolve_template(tracked_quantity, template, precision)
         magnitude = tracked_quantity.magnitude
         units = tracked_quantity.units
 
@@ -115,7 +119,13 @@ class UnitFormatter:
         else:
             fmt_spec = f".{tmpl.precision}f"
 
-        return f"{magnitude:{fmt_spec}} {units}{tmpl.suffix}"
+        if isinstance(magnitude, np.ndarray):
+            text = np.array2string(
+                magnitude, formatter={"all": lambda value: f"{value:{fmt_spec}}"}
+            )
+        else:
+            text = f"{magnitude:{fmt_spec}}"
+        return f"{text} {units}{tmpl.suffix}"
 
     def format_with_provenance(
         self,

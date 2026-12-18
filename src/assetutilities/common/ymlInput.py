@@ -1,16 +1,22 @@
-from collections.abc import Mapping
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, MutableMapping
+from typing import Any, Optional
 
 import yaml
 
+from assetutilities.common.update_deep import update_deep_dictionary
 
-def ymlInput(defaultYml, updateYml):
-    with open(defaultYml) as ymlfile:
+
+def ymlInput(defaultYml: str, updateYml: Optional[str] = None) -> Any:
+    with open(defaultYml, encoding="utf-8") as ymlfile:
         cfg = yaml.safe_load(ymlfile)
 
     if updateYml is not None:
         #  Update values file
         try:
-            with open(updateYml) as ymlfile:
+            with open(updateYml, encoding="utf-8") as ymlfile:
                 cfgUpdateValues = yaml.safe_load(ymlfile)
             #  Convert to logs
             # print(cfgUpdateValues)
@@ -18,23 +24,16 @@ def ymlInput(defaultYml, updateYml):
         except Exception as e:
             # Surface the cause; this handler previously discarded it entirely
             # (issue #80). Fallback behaviour is unchanged.
-            print(
+            logging.warning(
                 "Update Input file could not be loaded successfully. Running program default values"
             )
-            print(f"Error is : {e}")
+            logging.error(f"Error is : {e}")
 
     return cfg
 
 
-def update_deep(d, u):
-    for k, v in u.items():
-        # this condition handles the problem
-        if not isinstance(d, Mapping):
-            d = u
-        elif isinstance(v, Mapping):
-            r = update_deep(d.get(k, {}), v)
-            d[k] = r
-        else:
-            d[k] = u[k]
-
-    return d
+def update_deep(
+    d: MutableMapping[str, Any], u: Mapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Backward-compatible alias of :func:`update_deep_dictionary`."""
+    return update_deep_dictionary(d, u)

@@ -39,6 +39,8 @@ Design invariants:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
 import hashlib
 import json
 import re
@@ -135,7 +137,7 @@ def _reject_if_units_bearing(text: str) -> None:
         )
 
 
-def _number_canonical(value) -> str:
+def _number_canonical(value: Any) -> str:
     """Canonical decimal string for a number (no float round-trip, no exponent)."""
     if isinstance(value, bool):  # defensive; bool handled before this is reached
         raise IdentityError("bool is not a number")
@@ -160,7 +162,7 @@ def _number_canonical(value) -> str:
     return format(dec.normalize(), "f")
 
 
-def _canon(value) -> str:
+def _canon(value: Any) -> str:
     if value is None:
         return "null"
     if value is True:
@@ -188,13 +190,13 @@ def _canon(value) -> str:
     raise IdentityError(f"cannot canonicalize value of type {type(value).__name__}")
 
 
-def _utf16_sort_key(key) -> bytes:
+def _utf16_sort_key(key: Any) -> bytes:
     if not isinstance(key, str):
         raise IdentityError(f"object keys must be strings, got {type(key).__name__}")
     return unicodedata.normalize("NFC", key).encode("utf-16-be")
 
 
-def canonicalize(value) -> str:
+def canonicalize(value: Any) -> str:
     """Return the canonical (JCS) serialization of ``value`` as text.
 
     This is the single canonical-serialization owner for the epic. It is
@@ -205,7 +207,7 @@ def canonicalize(value) -> str:
     return _canon(value)
 
 
-def canonical_digest(identity_type: str, components) -> str:
+def canonical_digest(identity_type: str, components: dict[str, Any]) -> str:
     """SHA-256 hex digest of ``components``, domain-separated by ``identity_type``.
 
     The digest input is ``"{identity_type}\\n{CANONICALIZATION_VERSION}\\n{canon}"``
@@ -223,7 +225,13 @@ def canonical_digest(identity_type: str, components) -> str:
 # membership validation
 # ---------------------------------------------------------------------------
 
-def _validate_membership(id_type, components, *, required, forbidden=()):
+def _validate_membership(
+    id_type: str,
+    components: dict[str, Any],
+    *,
+    required: Iterable[str],
+    forbidden: Any = (),
+) -> None:
     if not isinstance(components, dict):
         raise IdentityError(f"{id_type} components must be a dict")
     present = set(components)
@@ -244,12 +252,12 @@ def _validate_membership(id_type, components, *, required, forbidden=()):
 
 def algorithm_version_id(
     *,
-    algorithm_id,
-    semantic_version,
-    clean_git_commit,
-    input_schema_version,
-    output_schema_version,
-    environment_digest,
+    algorithm_id: Any,
+    semantic_version: Any,
+    clean_git_commit: Any,
+    input_schema_version: Any,
+    output_schema_version: Any,
+    environment_digest: Any,
 ) -> str:
     """Mint an ``algorithm_version_id`` binding all six required components.
 
@@ -286,7 +294,7 @@ def input_record_id(components: dict) -> str:
     return canonical_digest("input_record_id", components)
 
 
-def input_set_id(inputs) -> str:
+def input_set_id(inputs: Iterable[Any]) -> str:
     """Mint an ``input_set_id`` from ``(role, input_record_id)`` pairs.
 
     ``inputs`` is an iterable of ``(role, input_record_id)`` tuples or
@@ -311,7 +319,13 @@ def input_set_id(inputs) -> str:
     return canonical_digest("input_set_id", components)
 
 
-def run_id(*, algorithm_version_id, input_set_id, execution_parameters, seed) -> str:
+def run_id(
+    *,
+    algorithm_version_id: Any,
+    input_set_id: Any,
+    execution_parameters: Any,
+    seed: Any,
+) -> str:
     """Mint a ``run_id`` from ``algorithm_version_id`` + ``input_set_id`` +
     ``execution_parameters`` + ``seed``.
 
@@ -352,13 +366,13 @@ def run_id(*, algorithm_version_id, input_set_id, execution_parameters, seed) ->
 def check_eligibility(
     *,
     clean_tree: bool,
-    commit,
+    commit: Any,
     commit_known: bool,
-    input_schema_version,
-    output_schema_version,
-    environment_digest,
-    seed,
-    execution_parameters,
+    input_schema_version: Any,
+    output_schema_version: Any,
+    environment_digest: Any,
+    seed: Any,
+    execution_parameters: Any,
 ) -> bool:
     """Fail-closed gate: raise :class:`EligibilityError` unless a run may mint id.
 
@@ -390,15 +404,15 @@ def check_eligibility(
 
 def derive_run_identity(
     *,
-    algorithm_id,
-    semantic_version,
-    clean_git_commit,
-    input_schema_version,
-    output_schema_version,
-    environment_digest,
-    inputs,
-    execution_parameters,
-    seed,
+    algorithm_id: Any,
+    semantic_version: Any,
+    clean_git_commit: Any,
+    input_schema_version: Any,
+    output_schema_version: Any,
+    environment_digest: Any,
+    inputs: Iterable[Any],
+    execution_parameters: Any,
+    seed: Any,
     commit_known: bool = True,
     clean_tree: bool = True,
 ) -> dict:
@@ -454,7 +468,7 @@ def is_terminal_status(status: str) -> bool:
     return status in IDENTITY_BEARING_STATUSES
 
 
-def run_identity_for_status(status: str, run_id_value: str):
+def run_identity_for_status(status: str, run_id_value: str) -> str | None:
     """Return ``run_id_value`` for an identity-bearing terminal status, else
     ``None`` for a non-terminal status (no attempt/retry identity is ever minted).
     """
@@ -469,7 +483,9 @@ def run_identity_for_status(status: str, run_id_value: str):
 # output-equality POLICY (digest owned by #3431; policy owned here)
 # ---------------------------------------------------------------------------
 
-def assert_output_equality(recorded_digest, observed_digest, *, prior_record=None) -> bool:
+def assert_output_equality(
+    recorded_digest: Any, observed_digest: Any, *, prior_record: Any = None
+) -> bool:
     """Enforce the output-equality policy for an exact rerun.
 
     The ``output_equality_digest`` itself is #3431's concern; here we only apply

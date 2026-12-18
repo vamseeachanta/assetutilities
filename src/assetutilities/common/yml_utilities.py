@@ -176,7 +176,9 @@ class WorkingWithYAML:
 
         return cfg
 
-    def get_data_from_file_keychain(self, cfg: dict[str, Any], file_keychain: dict[str, Any]) -> Any:
+    def get_data_from_file_keychain(
+        self, cfg: dict[str, Any], file_keychain: dict[str, Any]
+    ) -> Any:
         file_name = file_keychain["file_name"]
         key_chain = file_keychain["key_chain"]
 
@@ -193,7 +195,12 @@ class WorkingWithYAML:
         data = self.load_yml_with_utf_8_sig(file_name)
 
         for key in key_chain:
-            data = data[key].copy() if isinstance(data, dict) else data[int(key)]
+            if isinstance(data, dict):
+                value = data[key]
+                # Scalars have no copy(); only containers need protecting.
+                data = value.copy() if isinstance(value, (dict, list)) else value
+            else:
+                data = data[int(key)]
 
         return data
 
@@ -221,8 +228,12 @@ class WorkingWithYAML:
         resolve_placeholders: bool = True,
     ) -> dict[str, Any]:
         """Load and merge YAML; disable placeholder resolution for literal data."""
-        if not is_file_valid_func(defaultYml):
-            raise Exception("Not valid file. Please check the file path.")
+        # is_file_valid_func returns (is_valid, path); the bare tuple is always truthy.
+        file_is_valid, _ = is_file_valid_func(defaultYml)
+        if not file_is_valid:
+            raise FileNotFoundError(
+                f"Not valid file. Please check the file path: {defaultYml}"
+            )
 
         cfg: dict[str, Any]
         with open(defaultYml, encoding="utf-8") as ymlfile:
@@ -273,12 +284,16 @@ class WorkingWithYAML:
 
         return stream_dict
 
-    def update_deep(self, d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMapping[str, Any]:
+    def update_deep(
+        self, d: MutableMapping[str, Any], u: Mapping[str, Any]
+    ) -> MutableMapping[str, Any]:
         for k, v in u.items():
             # this condition handles the problem
             if not isinstance(d, Mapping):
-                d = u
-            elif isinstance(v, Mapping):
+                # Start a fresh mapping: returning ``u`` itself would let a later
+                # merge write into the caller's update values.
+                d = {}
+            if isinstance(v, Mapping):
                 r = update_deep(d.get(k, {}), v)
                 d[k] = r
             else:
@@ -360,27 +375,27 @@ class WorkingWithYAML:
             # get file root directory
             file_directory = os.path.dirname(file_name1)
             uniquebasename = get_common_name_from_2_filenames(file_name1, file_name2)
+            # os.path.join keeps a bare file name in the current directory; an
+            # f-string with an empty directory would write to the drive root.
+            output_stem = os.path.join(file_directory, f"wwyaml_{uniquebasename}")
 
             # save the entire diff file. A very messy and overwhelming file
             if deepdiff_save:
-                saveDataYaml(
-                    file_diff, f"{file_directory}/wwyaml_{uniquebasename}_deepdiff"
-                )
+                saveDataYaml(dict(file_diff), f"{output_stem}_deepdiff")
 
-            file_name = f"{file_directory}/wwyaml_{uniquebasename}_updated_values.yml"
+            file_name = f"{output_stem}_updated_values.yml"
             with open(file_name, "w", encoding="utf-8", newline="\n") as f:
                 for key, value in file_diff.items():
                     if key == "values_changed":
                         for k, v in value.items():
                             f.write(f"{k}: {v['new_value']}\n")
 
-            saveDataYaml(
-                dict(file_diff), f"{file_directory}/wwyaml_{uniquebasename}_items"
-            )
+            saveDataYaml(dict(file_diff), f"{output_stem}_items")
 
+            # Absent when the files differ only by added or removed keys.
             saveDataYaml(
-                dict(file_diff)["values_changed"],
-                f"{file_directory}/wwyaml_{uniquebasename}_values_changed",
+                dict(file_diff).get("values_changed", {}),
+                f"{output_stem}_values_changed",
             )
 
             logger.info(
@@ -413,7 +428,9 @@ class WorkingWithYAML:
 
         return str(filename_with_lib_path)
 
-    def get_library_filepath(self, cfg: dict[str, Any], src_relative_location_flag: bool = False) -> str:
+    def get_library_filepath(
+        self, cfg: dict[str, Any], src_relative_location_flag: bool = False
+    ) -> str:
         filepath_with_lib_path: Any = cfg["filepath"]
         library_name = cfg["library_name"]
         if not os.path.isabs(filepath_with_lib_path) or not os.path.isdir(
@@ -447,7 +464,7 @@ class WorkingWithYAML:
             logger.info("Label is reusable: {}", label)
             return True, label
         except KeyError as e:
-            logger.error("Label cannot be accesible:", e)
+            logger.error("Label cannot be accesible: {}", e)
             return False, None
 
     def test_directive_block(self, cfg: dict[str, Any]) -> tuple[bool, Any]:
@@ -457,7 +474,7 @@ class WorkingWithYAML:
             logger.debug("block and it's nested value reusable:")
             return True, target_block
         except KeyError as e:
-            logger.error("Directive block not accessible:", e)
+            logger.error("Directive block not accessible: {}", e)
             return False, None
 
     def test_variable_placeholder(self, cfg: dict[str, Any]) -> tuple[bool, Any]:
@@ -466,7 +483,7 @@ class WorkingWithYAML:
             logger.info("yml key placeholder is reusable: {}", method)
             return True, method
         except KeyError as e:
-            logger.error("yml key cannot be accesible:", e)
+            logger.error("yml key cannot be accesible: {}", e)
             return False, None
 
     def process_placeholders(self, data: Any, context: Optional[dict[str, Any]] = None) -> Any:

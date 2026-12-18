@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Any
 import os
 from os.path import basename
 from zipfile import ZipFile
@@ -13,12 +16,16 @@ from assetutilities.modules.zip_utilities.zip_files_to_dataframe import ZipFiles
 
 zip_files_to_df = ZipFilestoDf()
 
+# ProcessPoolExecutor rejects more than 61 workers on Windows (Python docs,
+# concurrent.futures).
+MAX_PROCESS_WORKERS = 61
+
 
 class ZipUtilities:
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
-    def router(self, cfg):
+    def router(self, cfg: dict[str, Any]) -> Any:
         if (
             cfg["analysis_settings"]["flag"]
             and cfg["analysis_settings"]["by"] == "stem"
@@ -32,7 +39,7 @@ class ZipUtilities:
 
         return cfg
 
-    def zip_files_by_stem(self, cfg):
+    def zip_files_by_stem(self, cfg: dict[str, Any]) -> None:
         """
         Zips files in analysis_settings directory
         Uses stem name from file_management settings
@@ -41,7 +48,7 @@ class ZipUtilities:
         for file_extension in file_extensions:
             self.zip_files_by_file_extension(cfg, file_extension)
 
-    def zip_files_by_file_extension(self, cfg, file_extension):
+    def zip_files_by_file_extension(self, cfg: dict[str, Any], file_extension: str) -> None:
         stem_files_list = cfg["file_management"]["input_files"][file_extension]
         stem_list = [file.stem for file in stem_files_list]
 
@@ -58,13 +65,13 @@ class ZipUtilities:
         max_workers = cfg.get("parallel_processing", {}).get("max_workers", "auto")
         
         if max_workers == "auto":
-            max_workers = min(cpu_count(), len(stem_list))
+            max_workers = min(cpu_count(), MAX_PROCESS_WORKERS, len(stem_list))
         elif isinstance(max_workers, int) and max_workers > 0:
             # Allow configured worker count but cap at reasonable maximum
-            max_workers = min(max_workers, len(stem_list))
+            max_workers = min(max_workers, MAX_PROCESS_WORKERS, len(stem_list))
         else:
             # Fallback to auto-detection for invalid values
-            max_workers = min(cpu_count(), len(stem_list))
+            max_workers = min(cpu_count(), MAX_PROCESS_WORKERS, len(stem_list))
             logger.warning(f"Invalid max_workers value, auto-detecting: {max_workers}")
         
         if use_parallel:
@@ -77,7 +84,14 @@ class ZipUtilities:
         # Aggregate results
         cfg[cfg["basename"]] = results
 
-    def _process_stems_parallel(self, cfg, stem_list, input_file_directory, input_file_extenstions, max_workers):
+    def _process_stems_parallel(
+        self,
+        cfg: dict[str, Any],
+        stem_list: list[str],
+        input_file_directory: str,
+        input_file_extenstions: list[str],
+        max_workers: int,
+    ) -> list[dict[str, Any]]:
         """Process stems in parallel using ProcessPoolExecutor"""
         results = []
         failed_stems = []
@@ -115,7 +129,13 @@ class ZipUtilities:
         
         return results
 
-    def _process_stems_sequential(self, cfg, stem_list, input_file_directory, input_file_extenstions):
+    def _process_stems_sequential(
+        self,
+        cfg: dict[str, Any],
+        stem_list: list[str],
+        input_file_directory: str,
+        input_file_extenstions: list[str],
+    ) -> list[dict[str, Any]]:
         """Process stems sequentially (fallback method)"""
         results = []
         
@@ -134,7 +154,12 @@ class ZipUtilities:
         return results
 
     @staticmethod
-    def _process_single_stem(cfg, stem, input_file_directory, input_file_extenstions):
+    def _process_single_stem(
+        cfg: dict[str, Any],
+        stem: str,
+        input_file_directory: str,
+        input_file_extenstions: list[str],
+    ) -> dict[str, Any]:
         """Process a single stem - extracted from original loop logic"""
         try:
             files = []
@@ -162,7 +187,7 @@ class ZipUtilities:
                 "error": f"Exception: {str(exc)}\n{traceback.format_exc()}"
             }
 
-    def zip_files(self, cfg, files, zip_stem_name):
+    def zip_files(self, cfg: dict[str, Any], files: list[str], zip_stem_name: str) -> str:
         zip_name = f"{zip_stem_name}.zip"
         result_folder = cfg["Analysis"]["result_folder"]
         zip_file_path = os.path.join(result_folder, zip_name)
@@ -174,6 +199,6 @@ class ZipUtilities:
 
         return zip_file_path
 
-    def unzip_files(self, zip_name, destination):
+    def unzip_files(self, zip_name: str, destination: str) -> None:
         with ZipFile(zip_name, "r") as zip:
             zip.extractall(destination)

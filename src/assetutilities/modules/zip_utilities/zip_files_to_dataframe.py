@@ -1,6 +1,8 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 import os
 import zipfile
-from io import BytesIO
 from typing import Dict
 
 import pandas as pd
@@ -8,17 +10,20 @@ from loguru import logger
 
 from assetutilities.modules.csv_utilities.csv_utilities import CSVUtilities
 
+if TYPE_CHECKING:
+    from zipfile import ZipFile
+
 csv_utilities = CSVUtilities()
 
 
 class ZipFilestoDf:
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
-    def router(self, cfg):
+    def router(self, cfg: dict[str, Any]) -> None:
         pass
 
-    def zip_file_to_dataframe(self, cfg) -> Dict[str, pd.DataFrame]:
+    def zip_file_to_dataframe(self, cfg: dict[str, Any]) -> Dict[str, pd.DataFrame]:
         """
         Extracts files from a ZIP archive and returns Pandas DataFrame(s) as dictionary.
         """
@@ -27,15 +32,7 @@ class ZipFilestoDf:
         zip_file_name_with_path = cfg["zip_utilities"]["file_name"]
         nrows = cfg["zip_utilities"]["nrows"]
 
-        with open(zip_file_name_with_path, "rb") as f:
-            zip_bytes = f.read()
-
-        zip_file = zip_bytes
-
-        if isinstance(zip_file, bytes):
-            zip_file = BytesIO(zip_file)
-
-        with zipfile.ZipFile(zip_file, "r") as zf:
+        with zipfile.ZipFile(zip_file_name_with_path, "r") as zf:
             files_in_zip = zf.namelist()
             file_list = [name for name in files_in_zip if not name.endswith("/")]
 
@@ -43,7 +40,7 @@ class ZipFilestoDf:
             if not file_list:
                 raise ValueError(f"The ZIP file '{zip_file_name_with_path}' is empty.")
 
-            dataframe_dict = {}
+            dataframe_dict: dict[str, pd.DataFrame] = {}
             delimiter = ","
             dataframe_dict = self.parse_zip_files(
                 cfg, column_names, nrows, zf, file_list, dataframe_dict, delimiter
@@ -52,8 +49,15 @@ class ZipFilestoDf:
         return dataframe_dict
 
     def parse_zip_files(
-        self, cfg, column_names, nrows, zf, file_list, dataframe_dict, delimiter
-    ):
+        self,
+        cfg: dict[str, Any],
+        column_names: list[str] | None,
+        nrows: int | None,
+        zf: ZipFile,
+        file_list: list[str],
+        dataframe_dict: dict[str, pd.DataFrame],
+        delimiter: str,
+    ) -> dict[str, pd.DataFrame]:
         for file_to_read in file_list:
             try:
                 with zf.open(file_to_read) as file:

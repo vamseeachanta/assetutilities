@@ -44,6 +44,7 @@ Design invariants (from the approved+remediated #3432 plan):
 
 from __future__ import annotations
 
+from typing import Any
 from assetutilities.workflow_api import identity
 
 # ---- on-main contract constants -------------------------------------------
@@ -95,7 +96,7 @@ class MetricsError(ValueError):
 # whole-prefix ownership
 # ---------------------------------------------------------------------------
 
-def is_owned_prefix(metric_id, algorithm_id) -> bool:
+def is_owned_prefix(metric_id: Any, algorithm_id: Any) -> bool:
     """True iff ``metric_id`` is WHOLE-PREFIX-owned by ``algorithm_id``.
 
     The metric_id must equal the algorithm_id followed by ``/`` and a non-empty
@@ -117,17 +118,17 @@ def is_owned_prefix(metric_id, algorithm_id) -> bool:
 
 def make_metric_definition(
     *,
-    metric_id=None,
-    algorithm_id=None,
-    definition_version=None,
-    label=None,
-    meaning=None,
-    unit_or_dimension=None,
-    data_type=None,
-    derivation=None,
-    applicability=None,
-    directionality=None,
-    quality_rule=None,
+    metric_id: Any = None,
+    algorithm_id: Any = None,
+    definition_version: Any = None,
+    label: Any = None,
+    meaning: Any = None,
+    unit_or_dimension: Any = None,
+    data_type: Any = None,
+    derivation: Any = None,
+    applicability: Any = None,
+    directionality: Any = None,
+    quality_rule: Any = None,
 ) -> dict:
     """Build + validate a :class:`dict` MetricDefinition, minting its
     ``metric_definition_id``.
@@ -193,11 +194,11 @@ class MetricDefinitionStore:
       (a distinct key), which is appended so history is retained.
     """
 
-    def __init__(self):
-        self._by_key = {}  # (metric_id, definition_version) -> definition dict
-        self._owner = {}  # metric_id -> algorithm_id
+    def __init__(self) -> None:
+        self._by_key: dict[tuple[Any, Any], dict[str, Any]] = {}  # (metric_id, definition_version) -> definition dict
+        self._owner: dict[Any, Any] = {}  # metric_id -> algorithm_id
 
-    def register(self, definition) -> dict:
+    def register(self, definition: dict[str, Any]) -> dict:
         """Register ``definition`` (append-only). Returns the stored definition."""
         if not isinstance(definition, dict):
             raise MetricsError("definition must be a dict")
@@ -234,7 +235,7 @@ class MetricDefinitionStore:
         self._owner[metric_id] = algorithm_id
         return stored
 
-    def get(self, metric_id, definition_version) -> dict:
+    def get(self, metric_id: Any, definition_version: Any) -> dict:
         """Return the stored definition for ``(metric_id, definition_version)``."""
         try:
             return self._by_key[(metric_id, definition_version)]
@@ -243,11 +244,11 @@ class MetricDefinitionStore:
                 f"no registered definition for ({metric_id!r}, {definition_version!r})"
             )
 
-    def versions(self, metric_id) -> tuple:
+    def versions(self, metric_id: Any) -> tuple:
         """Return all registered ``definition_version`` values for ``metric_id``."""
         return tuple(v for (m, v) in self._by_key if m == metric_id)
 
-    def is_registered(self, metric_definition_id) -> bool:
+    def is_registered(self, metric_definition_id: Any) -> bool:
         """True iff a definition with this exact ``metric_definition_id`` is stored."""
         return any(
             d["metric_definition_id"] == metric_definition_id
@@ -261,12 +262,12 @@ class MetricDefinitionStore:
 
 def make_metric_observation(
     *,
-    definition,
-    run_id,
-    value,
-    quality_state,
-    derivation_evidence,
-    uncertainty=None,
+    definition: dict[str, Any],
+    run_id: Any,
+    value: Any,
+    quality_state: Any,
+    derivation_evidence: Any,
+    uncertainty: Any = None,
 ) -> dict:
     """Build + validate a MetricObservation bound to ``run_id`` + the EXACT definition
     version, minting its ``metric_observation_id``.
@@ -326,7 +327,13 @@ def make_metric_observation(
 # fail-closed population eligibility
 # ---------------------------------------------------------------------------
 
-def population_eligible(*, terminal_status, run_algorithm_id, observation, store) -> bool:
+def population_eligible(
+    *,
+    terminal_status: str | None,
+    run_algorithm_id: Any,
+    observation: dict[str, Any],
+    store: Any,
+) -> bool:
     """True iff ``observation`` may enter a metric population (fail-closed).
 
     ALL of the following must hold (any miss -> ``False``):
@@ -351,7 +358,7 @@ def population_eligible(*, terminal_status, run_algorithm_id, observation, store
     return True
 
 
-def assert_population_admissible(terminal_status, surface) -> bool:
+def assert_population_admissible(terminal_status: str | None, surface: str) -> bool:
     """Reject a failed run entering a population surface (fail-closed).
 
     Failed / non-reproducible runs are EXCLUDED from metrics AND insights AND
@@ -377,7 +384,7 @@ def assert_population_admissible(terminal_status, surface) -> bool:
 # no cross-algorithm equivalence (Phase-1 non-goal)
 # ---------------------------------------------------------------------------
 
-def assert_no_cross_algorithm(definition_a, definition_b) -> bool:
+def assert_no_cross_algorithm(definition_a: dict[str, Any], definition_b: dict[str, Any]) -> bool:
     """Reject relating/comparing two DIFFERENT algorithms' metrics (fail-closed).
 
     Cross-algorithm equivalence is ``forbidden_in_phase_1``: ``meaning`` is declared

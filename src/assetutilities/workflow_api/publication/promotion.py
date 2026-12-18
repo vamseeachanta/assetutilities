@@ -36,6 +36,8 @@ Stdlib-only; composes the five on-branch modules + :mod:`hf_port`/:mod:`egress`.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 import hashlib
 
 from assetutilities.workflow_api import artifact, identity
@@ -43,6 +45,12 @@ from assetutilities.workflow_api import output_contract as oc
 from assetutilities.workflow_api import report as report_mod
 from assetutilities.workflow_api.report import is_exact_revision
 from assetutilities.workflow_api.publication import hf_port as hf_port_mod
+
+if TYPE_CHECKING:
+    from assetutilities.workflow_api.publication.projection import RunProjection
+    from assetutilities.workflow_api.publication.ledger import Ledger
+    from assetutilities.workflow_api.publication.egress import EgressGate
+    from assetutilities.workflow_api.publication.hf_port import HfPort
 
 # ---- exact state names + transitions (verbatim from the on-main contract) --
 PROMOTION_STATES = (
@@ -92,12 +100,12 @@ class PromotionError(ValueError):
 # evidence-bearing journal
 # ---------------------------------------------------------------------------
 
-def _proof_digest(state, requires, proof) -> str:
+def _proof_digest(state: str, requires: Iterable[str], proof: dict[str, Any]) -> str:
     payload = {"state": state, "requires": sorted(requires), "proof": proof}
     return hashlib.sha256(identity.canonicalize(payload).encode("utf-8")).hexdigest()
 
 
-def requirements_for(state, terminal_status) -> tuple:
+def requirements_for(state: str, terminal_status: str | None) -> tuple:
     """The full ``requires`` set for ``state`` (adds the replay one_of by status)."""
     base = REQUIREMENTS.get(state, ())
     if state == "replayed":
@@ -110,13 +118,19 @@ def requirements_for(state, terminal_status) -> tuple:
 class PromotionJournal:
     """An ordered, append-only journal of evidence-bearing transition entries."""
 
-    def __init__(self, projection):
+    def __init__(self, projection: RunProjection) -> None:
         self.entries: list[dict] = []
         proof = {"run_id": projection.run_id,
                  "run_record_digest": _run_record_digest(projection)}
         self._append("emitted", None, (), proof)
 
-    def _append(self, state, from_state, requires, proof) -> dict:
+    def _append(
+        self,
+        state: str,
+        from_state: str | None,
+        requires: Iterable[str],
+        proof: dict[str, Any],
+    ) -> dict:
         entry = {
             "state": state,
             "from": from_state,
@@ -127,19 +141,25 @@ class PromotionJournal:
         self.entries.append(entry)
         return entry
 
-    def record(self, state, from_state, requires, proof) -> dict:
+    def record(
+        self,
+        state: str,
+        from_state: str | None,
+        requires: Iterable[str],
+        proof: dict[str, Any],
+    ) -> dict:
         return self._append(state, from_state, requires, proof)
 
-    def entry_for(self, state):
+    def entry_for(self, state: str) -> dict[str, Any]:
         for entry in reversed(self.entries):
             if entry["state"] == state:
                 return entry
         raise PromotionError(f"no journal entry for state {state!r}")
 
-    def proof_for(self, state):
+    def proof_for(self, state: str) -> dict[str, Any]:
         return self.entry_for(state)["proof"]
 
-    def drop_from(self, state) -> None:
+    def drop_from(self, state: str) -> None:
         """Drop the entry for ``state`` and everything after it (corrective re-open)."""
         for i, entry in enumerate(self.entries):
             if entry["state"] == state:
@@ -147,7 +167,7 @@ class PromotionJournal:
                 return
 
 
-def _run_record_digest(projection) -> str:
+def _run_record_digest(projection: RunProjection) -> str:
     return hashlib.sha256(
         identity.canonicalize(projection.run_record()).encode("utf-8")
     ).hexdigest()
@@ -157,7 +177,12 @@ def _run_record_digest(projection) -> str:
 # journal verification (reused by the ledger -- proofs, not ordinal)
 # ---------------------------------------------------------------------------
 
-def verify_journal(entries, *, projection, through_state="report_pinned") -> bool:
+def verify_journal(
+    entries: list[dict[str, Any]],
+    *,
+    projection: RunProjection,
+    through_state: str = "report_pinned",
+) -> bool:
     """Validate the evidence-bearing journal chain up to ``through_state``.
 
     Fail-closed: the states must be the canonical prefix in order (no skip, no dup, no
@@ -191,7 +216,7 @@ def verify_journal(entries, *, projection, through_state="report_pinned") -> boo
     return True
 
 
-def _cross_check(state, proof, projection) -> None:
+def _cross_check(state: str, proof: dict[str, Any], projection: RunProjection) -> None:
     if state == "emitted":
         if proof.get("run_id") != projection.run_id:
             raise PromotionError("emitted proof run_id disagrees with the projection")
@@ -224,7 +249,7 @@ def _cross_check(state, proof, projection) -> None:
             raise PromotionError("report_pinned proof: exact_hf_revision is not exact")
 
 
-def _is_approval(channel) -> bool:
+def _is_approval(channel: Any) -> bool:
     """An approval is an explicit ``{approved: True}`` on an AVAILABLE channel.
 
     ``None`` / absent / ``{approved: False}`` / ``{available: False}`` are NOT approval.
@@ -243,35 +268,42 @@ def _is_approval(channel) -> bool:
 class PromotionMachine:
     """Drive a :class:`RunProjection` through the staged promotion lifecycle."""
 
-    def __init__(self, projection, *, hf_port, ledger, egress):
+    def __init__(
+        self,
+        projection: RunProjection,
+        *,
+        hf_port: HfPort,
+        ledger: Ledger,
+        egress: EgressGate,
+    ) -> None:
         self.projection = projection
         self.hf_port = hf_port
         self.ledger = ledger
         self.egress = egress
         self.state = "emitted"
-        self.candidate_revision = None
-        self._source_report_commit = None
-        self._pinned_report_html = None
+        self.candidate_revision: str | None = None
+        self._source_report_commit: str | None = None
+        self._pinned_report_html: str | None = None
         self.journal = PromotionJournal(projection)
 
     # -- helpers -----------------------------------------------------------
-    def run_record(self):
+    def run_record(self) -> dict[str, Any]:
         """The immutable run row -- identical before and after acceptance."""
         return self.projection.run_record()
 
-    def _require_state(self, expected):
+    def _require_state(self, expected: str) -> None:
         if self.state != expected:
             raise PromotionError(
                 f"illegal transition: expected state {expected!r}, in {self.state!r}"
             )
 
-    def _artifact_for(self, digest):
+    def _artifact_for(self, digest: str) -> dict[str, Any]:
         for art in self.projection.artifacts:
             if art["content_digest"] == digest:
                 return art
         raise PromotionError(f"no artifact for digest {digest!r}")
 
-    def _run_view(self, *, hf_revision):
+    def _run_view(self, *, hf_revision: str | None) -> dict[str, Any]:
         return {
             "run_id": self.projection.run_id,
             "status": self.projection.terminal_status,
@@ -282,24 +314,29 @@ class PromotionMachine:
                         for o in self.projection.outputs],
         }
 
-    def _published_ledger_view(self):
+    def _published_ledger_view(self) -> list[dict[str, Any]]:
         return [{"run_id": self.projection.run_id, "published": True}]
 
     # -- transitions -------------------------------------------------------
-    def validate(self):
+    def validate(self) -> None:
         """emitted -> validated. Gate A over source bytes + per-input license."""
         self._require_state("emitted")
         gate = self.egress.gate_source(self.projection)  # fail-closed
-        proof = {t: True for t in REQUIREMENTS["validated"]}
+        proof: dict[str, Any] = {t: True for t in REQUIREMENTS["validated"]}
         proof["gate"] = {"available": gate.available, "uncovered": gate.uncovered}
         self.journal.record("validated", "emitted", REQUIREMENTS["validated"], proof)
         self.state = "validated"
 
-    def replay(self, *, observed_output_equality=None, failure_evidence=None):
+    def replay(
+        self,
+        *,
+        observed_output_equality: str | None = None,
+        failure_evidence: dict[str, Any] | None = None,
+    ) -> None:
         """validated -> replayed. Clean-environment replay + status-dependent one_of."""
         self._require_state("validated")
         requires = requirements_for("replayed", self.projection.terminal_status)
-        proof = {"clean_environment_replay": True}
+        proof: dict[str, Any] = {"clean_environment_replay": True}
         if self.projection.terminal_status == "succeeded":
             recorded = self.projection.output_equality_digest.get("digest")
             observed = observed_output_equality if observed_output_equality is not None else recorded
@@ -312,7 +349,7 @@ class PromotionMachine:
         self.journal.record("replayed", "validated", requires, proof)
         self.state = "replayed"
 
-    def render_draft(self):
+    def render_draft(self) -> None:
         """replayed -> draft_rendered. Render the DRAFT report; Gate B; mandatory sections."""
         self._require_state("replayed")
         html = report_mod.render_report(
@@ -330,7 +367,12 @@ class PromotionMachine:
         self.journal.record("draft_rendered", "replayed", REQUIREMENTS["draft_rendered"], proof)
         self.state = "draft_rendered"
 
-    def review(self, *, human_promotion_review=None, adversarial_artifact_review=None):
+    def review(
+        self,
+        *,
+        human_promotion_review: dict[str, Any] | None = None,
+        adversarial_artifact_review: dict[str, Any] | None = None,
+    ) -> None:
         """draft_rendered -> reviewed. BOTH channels; an absent channel is NOT approval."""
         self._require_state("draft_rendered")
         if not _is_approval(human_promotion_review):
@@ -344,7 +386,7 @@ class PromotionMachine:
         self.journal.record("reviewed", "draft_rendered", REQUIREMENTS["reviewed"], proof)
         self.state = "reviewed"
 
-    def promote_to_hf_candidate(self):
+    def promote_to_hf_candidate(self) -> None:
         """reviewed -> hf_candidate. Gate C (before commit), commit, re-hash EVERY byte."""
         self._require_state("reviewed")
         objects = dict(self.projection.object_bytes)
@@ -362,7 +404,7 @@ class PromotionMachine:
         self.journal.record("hf_candidate", "reviewed", REQUIREMENTS["hf_candidate"], proof)
         self.state = "hf_candidate"
 
-    def _reverify(self, revision) -> dict:
+    def _reverify(self, revision: Any) -> dict:
         """Re-fetch + re-hash EVERY uploaded byte via artifact.verify_integrity semantics.
 
         Raises :class:`artifact.IntegrityError` on a byte mismatch and propagates
@@ -381,7 +423,7 @@ class PromotionMachine:
         integrity["card"] = "verified"
         return integrity
 
-    def pin_report(self):
+    def pin_report(self) -> None:
         """hf_candidate -> report_pinned. Exact HF revision (moving ref fails) + source commit."""
         self._require_state("hf_candidate")
         if not is_exact_revision(self.candidate_revision):
@@ -405,7 +447,7 @@ class PromotionMachine:
         self.journal.record("report_pinned", "hf_candidate", REQUIREMENTS["report_pinned"], proof)
         self.state = "report_pinned"
 
-    def accept(self):
+    def accept(self) -> None:
         """report_pinned -> accepted. Cross-system verify, Gate D, append Publication."""
         self._require_state("report_pinned")
         # verified_hf_revision: re-verify EVERY byte still fetches + matches
@@ -442,7 +484,7 @@ class PromotionMachine:
         self.journal.record("accepted", "report_pinned", REQUIREMENTS["accepted"], accepted_proof)
         self.state = "accepted"
 
-    def reject(self, reason):
+    def reject(self, reason: str) -> None:
         """Reject from ANY non-terminal state (terminal ``rejected``)."""
         if self.state in TERMINAL_STATES:
             raise PromotionError(f"cannot reject a terminal {self.state!r} run")
@@ -450,7 +492,7 @@ class PromotionMachine:
         self.state = REJECTED
 
     # -- orphan-candidate recovery ----------------------------------------
-    def resume(self):
+    def resume(self) -> Any:
         """Resume an orphaned ``hf_candidate`` -- validate proofs, then recover.
 
         Transient fault -> retry against the captured revision R1 (no second candidate).
@@ -475,7 +517,7 @@ class PromotionMachine:
                 return self._corrective_republish(r1, reason=str(exc))
         raise PromotionError(f"transient failures did not clear for {r1!r}: {last_transient}")
 
-    def _corrective_republish(self, r1, *, reason):
+    def _corrective_republish(self, r1: str, *, reason: str) -> Any:
         """R1 is irreparable: append a rejected disposition + mint corrective R2 (same run_id)."""
         self.ledger.append_rejected_disposition(
             run_id=self.projection.run_id, revision=r1, reason=reason

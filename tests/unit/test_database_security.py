@@ -221,7 +221,7 @@ class TestUpsertRoundTripsThroughARealEngine:
 
 class TestCredentialsAreNotLeaked:
     def test_connection_failure_output_does_not_contain_the_password(
-        self, monkeypatch, capsys
+        self, monkeypatch, caplog
     ):
         db = make_db()
 
@@ -232,11 +232,13 @@ class TestCredentialsAreNotLeaked:
             )
 
         monkeypatch.setattr(db, "enable_connection_and_cursor", boom)
-        db.set_up_db_connection({"password": FAKE_PASSWORD})
-        assert FAKE_PASSWORD not in capsys.readouterr().out
+        with caplog.at_level("DEBUG"):
+            db.set_up_db_connection({"password": FAKE_PASSWORD})
+        assert "could not connect" in caplog.text
+        assert FAKE_PASSWORD not in caplog.text
 
     def test_connection_failure_emits_the_redacted_environment_line(
-        self, monkeypatch, capsys
+        self, monkeypatch, caplog
     ):
         db = make_db()
 
@@ -248,7 +250,7 @@ class TestCredentialsAreNotLeaked:
         assert (
             "No connection for environment: server=db.example.internal, "
             "database=analytics, user=svc_reader (credentials redacted)"
-            in capsys.readouterr().out
+            in caplog.text
         )
 
     def test_connection_failure_still_reports_false_to_the_caller(self, monkeypatch):

@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Any
 import inspect
 import logging
 import os
@@ -6,7 +9,7 @@ import sys
 from loguru import logger
 
 
-def set_logging(cfg):
+def set_logging(cfg: dict[str, Any]) -> dict[str, Any]:
     log_level = cfg["default"]["log_level"].upper()
     logNumericLevel = getattr(logging, log_level)
 

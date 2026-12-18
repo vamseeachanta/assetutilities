@@ -2,6 +2,7 @@
 # ABOUTME: Extracted from common/data.py ReadData and DefineData classes.
 from __future__ import annotations
 
+import logging
 import os
 from functools import reduce
 from typing import Any, Optional, Union
@@ -11,7 +12,9 @@ import pandas as pd
 
 
 class ReadData:
-    def df_filter_by_column_values(self, cfg: dict[str, Any], df: pd.DataFrame, file_index: int = 0) -> pd.DataFrame:
+    def df_filter_by_column_values(
+        self, cfg: dict[str, Any], df: pd.DataFrame, file_index: int = 0
+    ) -> pd.DataFrame:
         if cfg.__contains__("files"):
             filter_dict = cfg["files"]["from_xlsx"][file_index]["filter"]
         else:
@@ -25,7 +28,9 @@ class ReadData:
 
         return df
 
-    def from_df_delete_unwanted_columns(self, df: pd.DataFrame, dropped_column_array: list[int]) -> pd.DataFrame:
+    def from_df_delete_unwanted_columns(
+        self, df: pd.DataFrame, dropped_column_array: list[int]
+    ) -> pd.DataFrame:
         df.drop(df.columns[dropped_column_array], axis=1, inplace=True)
 
         return df
@@ -37,25 +42,36 @@ class ReadData:
         """
         from openpyxl import load_workbook
 
-        wb = load_workbook(cfg["io"])
-
-        sh = wb[cfg["sheet_name"]]
-        keyword_row_number = self.from_xlsx_get_WorkSheetRowNumberWithText(
-            sh, cfg["key_words"]
-        )
+        wb = load_workbook(cfg["io"], data_only=True)
+        try:
+            sh = wb[cfg["sheet_name"]]
+            keyword_row_number = self.from_xlsx_get_WorkSheetRowNumberWithText(
+                sh, cfg["key_words"]
+            )
+        finally:
+            wb.close()
         return keyword_row_number
+
+    def _require_keyword_row(self, cfg: dict[str, Any]) -> int:
+        row_number = self.from_xlsx_get_line_number_containing_keyword(cfg)
+        if row_number is None:
+            raise ValueError(
+                f"None of the keywords {cfg['key_words']} found in sheet "
+                f"{cfg['sheet_name']!r}"
+            )
+        return int(row_number)
 
     def xlsx_to_df_by_keyword_search(self, cfg: dict[str, Any]) -> pd.DataFrame:
         import pandas as pd
 
         cfg.update(cfg["start_row"])
-        row_number_with_keyword = self.from_xlsx_get_line_number_containing_keyword(cfg)
+        row_number_with_keyword = self._require_keyword_row(cfg)
         start_row = (
             cfg["start_row"]["transform"]["scale"] * row_number_with_keyword
             + cfg["start_row"]["transform"]["shift"]
         )
         cfg.update(cfg["end_row"])
-        row_number_with_keyword = self.from_xlsx_get_line_number_containing_keyword(cfg)
+        row_number_with_keyword = self._require_keyword_row(cfg)
         end_row = (
             cfg["end_row"]["transform"]["scale"] * row_number_with_keyword
             + cfg["end_row"]["transform"]["shift"]
@@ -118,15 +134,21 @@ class ReadData:
 
         return df
 
-    def from_xlsx_get_WorkSheetRowNumberWithText(self, sh: Any, KeyWordArray: list[str]) -> Optional[int]:
+    def from_xlsx_get_WorkSheetRowNumberWithText(
+        self, sh: Any, KeyWordArray: list[str]
+    ) -> Optional[int]:
         """
         Objective: To obtain the row number of the worksheet with specified keyword(s)
         """
-        rownum = None
-        for rownum in range(0, sh.nrows):
-            if any(keyword in sh.row_values(rownum) for keyword in KeyWordArray):
+        # xlrd sheets expose row_values(); openpyxl worksheets iterate over rows.
+        # Row numbers are 0-based for both, as the start/end shifts expect.
+        if hasattr(sh, "row_values"):
+            rows: Any = (sh.row_values(rownum) for rownum in range(0, sh.nrows))
+        else:
+            rows = sh.iter_rows(values_only=True)
+        for rownum, row in enumerate(rows):
+            if any(keyword in row for keyword in KeyWordArray):
                 return rownum
-                break
         return None
 
     def read_yml_file(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -182,7 +204,7 @@ class ReadData:
             pages=cfg["files"]["from_pdf"][file_index]["page"],
             suppress_stdout=False,
         )
-        print(df)
+        logging.info(df)
         return df
 
     def update_extension_of_filename(self) -> None:
@@ -198,7 +220,12 @@ class ReadData:
 
         return keyword_line_numbers
 
-    def get_array_rows_containing_keywords(self, array: list[Any], key_words: list[str], cfg: Optional[dict[str, Any]] = None) -> list[Any]:
+    def get_array_rows_containing_keywords(
+        self,
+        array: list[Any],
+        key_words: list[str],
+        cfg: Optional[dict[str, Any]] = None,
+    ) -> list[Any]:
         if cfg is None:
             cfg = {}
         keyword_line_numbers = []
@@ -225,7 +252,7 @@ class ReadData:
         from assetutilities.common.string_utils import FromString
 
         from_string = FromString()
-        line_text = self.from_ascii_file_get_lines_as_string_arrays(cfg)
+        line_text = "".join(self.from_ascii_file_get_lines_as_string_arrays(cfg))
         line_text = from_string.remove_next_line_values(line_text)
         cfg_temp = {"text": line_text}
         cfg_temp.update(cfg["filter"])
@@ -233,16 +260,19 @@ class ReadData:
 
         return result
 
-    def from_ascii_file_get_structured_data_delimited_white_space(self, cfg: dict[str, Any]) -> Union[pd.DataFrame, list[Any]]:
+    def from_ascii_file_get_structured_data_delimited_white_space(
+        self, cfg: dict[str, Any]
+    ) -> Union[pd.DataFrame, list[Any]]:
         import pandas as pd
 
         all_lines_as_strings = self.from_ascii_file_get_lines_as_string_arrays(cfg)
         all_lines_float_objects: list[list[Any]] = []
-        for line_index in range(0, len(all_lines_as_strings)):
-            if "delimiter" not in cfg or cfg["delimiter"] == "space":
-                line_string_objects = all_lines_as_strings[line_index].split()
-            else:
-                print("Unknown delimiter")
+        if cfg.get("delimiter", "space") != "space":
+            raise ValueError(f"Unknown delimiter: {cfg['delimiter']!r}")
+        for line in all_lines_as_strings:
+            line_string_objects = line.split()
+            if not line_string_objects:
+                continue  # blank lines carry no columns
             try:
                 all_lines_float_objects.append(
                     [float(item) for item in line_string_objects]
@@ -251,8 +281,8 @@ class ReadData:
                 all_lines_float_objects.append(line_string_objects)
 
         result: list[list[Any]] = []
-        for line_float_object_index in range(0, len(all_lines_float_objects[0])):
-            result.append([])
+        if all_lines_float_objects:
+            result = [[] for _ in all_lines_float_objects[0]]
 
         for line_index in range(0, len(all_lines_float_objects)):
             for line_float_object_index in range(0, len(all_lines_float_objects[0])):
@@ -260,7 +290,7 @@ class ReadData:
                     all_lines_float_objects[line_index][line_float_object_index]
                 )
 
-        if cfg["DataFrame"]:
+        if cfg.get("DataFrame", False):
             df = pd.DataFrame(columns=cfg.get("columns", None))
             for column_index in range(0, len(df.columns)):
                 df[df.columns[column_index]] = result[column_index]
@@ -272,26 +302,21 @@ class ReadData:
 
         all_lines = []
         if isinstance(cfg["io"], list):
-            from common.ETL_components import ETL_components  # type: ignore[import-not-found]
-
-            etl_components = ETL_components(cfg=None)
-            cfg["io"] = etl_components.convert_text_list_to_combined_text(cfg["io"])
+            cfg["io"] = "".join(cfg["io"])
 
         with open(cfg["io"]) as f:
             for line in f:
                 all_lines.append(line)
 
-        start_line = 1
-        end_line = len(all_lines)
-
+        # An explicit start_line wins over lines_from_end.
+        default_start_line = 1
         if "lines_from_end" in cfg:
-            end_line = len(all_lines)
-            start_line = end_line - cfg["lines_from_end"]
+            default_start_line = len(all_lines) - cfg["lines_from_end"] + 1
 
         if isinstance(cfg.get("start_line"), (list, tuple)):
             start_line = cfg["start_line"][0]
         else:
-            start_line = cfg.get("start_line", 1)
+            start_line = cfg.get("start_line", default_start_line)
 
         if isinstance(cfg.get("end_line"), (list, tuple)):
             end_line = cfg["end_line"][0]
@@ -304,12 +329,7 @@ class ReadData:
         start_line = max(start_line, 1)
         end_line = min(end_line, len(all_lines))
 
-        if end_line is None:
-            result = [all_lines[start_line - 1]]
-        else:
-            result = all_lines[start_line - 1 : end_line]
-
-        return result
+        return all_lines[start_line - 1 : end_line]
 
     def get_file_list_from_folder(
         self, folder_with_file_type: str, with_path: bool = True, with_extension: bool = True
@@ -344,7 +364,12 @@ class DefineData:
         data_frame = pd.DataFrame(columns=columns)
         return data_frame
 
-    def set_value_in_dictionary(self, data_dictionary: dict[str, Any], value: Any, map_list: Optional[list[str]] = None) -> dict[str, Any]:
+    def set_value_in_dictionary(
+        self,
+        data_dictionary: dict[str, Any],
+        value: Any,
+        map_list: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
         read_data = ReadData()
         # TODO Custom define maplist here
         read_data.extract_from_dictionary(data_dictionary, map_list[:-1])[

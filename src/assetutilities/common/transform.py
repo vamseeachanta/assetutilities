@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Optional, Union
 
 import numpy as np
@@ -47,7 +48,9 @@ class Transform:
         # TODO
         pass
 
-    def get_gis_converted_df_superseded(self, data_set_cfg: dict[str, Any], df: pd.DataFrame) -> pd.DataFrame:
+    def get_gis_converted_df_superseded(
+        self, data_set_cfg: dict[str, Any], df: pd.DataFrame
+    ) -> pd.DataFrame:
         if data_set_cfg.__contains__("gis"):
             import pyproj  # type: ignore[import-not-found]
 
@@ -87,13 +90,17 @@ class Transform:
 
         return df
 
-    def dataframe_to_dataframe(self, df: pd.DataFrame, cfg: Optional[dict[str, Any]] = None) -> pd.DataFrame:
+    def dataframe_to_dataframe(
+        self, df: pd.DataFrame, cfg: Optional[dict[str, Any]] = None
+    ) -> pd.DataFrame:
         df_transposed = self.transpose_df(df, cfg)
         df_transposed = self.add_column_to_df(df_transposed, cfg)
 
         return df_transposed
 
-    def dataframe_to_dict(self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    def dataframe_to_dict(
+        self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         if cfg is None:
             cfg = {}
         json_dict = {}
@@ -105,7 +112,9 @@ class Transform:
 
         return json_dict
 
-    def df_JSON_strings_values_to_dict(self, df: Optional[pd.DataFrame], cfg_settings: dict[str, Any]) -> Optional[pd.DataFrame]:
+    def df_JSON_strings_values_to_dict(
+        self, df: Optional[pd.DataFrame], cfg_settings: dict[str, Any]
+    ) -> Optional[pd.DataFrame]:
         if df is not None:
             if cfg_settings.__contains__("json_transformation"):
                 for column in cfg_settings["json_transformation"]["columns"]:
@@ -116,7 +125,9 @@ class Transform:
 
         return df.copy() if df is not None else None
 
-    def dataframe_to_json(self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None) -> Union[str, dict[str, Any]]:
+    def dataframe_to_json(
+        self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
+    ) -> Union[str, dict[str, Any]]:
         import pandas as pd
 
         if cfg is None:
@@ -126,6 +137,9 @@ class Transform:
             orient = cfg.get("orient", "records")
             index = cfg.get("index", True)
             if index:
+                # On a copy: the caller's frame must not gain an index column
+                # (and a second call must not fail because it already has one).
+                df = df.copy()
                 df.insert(0, column="   ", value=list(df.index))
 
             if len(df.columns.unique()) == len(df.columns):
@@ -140,6 +154,7 @@ class Transform:
     def df_transform_repeat_columns_to_unique_columns(
         self, df: pd.DataFrame, transform_character: str = "trailing_alphabet"
     ) -> pd.DataFrame:
+        df = df.copy()
         old_columns = list(df.columns)
         cfg = {"list": old_columns, "transform_character": transform_character}
         new_columns = self.transform_list_to_unique_list(cfg)
@@ -147,60 +162,70 @@ class Transform:
         return df
 
     def transform_list_to_unique_list(self, cfg: dict[str, Any]) -> list[str]:
-        old_list = cfg["list"]
-        old_list.reverse()
+        # Reversed copy: the caller's list keeps its order.
+        old_list = cfg["list"][::-1]
         new_list = old_list.copy()
         transform_character = cfg["transform_character"]
+        if transform_character not in (
+            "trailing_space",
+            "leading_space",
+            "leading_alphabet",
+            "trailing_alphabet",
+        ):
+            raise ValueError(f"Unknown transform_character {transform_character!r}")
         for list_index in range(0, len(old_list)):
             list_element = old_list[list_index]
-            repeat_element_count = new_list.count(list_element)
-            if repeat_element_count == 1:
-                pass
-            elif repeat_element_count > 1:
-                if transform_character == "trailing_space":
-                    new_list[list_index] = new_list[list_index] + " " * (
-                        repeat_element_count - 1
-                    )
-                elif transform_character == "leading_space":
-                    new_list[list_index] = (
-                        " " * (repeat_element_count - 1) + new_list[list_index]
-                    )
-                elif transform_character == "leading_alphabet":
-                    new_list[list_index] = (
-                        "a" * (repeat_element_count - 1) + new_list[list_index]
-                    )
-                elif transform_character == "trailing_alphabet":
-                    new_list[list_index] = new_list[list_index] + "a" * (
-                        repeat_element_count - 1
-                    )
+            padding_count = new_list.count(list_element) - 1
+            if padding_count > 0:
+                character = " " if transform_character.endswith("_space") else "a"
+                candidate = list_element
+                # Pad further while the result is already taken: ["x", "x", "xa"]
+                # must not produce a second "xa".
+                while candidate in new_list:
+                    padding = character * padding_count
+                    if transform_character.startswith("leading_"):
+                        candidate = padding + list_element
+                    else:
+                        candidate = list_element + padding
+                    padding_count += 1
+                new_list[list_index] = candidate
 
         new_list.reverse()
         return new_list
 
-    def add_column_to_df(self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]]) -> Optional[pd.DataFrame]:
+    def add_column_to_df(
+        self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]]
+    ) -> Optional[pd.DataFrame]:
         if df is not None and cfg is not None:
             add_column_to_transposed_df = cfg.get("add_column_to_transposed_df", None)
             if add_column_to_transposed_df is not None:
                 location = add_column_to_transposed_df["location"]
                 header = add_column_to_transposed_df["header"]
                 values = add_column_to_transposed_df["values"]
+                df = df.copy()
                 df.insert(loc=location, column=header, value=values)
 
         return df
 
-    def transpose_df(self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]]) -> Optional[pd.DataFrame]:
+    def transpose_df(
+        self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]]
+    ) -> Optional[pd.DataFrame]:
         df_transposed = df
         if df is not None and cfg is not None:
             transposed_df_column_name = cfg.get("transposed_df_column_name", None)
             if transposed_df_column_name is not None:
                 transpose_df_columns = df[transposed_df_column_name["column"]].tolist()
                 if transposed_df_column_name["drop"]:
-                    df.drop(transposed_df_column_name["column"], axis=1, inplace=True)
+                    df = df.drop(transposed_df_column_name["column"], axis=1)
                 df_transposed = df.T.copy()
                 df_transposed.columns = transpose_df_columns
         return df_transposed
 
-    def dataframe_to_html(self, df: Optional[pd.DataFrame] = None, cfg_settings: Optional[dict[str, Any]] = None) -> Union[str, dict[str, Any]]:
+    def dataframe_to_html(
+        self,
+        df: Optional[pd.DataFrame] = None,
+        cfg_settings: Optional[dict[str, Any]] = None,
+    ) -> Union[str, dict[str, Any]]:
         if cfg_settings is None:
             cfg_settings = {}
         if df is None:
@@ -252,17 +277,22 @@ class Transform:
             df_dict = self.dataframe_to_dict(df)
             return df_dict
 
-    def convert_numpy_types_to_native_python_types(self, cfg: dict[str, Any]) -> Optional[dict[str, Any]]:
+    def convert_numpy_types_to_native_python_types(
+        self, cfg: dict[str, Any]
+    ) -> Optional[dict[str, Any]]:
         if cfg["datatype"] is dict:
             for key in cfg["data"].keys():
-                if type(cfg["data"][key]) not in [str, int, float]:
-                    cfg["data"].update({key: cfg["data"][key].item()})
+                if isinstance(cfg["data"][key], (np.generic, np.ndarray)):
+                    value = cfg["data"][key]
+                    cfg["data"][key] = value.item() if value.size == 1 else value.tolist()
             return cfg["data"]
         else:
-            print("data types not supported")
+            logging.warning("data types not supported")
         return None
 
-    def get_transformed_df(self, cfg_transform: list[dict[str, Any]], df: pd.DataFrame) -> pd.DataFrame:
+    def get_transformed_df(
+        self, cfg_transform: list[dict[str, Any]], df: pd.DataFrame
+    ) -> pd.DataFrame:
         transformed_df = df.copy()
         df_columns = list(df.columns)
         for transform_item in cfg_transform:

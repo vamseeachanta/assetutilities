@@ -20,6 +20,7 @@ Determinism fields are COMPUTED, never hardcoded:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import dataclasses
 import datetime
 import hashlib
@@ -128,7 +129,7 @@ def result_hash(payload: dict) -> str:
     return _sha256_hexdigest(json.dumps(canon, sort_keys=True, default=str))
 
 
-def compute_reproducible(rerun_fn, first_hash: str, verify: bool) -> bool | None:
+def compute_reproducible(rerun_fn: Callable[[], str], first_hash: str, verify: bool) -> bool | None:
     """Opt-in determinism check.
 
     ``verify=False`` returns ``None`` ("not checked") -- an honest default, never

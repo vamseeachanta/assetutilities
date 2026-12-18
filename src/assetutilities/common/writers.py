@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import logging
+import os
+import shutil
 from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
 import yaml
+
+
+class _NoAliasDumper(yaml.SafeDumper):
+    """Writes repeated objects in full instead of as YAML anchors/aliases."""
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
 
 
 class SaveData:
@@ -17,24 +26,25 @@ class SaveData:
         with open(fileName + ".json", "w") as f:
             json.dump(data, f)
 
-    def saveDataYaml(self, data: Any, fileName: str, default_flow_style: Any = False, sort_keys: bool = False) -> None:
-        import yaml
-
+    def saveDataYaml(
+        self,
+        data: Any,
+        fileName: str,
+        default_flow_style: Any = False,
+        sort_keys: bool = False,
+    ) -> None:
         if default_flow_style is None:
             with open(fileName + ".yml", "w") as f:
                 yaml.dump(data, f)
 
         elif default_flow_style == "NonAlias":
             with open(fileName + ".yml", "w") as f:
-                yaml.dump(data, f, Dumper=noalias_dumper)  # type: ignore[name-defined]
-        elif default_flow_style == "ruamel":
-            from ruamel.yaml import ruamel
+                yaml.dump(data, f, Dumper=_NoAliasDumper)
+        elif default_flow_style in ("ruamel", "round_trip_dump"):
+            # Shared comment/format preserving writer, as in saveData.saveDataYaml.
+            from assetutilities.modules.yml_utilities.ruamel_yaml import save_yml
 
-            with open(fileName + ".yml", "w") as f:
-                ruamel.yaml.dump(data, f)
-        elif default_flow_style == "round_trip_dump":
-            with open(fileName + ".yml", "w") as f:
-                ruamel.yaml.round_trip_dump(data, f)  # type: ignore[used-before-def]
+            save_yml(data, fileName + ".yml")
         else:
             file_path = fileName + ".yml"
             with open(file_path, "w") as f:
@@ -45,37 +55,24 @@ class SaveData:
     def saveDataFrame(self, df: pd.DataFrame, fileName: str) -> None:
         df.to_csv(fileName + ".csv")
 
-    def save_ascii_file_from_array(self, array: list[Any], file_name: str, extension: str = "") -> None:
+    def save_ascii_file_from_array(
+        self, array: list[Any], file_name: str, extension: str = ""
+    ) -> None:
         with open(file_name + extension, "w") as f:
-            for line_index in range(0, len(array)):
-                if type(array[line_index]) is list:
-                    from common.ETL_components import ETL_components
-
-                    etl_components = ETL_components(cfg=None)
-                    array[line_index] = (
-                        etl_components.convert_text_list_to_combined_text(
-                            array[line_index]
-                        )
-                    )
-                f.write(array[line_index])
-                if "\n" not in array[line_index]:
+            for item in array:
+                line = "".join(item) if isinstance(item, list) else item
+                f.write(line)
+                if "\n" not in line:
                     f.write("\n")
 
-    def DataFrame_To_xlsx_xlsxwriter(df: Any, data: dict[str, Any]) -> None:
+    def DataFrame_To_xlsx_xlsxwriter(
+        self, df: pd.DataFrame, data: dict[str, Any]
+    ) -> None:
         """
         https://xlsxwriter.readthedocs.io/working_with_pandas.html
         """
-        writer = pd.ExcelWriter(data["FileName"], engine="xlsxwriter")
-        wb = writer.book
-
-        try:
-            wb[data["SheetName"]]
-        except Exception:
-            wb.create_sheet(data["SheetName"])
-            wb[data["SheetName"]]
-
-        df.to_excel(writer, data["SheetName"])
-        writer.save()
+        with pd.ExcelWriter(data["FileName"], engine="xlsxwriter") as writer:
+            df.to_excel(writer, sheet_name=data["SheetName"])
 
     """
     References:
@@ -84,33 +81,25 @@ class SaveData:
     """
 
     def DataFrame_To_xlsx_openpyxl(self, df: pd.DataFrame, data: dict[str, Any]) -> None:
-        import pandas as pd
-        from openpyxl import load_workbook
-
-        try:
-            wb = load_workbook(data["FileName"])
+        """Write ``df`` to a sheet, keeping the other sheets of an existing file."""
+        if os.path.isfile(data["FileName"]):
+            writer = pd.ExcelWriter(
+                data["FileName"], engine="openpyxl", mode="a", if_sheet_exists="replace"
+            )
+        else:
             writer = pd.ExcelWriter(data["FileName"], engine="openpyxl")
-            writer.wb = wb
-        except Exception:
-            writer = pd.ExcelWriter(data["FileName"])
+        with writer:
+            df.to_excel(writer, sheet_name=data["SheetName"])
 
-        try:
-            wb[data["SheetName"]]
-        except Exception:
-            wb.create_sheet(data["SheetName"])
-            wb[data["SheetName"]]
-
-        df.to_excel(writer, data["SheetName"])
-        writer.save()
-
-    def DataFrameArray_To_xlsx_openpyxl(self, dfArray: list[pd.DataFrame], data: dict[str, Any]) -> None:
-        import pandas as pd
-
-        print("Opening new workbook")
-        writer = pd.ExcelWriter(data["FileName"], engine="openpyxl")
-
-        for dfIndex in range(0, len(dfArray)):
-            dfArray[dfIndex].to_excel(writer, sheet_name=data["SheetNames"][dfIndex])
+    def DataFrameArray_To_xlsx_openpyxl(
+        self, dfArray: list[pd.DataFrame], data: dict[str, Any]
+    ) -> None:
+        logging.info("Opening new workbook")
+        with pd.ExcelWriter(data["FileName"], engine="openpyxl") as writer:
+            for dfIndex in range(0, len(dfArray)):
+                dfArray[dfIndex].to_excel(
+                    writer, sheet_name=data["SheetNames"][dfIndex]
+                )
 
             """
             References:
@@ -129,31 +118,30 @@ class SaveData:
             #     columns = len(dfArray[dfIndex].columns)+1
             #     ws.cell(row=rows, column=columns).border = thin_border
 
-        writer._save()
-
     def df_to_sheet_in_existing_workbook(self, cfg: dict[str, Any]) -> None:
         # cfg_example = {'template_file_name': file_name, 'sheetname': sheetname, 'saved_file_name': file_name, 'if_sheet_exists': 'replace', 'df': df, 'index': False}
 
         template_file_name = cfg["template_file_name"]
-        cfg["saved_file_name"]
+        saved_file_name = cfg.get("saved_file_name") or template_file_name
         sheetname = cfg["sheetname"]
         df = cfg["df"]
         if_sheet_exists = cfg.get("if_sheet_exists", "replace")
         index = cfg.get("index", True)
 
         if len(df) > 0:
+            # Never edit the template itself when another output name is given.
+            if os.path.abspath(saved_file_name) != os.path.abspath(template_file_name):
+                shutil.copyfile(template_file_name, saved_file_name)
             with pd.ExcelWriter(
-                template_file_name,
+                saved_file_name,
                 engine="openpyxl",
                 if_sheet_exists=if_sheet_exists,
                 mode="a",
             ) as writer:
                 df.to_excel(writer, sheet_name=sheetname, index=index)
-            logging.info(
-                "Data write to sheet {sheetname} {Fore.GREEN}    SUCCESS... {Style.RESET_ALL}"
-            )
+            logging.info(f"Data write to sheet {sheetname} SUCCESS...")
         else:
-            logging.info("{Fore.RED}No data to write to sheet{Style.RESET_ALL}")
+            logging.info(f"No data to write to sheet {sheetname}")
 
     def df_to_table_as_image(self, df: pd.DataFrame, cfg: dict[str, Any]) -> None:
         (ax, fig) = self.render_df_table(
@@ -194,7 +182,6 @@ class SaveData:
         **kwargs: Any,
     ) -> Any:
         import matplotlib.pyplot as plt
-        import six
 
         if bbox is None:
             bbox = [0, 0, 1, 1]
@@ -208,6 +195,8 @@ class SaveData:
             )
             fig, ax = plt.subplots(figsize=size)
             ax.axis("off")
+        else:
+            fig = ax.figure
 
         mpl_table = ax.table(
             cellText=data.values, bbox=bbox, colLabels=data.columns, **kwargs
@@ -216,7 +205,7 @@ class SaveData:
         mpl_table.auto_set_font_size(False)
         mpl_table.set_fontsize(font_size)
 
-        for k, cell in six.iteritems(mpl_table._cells):
+        for k, cell in mpl_table.get_celld().items():
             cell.set_edgecolor(edge_color)
             if k[0] == 0 or k[1] < header_columns:
                 cell.set_text_props(weight="bold", color="w")
@@ -226,12 +215,11 @@ class SaveData:
         return ax, fig
 
     def write_ascii_file_from_text(self, text: str, file_name: str) -> None:
-        f = open(file_name, "wb")
-        f.write(text.encode())
-        f.close()
+        with open(file_name, "wb") as f:
+            f.write(text.encode())
 
     def WriteOrcaFlexYMLFile(self, Files: list[Any], output_filename: str) -> None:
-        print(f'Write file: "{output_filename}" .... ')
+        logging.info(f'Write file: "{output_filename}" .... ')
         with open(output_filename, "w") as f:
             for file in Files:
                 if isinstance(file, str):
@@ -239,4 +227,4 @@ class SaveData:
                         f.write(infile.read())
                 else:
                     yaml.dump(file, f)
-        print(f'Write file: "{output_filename}" .... COMPLETE')
+        logging.info(f'Write file: "{output_filename}" .... COMPLETE')

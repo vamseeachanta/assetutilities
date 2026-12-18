@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import importlib.util
 import logging
 import os
 from pathlib import Path
+from typing import Any, Optional, Union
 
 from webcolors import rgb_to_hex
 
@@ -10,11 +13,11 @@ from assetutilities.common.data import SaveData
 save_data = SaveData()
 
 
-def get_valid_file_name(file_name):
+def get_valid_file_name(file_name: str) -> None:
     pass
 
 
-def get_module_path(module=None):
+def get_module_path(module: Optional[str] = None) -> str:
     # The deprecated `imp` module was removed in Python 3.12; use importlib
     # (review 2026-05-23). `imp.find_module` returned the package directory for
     # packages and the source file for plain modules; reproduce that here.
@@ -36,7 +39,9 @@ def get_module_path(module=None):
 
 
 # Determine if file is valid
-def is_dir_valid_func(dir, analysis_root_folder=None):
+def is_dir_valid_func(
+    dir: Any, analysis_root_folder: Optional[str] = None
+) -> tuple[bool, Any]:
     dir_is_valid = True
     
     # MODIFIED: Always check analysis_root_folder FIRST when provided
@@ -75,7 +80,9 @@ def is_dir_valid_func(dir, analysis_root_folder=None):
 
 
 # Determine if file is valid
-def is_file_valid_func(file_name, analysis_root_folder=None):
+def is_file_valid_func(
+    file_name: Any, analysis_root_folder: Optional[str] = None
+) -> tuple[bool, Any]:
     file_is_valid = True
     
     # MODIFIED: Always check analysis_root_folder FIRST when provided
@@ -113,14 +120,20 @@ def is_file_valid_func(file_name, analysis_root_folder=None):
     return file_is_valid, file_name
 
 
-def get_repository_filename(cfg):
+def _library_directory(library_name: str) -> Path:
+    lib_spec = importlib.util.find_spec(library_name)
+    if lib_spec is None or lib_spec.origin is None:
+        raise ImportError(f"Library '{library_name}' not found")
+    return Path(lib_spec.origin).parent
+
+
+def get_repository_filename(cfg: dict[str, Any]) -> tuple[bool, str]:
     file_is_valid = True
     filename_with_repo_path = cfg["filename"]
     library_name = cfg["library_name"]
-    repository_path = cfg["repository_path"]
+    repository_path = cfg.get("repository_path")
 
-    lib_spec = importlib.util.find_spec(library_name)
-    lib_path = Path(lib_spec.origin).parent
+    lib_path = _library_directory(library_name)
 
     if repository_path is not None:
         repo_path = repository_path
@@ -130,20 +143,18 @@ def get_repository_filename(cfg):
         raise FileNotFoundError("Directory Not Found")
     filename_with_repo_path = os.path.join(repo_path, cfg["filename"])
     if not os.path.isfile(filename_with_repo_path):
-        file_is_valid = False
-        raise FileNotFoundError()
+        raise FileNotFoundError(f"File not found: {filename_with_repo_path}")
 
     return file_is_valid, filename_with_repo_path
 
 
-def get_repository_filepath(cfg):
+def get_repository_filepath(cfg: dict[str, Any]) -> tuple[bool, str]:
     dir_is_valid = True
     repo_filepath = cfg["filepath"]
     library_name = cfg["library_name"]
-    repository_path = cfg["repository_path"]
+    repository_path = cfg.get("repository_path")
 
-    lib_spec = importlib.util.find_spec(library_name)
-    lib_path = Path(lib_spec.origin).parent
+    lib_path = _library_directory(library_name)
 
     if repository_path is not None:
         repo_full_filepath = repository_path
@@ -155,24 +166,28 @@ def get_repository_filepath(cfg):
     return dir_is_valid, repo_full_filepath
 
 
-def add_cwd_to_filename(file_name, cwd=None):
+def add_cwd_to_filename(file_name: str, cwd: Optional[str] = None) -> str:
+    if cwd is None:
+        cwd = os.getcwd()
     if not file_name.startswith(os.path.sep):
         file_name = os.path.join(cwd, file_name)
 
     return file_name
 
 
-def get_common_name_from_2_filenames(filename1, filename2):
+def get_common_name_from_2_filenames(filename1: str, filename2: str) -> str:
     # get file root directory
     stem1 = Path(filename1).stem
     stem2 = Path(filename2).stem
     commonprefix = os.path.commonprefix([stem1, stem2])
-    uniquebasename = stem1 + "_" + Path(filename2).stem.replace(commonprefix, "")
+    uniquebasename = stem1 + "_" + stem2[len(commonprefix) :]
 
     return uniquebasename
 
 
-def get_colors(set="single", n=15):
+def get_colors(
+    set: str = "single", n: int = 15
+) -> Union[list[str], dict[str, list[str]]]:
     """
     https://help.tableau.com/current/pro/desktop/en-us/formatting_create_custom_colors.htm
     """
@@ -192,7 +207,7 @@ def get_colors(set="single", n=15):
                 "#1f77b4",
             ]
         else:
-            colors = [
+            rgb_colors = [
                 (31, 119, 180),
                 (174, 199, 232),
                 (255, 127, 14),
@@ -214,14 +229,14 @@ def get_colors(set="single", n=15):
                 (23, 190, 207),
                 (158, 218, 229),
             ]
-            colors = [rgb_to_hex(color) for color in colors]
+            colors = [rgb_to_hex(color) for color in rgb_colors]
     elif set == "multi":
         if n <= 8:
             color_1 = ["#0F6BE9", "#043F8F", "#001E45"]
             color_2 = ["#D1350A", "#B23000", "#2F1202"]
             color_3 = ["#A06900", "#5D4101", "#2C1B07"]
-            color_4 = ["#05B25D", "#044B32", "#012B1"]
-            color_5 = ["#A37BFA", "#492D99", "#019OA52"]
+            color_4 = ["#05B25D", "#044B32", "#012B1A"]
+            color_5 = ["#A37BFA", "#492D99", "#190A52"]
             color_6 = ["#017C9D", "#D1485B", "#062530"]
             color_7 = ["#D2186D", "#880C3E", "#3A0116"]
             color_8 = ["#DC1830", "#830A12", "#340301"]
@@ -256,17 +271,16 @@ def get_colors(set="single", n=15):
                 color_7[2],
                 color_8[2],
             ]
-            set1 = [rgb_to_hex(color) for color in set1]
-            set2 = [rgb_to_hex(color) for color in set2]
-            set3 = [rgb_to_hex(color) for color in set3]
-            colors = {"set1": set1, "set2": set2, "set3": set3}
+            return {"set1": set1, "set2": set2, "set3": set3}
         else:
             raise ValueError("Number of colors must be less than 9")
+    else:
+        raise ValueError(f"Unknown color set {set!r}; use 'single' or 'multi'")
 
     return colors
 
 
-def save_application_cfg(cfg_base):
+def save_application_cfg(cfg_base: Any) -> None:
     output_dir = cfg_base.Analysis["result_folder"]
 
     filename = cfg_base.Analysis["file_name"]

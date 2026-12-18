@@ -12,7 +12,7 @@ from assetutilities.units.quantity import ProvenanceEntry, TrackedQuantity
 from assetutilities.units.registry import get_registry
 
 
-def unit_checked(**unit_specs: str) -> Callable:
+def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Decorator factory that validates and converts units on function arguments.
 
     Keyword arguments map parameter names to expected pint unit strings.  The
@@ -35,9 +35,8 @@ def unit_checked(**unit_specs: str) -> Callable:
     """
     return_unit: str | None = unit_specs.pop("_return", None)
 
-    def decorator(fn: Callable) -> Callable:
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         sig = inspect.signature(fn)
-        param_names = list(sig.parameters.keys())
 
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -46,9 +45,8 @@ def unit_checked(**unit_specs: str) -> Callable:
 
             had_tracked = False
             provenance_entries: list[ProvenanceEntry] = []
-            converted_args: dict[str, Any] = {}
 
-            for name, value in bound.arguments.items():
+            for name, value in list(bound.arguments.items()):
                 expected_unit = unit_specs.get(name)
 
                 if isinstance(value, TrackedQuantity):
@@ -57,14 +55,14 @@ def unit_checked(**unit_specs: str) -> Callable:
                     if expected_unit is not None:
                         converted = value.to(expected_unit)
                         provenance_entries.extend(converted.provenance)
-                        converted_args[name] = converted.magnitude
+                        bound.arguments[name] = converted.magnitude
                     else:
                         provenance_entries.extend(value.provenance)
-                        converted_args[name] = value.magnitude
-                else:
-                    converted_args[name] = value
+                        bound.arguments[name] = value.magnitude
 
-            result = fn(**converted_args)
+            # bound.args/kwargs keep *args, **kwargs and positional-only
+            # parameters in place, which fn(**arguments) does not.
+            result = fn(*bound.args, **bound.kwargs)
 
             if return_unit is not None and had_tracked:
                 source = f"{fn.__module__}.{fn.__qualname__}"

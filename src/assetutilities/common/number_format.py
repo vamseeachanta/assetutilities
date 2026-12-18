@@ -12,6 +12,7 @@ class NumberFormat:
     def format_number(self, number: Any, format_string: str) -> str:
         return format_string.format(number)
 
+    @staticmethod
     def eformat(f: Any, prec: int, exp_digits: int) -> str:
         s = "%.*e" % (prec, f)
         mantissa, exp = s.split("e")

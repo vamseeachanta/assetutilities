@@ -1,0 +1,102 @@
+# ABOUTME: Regression and branch tests for reading tables from ZIP files and zipping by stem.
+# ABOUTME: Covers encodings, unreadable members, empty archives and the worker limit.
+
+import zipfile
+from pathlib import Path
+
+import pytest
+from assetutilities.modules.zip_utilities import zip_utilities
+from assetutilities.modules.zip_utilities.zip_files_to_dataframe import ZipFilestoDf
+from assetutilities.modules.zip_utilities.zip_utilities import ZipUtilities
+
+
+def read(path, column_names=None, nrows=None):
+    settings = {"file_name": str(path), "column_names": column_names, "nrows": nrows}
+    return ZipFilestoDf().zip_file_to_dataframe({"zip_utilities": settings})
+
+
+@pytest.fixture
+def archive(tmp_path):
+    def build(members):
+        path = tmp_path / "a.zip"
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, content in members.items():
+                zf.writestr(name, content)
+        return path
+
+    return build
+
+
+class TestZipToDataframe:
+    def test_members_are_keyed_by_stem(self, archive):
+        frames = read(archive({"d/": "", "d/one.csv": "a,b\n1,2\n", "two.txt": "a\n3\n"}))
+        assert {name: frame.to_dict("list") for name, frame in frames.items()} == {
+            "one": {"a": [1], "b": [2]},
+            "two": {"a": [3]},
+        }
+
+    def test_latin1_text_is_read(self, archive):
+        frames = read(archive({"one.csv": "name\nM\xfcnchen\n".encode("latin-1")}))
+        assert frames["one"]["name"].tolist() == ["M\xfcnchen"]
+
+    def test_column_names_and_row_limit(self, archive):
+        frames = read(archive({"one.csv": "a,b\n1,2\n3,4\n"}), ["x", "y"], nrows=1)
+        assert frames["one"].to_dict("list") == {"x": [1], "y": [2]}
+
+    def test_unreadable_member_does_not_stop_the_others(self, archive):
+        frames = read(archive({"empty.csv": "", "one.csv": "a\n1\n"}))
+        assert list(frames) == ["one"]
+
+    def test_empty_archive_is_rejected(self, archive):
+        with pytest.raises(ValueError, match="is empty"):
+            read(archive({}))
+
+
+class TestZipByStem:
+    def cfg(self, tmp_path, stems, **parallel):
+        source = tmp_path / "in"
+        source.mkdir()
+        for stem in stems:
+            (source / f"{stem}.csv").write_text(stem)
+            (source / f"{stem}.log").write_text("skipped")
+        return {
+            "basename": "zip_utilities",
+            "analysis_settings": {"flag": True, "by": "stem"},
+            "file_management": {
+                "filename": {"extension": ["csv"]},
+                "input_files": {"csv": [Path(f"{stem}.csv") for stem in stems]},
+            },
+            "analysis": {"input_directory": str(source), "filename": {"extension": ["csv"]}},
+            "Analysis": {
+                "analysis_root_folder": str(tmp_path),
+                "result_folder": str(tmp_path),
+            },
+            "parallel_processing": parallel,
+        }
+
+    def test_sequential_run_zips_and_unzips(self, tmp_path):
+        cfg = ZipUtilities().router(self.cfg(tmp_path, ["one", "two"], enabled=False))
+        results = cfg["zip_utilities"]
+        assert [item["stem"] for item in results] == ["one", "two"]
+        ZipUtilities().unzip_files(results[0]["zip_file_path"], str(tmp_path / "out"))
+        assert [p.name for p in (tmp_path / "out").iterdir()] == ["one.csv"]
+
+    def test_failed_stem_is_left_out(self, tmp_path):
+        cfg = self.cfg(tmp_path, ["one"], enabled=False)
+        cfg["Analysis"]["result_folder"] = str(tmp_path / "absent")
+        assert ZipUtilities().router(cfg)["zip_utilities"] == []
+
+    @pytest.mark.parametrize("requested", ["auto", 500, -1])
+    def test_worker_count_stays_within_the_windows_limit(
+        self, tmp_path, monkeypatch, requested
+    ):
+        asked = []
+        monkeypatch.setattr(zip_utilities, "cpu_count", lambda: 128)
+        monkeypatch.setattr(
+            ZipUtilities,
+            "_process_stems_parallel",
+            lambda self, cfg, stems, folder, extensions, workers: asked.append(workers) or [],
+        )
+        stems = [f"s{i:03d}" for i in range(100)]
+        ZipUtilities().router(self.cfg(tmp_path, stems, max_workers=requested))
+        assert asked == [61]

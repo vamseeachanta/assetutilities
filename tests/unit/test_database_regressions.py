@@ -1,0 +1,397 @@
+# ABOUTME: Regression and branch tests for common/database.py that need no database server.
+# ABOUTME: Drivers are faked; pandas writes go to an in-memory SQLite connection.
+
+import sqlite3
+import sys
+import types
+
+import pandas as pd
+import pytest
+from assetutilities.common.database import Database, get_db_connection
+
+# Synthetic, non-secret. Contains characters that URL-encoding changes.
+FAKE_PASSWORD = "n0t/a real+password"
+
+
+def properties(server_type, **extra):
+    return {
+        "server_type": server_type,
+        "server": "db.example.internal",
+        "database": "analytics",
+        "user": "reader",
+        "password": FAKE_PASSWORD,
+        "port": 5432,
+        **extra,
+    }
+
+
+class FakeEngine:
+    def connect(self):
+        return "connection"
+
+
+@pytest.fixture
+def drivers(monkeypatch):
+    """Install fake drivers; ``drivers.error`` makes create_engine fail."""
+    state = types.SimpleNamespace(error=None, urls=[])
+
+    def create_engine(url, **_options):
+        state.urls.append(url)
+        if state.error is not None:
+            raise state.error
+        return FakeEngine()
+
+    fakes = {
+        "sqlalchemy": types.SimpleNamespace(create_engine=create_engine),
+        "psycopg2": types.SimpleNamespace(Error=RuntimeError),
+        "pyodbc": types.SimpleNamespace(),
+        "pymongo": types.SimpleNamespace(
+            MongoClient=lambda: types.SimpleNamespace(
+                admin=types.SimpleNamespace(command=lambda _name: {"ok": 1})
+            )
+        ),
+    }
+    for name, module in fakes.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    return state
+
+
+class TestConnectionStatus:
+    @pytest.mark.parametrize("server_type", ["postgresql", "mssql"])
+    def test_success(self, drivers, server_type):
+        dbe, connected = get_db_connection(properties(server_type))
+        assert connected is True
+        assert dbe.conn == "connection"
+        assert dbe.set_up_db_connection({}) is True
+
+    @pytest.mark.parametrize("server_type", ["postgresql", "mssql", "mongodb"])
+    def test_driver_failure_is_not_reported_as_success(self, drivers, server_type):
+        drivers.error = RuntimeError("unreachable")
+        dbe, connected = get_db_connection(properties(server_type))
+        assert connected is False
+        assert dbe.set_up_db_connection({}) is False
+
+    @pytest.mark.parametrize("server_type", ["postgresql", "mssql"])
+    def test_driver_error_never_logs_the_password(self, drivers, caplog, server_type):
+        from urllib.parse import quote_plus
+
+        secrets = [FAKE_PASSWORD, quote_plus(FAKE_PASSWORD)]
+        drivers.error = RuntimeError(f"bad url {secrets[0]} / {secrets[1]}")
+        with caplog.at_level("DEBUG"):
+            get_db_connection(properties(server_type))
+        assert "bad url" in caplog.text
+        assert not any(secret in caplog.text for secret in secrets)
+
+    def test_raised_error_is_redacted_too(self, monkeypatch, caplog):
+        def fail(_self):
+            raise RuntimeError(f"bad {FAKE_PASSWORD}")
+
+        monkeypatch.setattr(Database, "enable_connection_and_cursor", fail)
+        assert get_db_connection(properties("postgresql"))[1] is False
+        assert "bad ***" in caplog.text
+        assert FAKE_PASSWORD not in caplog.text
+
+    def test_generic_mssql_driver_falls_back_to_the_specific_one(self, drivers, monkeypatch):
+        seen = []
+
+        def create_engine(url, **_options):
+            seen.append(url)
+            if len(seen) == 1:
+                raise RuntimeError("no generic driver")
+            return FakeEngine()
+
+        monkeypatch.setattr(sys.modules["sqlalchemy"], "create_engine", create_engine)
+        assert get_db_connection(properties("mssql"))[1] is True
+        assert "ODBC+Driver+13" in seen[1]
+
+    def test_trusted_mssql_connection_has_no_credentials(self, drivers):
+        assert get_db_connection(properties("mssql", user=None))[1] is True
+        assert "Trusted_Connection" in drivers.urls[0]
+        assert "Pwd" not in drivers.urls[0]
+
+    def test_explicit_connection_string_is_used(self, drivers):
+        cfg = properties("postgresql", connection_string="postgresql://x/y")
+        assert get_db_connection(cfg)[1] is True
+        assert drivers.urls == ["postgresql://x/y"]
+
+    def test_access_failure_is_raised(self, drivers, monkeypatch):
+        def connect(_text):
+            raise RuntimeError("no driver")
+
+        monkeypatch.setitem(sys.modules, "pyodbc", types.SimpleNamespace(connect=connect))
+        with pytest.raises(ConnectionError, match="no driver"):
+            Database(properties("accdb")).enable_connection_and_cursor()
+
+
+@pytest.fixture
+def db():
+    """A Database whose engine and connection are one in-memory SQLite database."""
+    instance = Database({"server_type": "sqlite"})
+    instance.engine = instance.conn = sqlite3.connect(":memory:")
+    instance.parse_dates = None
+    yield instance
+    instance.conn.close()
+
+
+class TestSaveToDb:
+    def rows(self, db, table="t"):
+        return pd.read_sql_query(f"select * from {table}", db.conn)
+
+    @pytest.mark.parametrize("if_exists", ["replace", "append"])
+    def test_every_chunk_is_kept(self, db, monkeypatch, if_exists):
+        pd.DataFrame({"a": [99]}).to_sql("t", db.conn, index=False)
+        monkeypatch.setattr(Database, "SAVE_CHUNK_ROWS", 2)
+        db.save_to_db(pd.DataFrame({"a": range(5)}), "t", if_exists=if_exists)
+        old = [99] if if_exists == "append" else []
+        assert self.rows(db)["a"].tolist() == old + [0, 1, 2, 3, 4]
+
+    def test_fail_still_refuses_an_existing_table(self, db, monkeypatch):
+        pd.DataFrame({"a": [99]}).to_sql("t", db.conn, index=False)
+        monkeypatch.setattr(Database, "SAVE_CHUNK_ROWS", 2)
+        with pytest.raises(ValueError, match="already exists"):
+            db.save_to_db(pd.DataFrame({"a": range(5)}), "t", if_exists="fail")
+        assert self.rows(db)["a"].tolist() == [99]
+
+    def test_empty_frame_writes_nothing(self, db):
+        db.save_to_db(pd.DataFrame({"a": []}), "t")
+        assert db.conn.execute("select count(*) from sqlite_master").fetchone() == (0,)
+
+    @pytest.mark.parametrize(
+        ("arguments", "columns"),
+        [
+            ({}, ["a"]),
+            ({"index": True}, ["index", "a"]),
+            ({"cfg": {"index": True, "index_label": "row"}}, ["row", "a"]),
+        ],
+    )
+    def test_index_option(self, db, arguments, columns):
+        db.save_to_db(pd.DataFrame({"a": [1]}), "t", **arguments)
+        assert self.rows(db).columns.tolist() == columns
+
+    @pytest.mark.parametrize("exists", [True, False])
+    def test_pre_conditions_run_only_for_an_existing_table(self, db, monkeypatch, exists):
+        inspected, executed = [], []
+
+        def has_table(name, schema=None):
+            inspected.append((name, schema))
+            return exists
+
+        inspector = types.SimpleNamespace(has_table=has_table)
+        monkeypatch.setitem(
+            sys.modules, "sqlalchemy", types.SimpleNamespace(inspect=lambda _engine: inspector)
+        )
+        monkeypatch.setattr(
+            db, "executeQueryWithParameters", lambda query, arg_array: executed.append(query)
+        )
+        cfg = {
+            "table_name": "t",
+            "pre_conditions": {"flag": True, "sets": [{"sql": "delete", "arg_array": []}]},
+        }
+        db.save_to_db(pd.DataFrame({"a": [1]}), cfg=cfg)
+        assert inspected == [("t", None)]
+        assert executed == (["delete"] if exists else [])
+
+    def test_application_data_sets(self, db):
+        cfg = types.SimpleNamespace(
+            save_data={
+                "sets": [
+                    {"attribute": "frame", "table_name": "t"},
+                    {"attribute": "nothing", "table_name": "u"},
+                ]
+            }
+        )
+        app = types.SimpleNamespace(cfg=cfg, frame=pd.DataFrame({"a": [1]}), nothing=None)
+        db.save_application_data(app)
+        assert self.rows(db)["a"].tolist() == [1]
+
+
+class TestQueries:
+    @pytest.mark.parametrize(
+        ("arguments", "expected"),
+        [
+            ([], "exec dbo.p"),
+            (["x"], "exec dbo.p 'x'"),
+            ([5], "exec dbo.p 5"),
+            (["O'Brien", 2, None], "exec dbo.p 'O''Brien', 2, NULL"),
+        ],
+    )
+    def test_stored_procedure_arguments(self, db, monkeypatch, arguments, expected):
+        queries = []
+        monkeypatch.setattr(pd, "read_sql_query", lambda query, _conn: queries.append(query))
+        db.get_df_from_stored_procedure("p", arguments)
+        assert queries == [expected]
+
+    @pytest.mark.parametrize("count", [0, 1, 5, 9])
+    def test_any_number_of_script_arguments(self, db, tmp_path, count):
+        columns = ", ".join(f"{{}} as c{i}" for i in range(count)) or "'{}' as c0"
+        script = tmp_path / "q.sql"
+        script.write_text(f"select {columns}")
+        df = db.executeScriptsFromFile(str(script), list(range(count)))
+        assert df.iloc[0].tolist() == (list(range(count)) or ["{}"])
+        df = db.executeQueryWithParameters(f"select {columns}", list(range(count)))
+        assert df.iloc[0].tolist() == (list(range(count)) or ["{}"])
+
+    def test_failed_query_is_logged_and_gives_none(self, db, caplog):
+        assert db.executeQueryWithParameters("select nonsense") is None
+        assert "Command skipped" in caplog.text
+
+    def test_plain_query(self, db):
+        assert db.get_df_from_query("select 1 as a")["a"].tolist() == [1]
+
+    def test_scripts_are_found_below_the_working_directory(self, db, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        folder = tmp_path / "data_manager" / "data" / "sqlite" / "definitions" / "functions"
+        folder.mkdir(parents=True)
+        for name in ("sql_version", "tables_in_database", "functions_in_database"):
+            (folder / f"{name}.sql").write_text(f"select '{name}' as a")
+        (folder / "get_all_records_from_table.sql").write_text("select '{}' as a")
+        assert db.get_db_version()["a"].tolist() == ["sql_version"]
+        assert db.get_db_tables()["a"].tolist() == ["tables_in_database"]
+        assert db.get_db_functions()["a"].tolist() == ["functions_in_database"]
+        db.schema = "s"
+        assert db.get_input_data_set("t")["a"].tolist() == ["s.t"]
+        assert db.get_schema_statistics_class()["a"].tolist() == ["s.StatisticsClass"]
+        (folder / "table_columns_info.sql").write_text("select '{}' as a")
+        tables = pd.DataFrame({"TABLE_NAME": ["t", "u"], "TABLE_SCHEMA": ["s", "w"]})
+        columns, names = db.get_columns_for_all_db_tables(tables)
+        assert names == ["t", "u"]
+        assert [frame["a"].tolist() for frame in columns] == [["s.t"], ["w.u"]]
+
+    def test_missing_scripts_are_logged(self, db, tmp_path, monkeypatch, caplog):
+        monkeypatch.chdir(tmp_path)
+        db.schema = "s"
+        assert db.get_db_version() is None
+        assert db.get_db_tables() is None
+        assert db.get_db_functions() is None
+        assert db.get_input_data_set("t") is None
+        assert db.get_table_statistics_from_db("t") is None
+        assert db.get_table_columns("t") is None
+        assert db.get_table_column_statistics("t", "c", "float") is None
+        assert db.get_table_column_time_traces("t", "c", "float", 0, 1, "time") is None
+        assert caplog.text.count("Not a valid filename") == 8
+
+    def test_input_data_sets_become_attributes(self, db):
+        db.get_input_data_from_db(
+            {
+                "sets": [
+                    {"label": "plain", "query": {"sql": "select 1 as a"}},
+                    {"label": "args", "query": {"sql": "select {} as a", "arg_array": [2]}},
+                    {"label": "none", "query": {}},
+                ]
+            }
+        )
+        assert db.input_data_plain["a"].tolist() == [1]
+        assert db.input_data_args["a"].tolist() == [2]
+        assert db.input_data_none.empty
+
+
+class TestTableStatistics:
+    COLUMNS = [f"c{i}" for i in range(14)]
+
+    @pytest.fixture
+    def tables(self, db, monkeypatch):
+        """Fake the externally kept SQL scripts for one table with two columns."""
+        db.schema = "s"
+        db.analysis["tables"] = pd.DataFrame({"TABLE_NAME": ["t"], "TABLE_SCHEMA": ["s"]})
+        saved = []
+        columns = pd.DataFrame({"Column Name": ["time", "v"], "Data type": ["text", "float"]})
+        classes = pd.DataFrame(
+            {"StatisticsClassType": ["Time Range"], "StatisticsClassId": [2]}
+        )
+        summary = pd.DataFrame({"table_rows": [3], "minimum": [1], "maximum": [5]})
+        monkeypatch.setattr(db, "get_table_columns", lambda _table: columns)
+        monkeypatch.setattr(db, "get_schema_statistics_class", lambda: classes)
+        monkeypatch.setattr(db, "get_table_column_statistics", lambda *_args: summary)
+        monkeypatch.setattr(db, "save_to_db", lambda df, name: saved.append((name, df)))
+        return saved
+
+    def test_every_column_is_summarised(self, db, tables):
+        db.get_table_basic_statistics(self.COLUMNS)
+        ((name, frame),) = tables
+        assert name == "TableStatistics"
+        assert frame["c3"].tolist() == ["time", "v"]
+        assert frame[["c8", "c9", "c10"]].values.tolist() == [[3, 1, 5]] * 2
+
+    def test_timeline_is_split_into_intervals(self, db, tables, monkeypatch):
+        whole = pd.DataFrame(
+            {
+                "ColumnName": ["time"],
+                "Minimum": ["2020-01-01 00:10"],
+                "Maximum": ["2020-01-01 01:50"],
+            }
+        )
+        intervals = []
+
+        def traces(_table, column, _type, start, end, _time):
+            intervals.append((start.hour, end.hour))
+            return pd.DataFrame({column: [1.0, 3.0]})
+
+        monkeypatch.setattr(db, "get_table_statistics_from_db", lambda _table: whole)
+        monkeypatch.setattr(db, "get_table_column_time_traces", traces)
+        cfg = {
+            "schema": "s",
+            "time_interval_in_hours": 1,
+            "sets": [{"table": "t", "columns": ["v"], "time": "time"}],
+        }
+        db.get_timeline_statistics(cfg, self.COLUMNS)
+        assert intervals == [(0, 1), (1, 2)]
+        ((_name, frame),) = tables
+        assert frame["c11"].tolist() == [2.0, 2.0]  # mean of each interval
+
+
+def statistics(column, values, table="t"):
+    return [
+        {
+            "TableName": table,
+            "StatisticsClassId": 2,
+            "ColumnName": column,
+            "ColumnDataType": "float",
+            "StartTime": f"2020-01-0{day}",
+            "EndTime": f"2020-01-0{day + 1}",
+            "Maximum": str(value),
+        }
+        for day, value in enumerate(values, start=1)
+    ]
+
+
+class TestExtremeEvents:
+    def test_largest_events_carry_related_quantities(self, db):
+        db.stats = pd.DataFrame(
+            statistics("load", [5, 9, 7]) + statistics("wind", [1, 2], table="w")
+        )
+        related = {"column_name": "wind", "statistic": "Maximum"}
+        (events,) = db.perform_extreme_event_analysis(
+            {
+                "sets": [
+                    {
+                        "df": "stats",
+                        "table_name": "t",
+                        "column_name": "load",
+                        "statistic": "Maximum",
+                        "number_of_events": 2,
+                        "related_quantities": [
+                            {**related, "table_name": "w"},
+                            {**related, "column_name": "none", "table_name": "absent"},
+                        ],
+                    }
+                ]
+            }
+        )
+        assert events["load_Maximum"].tolist() == [9.0, 7.0]
+        assert events["wind_Maximum"].iloc[0] == 2.0
+        assert pd.isna(events["wind_Maximum"].iloc[1])
+        assert events["none_Maximum"].isna().all()
+
+    def test_statistics_table(self, db):
+        db.stats = pd.DataFrame(statistics("load", [5, 9]))
+        cfg = {"df": "stats", "table_name": "t", "x": ["StartTime"], "y": ["load"]}
+        result = db.prepare_input_statistics({**cfg, "statistic": "Maximum"})
+        assert result["load"].tolist() == [5.0, 9.0]
+        assert result["StartTime"].dt.day.tolist() == [1, 2]
+
+
+def test_create_table_statement_is_saved(db, tmp_path):
+    path = tmp_path / "create.txt"
+    text = db.get_create_table_sql_code_from_df(pd.DataFrame({"a": [1]}), "t", str(path))
+    assert 'CREATE TABLE "t"' in text
+    assert path.read_text().splitlines() == text.splitlines()

@@ -1,4 +1,7 @@
 # Reader imports
+from __future__ import annotations
+
+from typing import Any
 from assetutilities.common.data import AttributeDict
 
 # from assetutilities.common.yml_utilities import WorkingWithYAML
@@ -7,10 +10,12 @@ from assetutilities.common.data import AttributeDict
 
 
 class VisualizationTemplates:
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
-    def get_xy_scatter_input(self, custom_analysis_dict=None):
+    def get_xy_scatter_input(
+        self, custom_analysis_dict: dict[str, Any] | None = None
+    ) -> AttributeDict:
         if custom_analysis_dict is None:
             custom_analysis_dict = {}
         library_name = "assetutilities"
@@ -27,7 +32,9 @@ class VisualizationTemplates:
 
         return plot_template
 
-    def get_xy_line_input(self, custom_analysis_dict=None):
+    def get_xy_line_input(
+        self, custom_analysis_dict: dict[str, Any] | None = None
+    ) -> AttributeDict:
         if custom_analysis_dict is None:
             custom_analysis_dict = {}
         library_name = "assetutilities"
@@ -44,7 +51,9 @@ class VisualizationTemplates:
 
         return plot_template
 
-    def get_xy_scatter_csv(self, custom_analysis_dict=None):
+    def get_xy_scatter_csv(
+        self, custom_analysis_dict: dict[str, Any] | None = None
+    ) -> AttributeDict:
         if custom_analysis_dict is None:
             custom_analysis_dict = {}
         library_name = "assetutilities"
@@ -61,7 +70,7 @@ class VisualizationTemplates:
 
         return plot_template
 
-    def get_xy_line_csv(self, custom_analysis_dict=None):
+    def get_xy_line_csv(self, custom_analysis_dict: dict[str, Any] | None = None) -> AttributeDict:
         if custom_analysis_dict is None:
             custom_analysis_dict = {}
         library_name = "assetutilities"
@@ -78,7 +87,9 @@ class VisualizationTemplates:
 
         return plot_template
 
-    def get_x_datetime_input_matplotlib(self, custom_analysis_dict=None):
+    def get_x_datetime_input_matplotlib(
+        self, custom_analysis_dict: dict[str, Any] | None = None
+    ) -> AttributeDict:
         if custom_analysis_dict is None:
             custom_analysis_dict = {}
         library_name = "assetutilities"

@@ -1,4 +1,7 @@
 # Reader imports
+from __future__ import annotations
+
+from typing import Any
 from assetutilities.common.data import AttributeDict
 
 # from assetutilities.common.yml_utilities import WorkingWithYAML
@@ -7,10 +10,10 @@ from assetutilities.common.data import AttributeDict
 
 
 class VisualizationTemplatesPlotly:
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
-    def get_xy_line_df(self, custom_analysis_dict=None):
+    def get_xy_line_df(self, custom_analysis_dict: dict[str, Any] | None = None) -> AttributeDict:
         if custom_analysis_dict is None:
             custom_analysis_dict = {}
         library_name = "assetutilities"
@@ -27,7 +30,9 @@ class VisualizationTemplatesPlotly:
 
         return plot_template
 
-    def get_x_datetime_input_plotly(self, custom_analysis_dict=None):
+    def get_x_datetime_input_plotly(
+        self, custom_analysis_dict: dict[str, Any] | None = None
+    ) -> AttributeDict:
         if custom_analysis_dict is None:
             custom_analysis_dict = {}
         library_name = "assetutilities"

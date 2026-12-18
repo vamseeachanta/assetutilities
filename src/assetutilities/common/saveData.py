@@ -1,5 +1,9 @@
+from __future__ import annotations
+
 import json
+import os
 from collections import OrderedDict
+from typing import Any
 
 import yaml
 from yaml import SafeDumper
@@ -8,31 +12,34 @@ noalias_dumper = yaml.dumper.SafeDumper
 noalias_dumper.ignore_aliases = lambda self, data: True
 
 
-def saveDataJson(data, fileName):
+def saveDataJson(data: Any, fileName: str) -> None:
     with open(fileName + ".json", "w") as f:
         json.dump(data, f)
 
 
 class OrderedDumper(SafeDumper):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        def represent_dict_order(self, data):
+
+        def represent_dict_order(self: Any, data: Any) -> Any:
             return self.represent_mapping(
                     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, data.items()
                 )
         self.add_representer(OrderedDict, represent_dict_order)
 
 
-def dump_ordered_yaml(ordered_data, output_filename, Dumper=yaml.Dumper):
+def dump_ordered_yaml(
+    ordered_data: Any, output_filename: str, Dumper: Any = yaml.Dumper
+) -> None:
     class OrderedDumper(Dumper):
         pass
 
     class UnsortableList(list):
-        def sort(self, *args, **kwargs):
+        def sort(self, *args: Any, **kwargs: Any) -> None:
             pass
 
     class UnsortableOrderedDict(OrderedDict):
-        def items(self, *args, **kwargs):
+        def items(self, *args: Any, **kwargs: Any) -> Any:
             return UnsortableList(OrderedDict.items(self, *args, **kwargs))
 
     OrderedDumper.add_representer(
@@ -42,7 +49,7 @@ def dump_ordered_yaml(ordered_data, output_filename, Dumper=yaml.Dumper):
         yaml.dump(ordered_data, f, Dumper=OrderedDumper)
 
 
-def dump_ordered(dictionary):
+def dump_ordered(dictionary: Any) -> str:
     """
     Dump ordered dictionary
     """
@@ -56,7 +63,7 @@ def dump_ordered(dictionary):
     return yaml.dump(dictionary)
 
 
-def saveDataYaml(data, fileName, default_flow_style=False):
+def saveDataYaml(data: Any, fileName: str, default_flow_style: Any = False) -> None:
     #     setup_yaml()
     if default_flow_style is None:
         with open(fileName + ".yml", "w") as f:
@@ -80,13 +87,15 @@ def saveDataYaml(data, fileName, default_flow_style=False):
             yaml.dump(data, f, default_flow_style=default_flow_style)
 
 
-def saveDataFrame(df, fileName):
-    df.to_csv("results\\catenary\\" + fileName + ".csv")
+def saveDataFrame(df: Any, fileName: str) -> None:
+    # Joined, not "\\"-separated: off Windows a backslash is part of the name.
+    df.to_csv(os.path.join("results", "catenary", fileName + ".csv"))
 
 
-def setup_yaml():
+def setup_yaml() -> None:
     """https://stackoverflow.com/a/8661021"""
-    def represent_dict_order(self, data):
+
+    def represent_dict_order(self: Any, data: Any) -> Any:
         return self.represent_mapping(
             "tag:yaml.org,2002:map", data.items()
         )

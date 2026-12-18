@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from loguru import logger
 
 from assetutilities.units.input_parser import UNIT_SYSTEMS
 from assetutilities.units.quantity import TrackedQuantity
@@ -19,10 +19,12 @@ class UnitSystemPolicy:
         "metric_engineering").
     strict:
         If True, ``enforce()`` raises an error when a value uses the wrong
-        unit instead of silently converting.
+        unit instead of silently converting. Takes precedence over
+        *auto_convert*.
     auto_convert:
         If True, ``enforce()`` converts values to the policy's expected unit.
-        Ignored when *strict* is True and the unit does not match.
+        If False (and not *strict*), a mismatching value is returned unchanged
+        and a warning is logged.
     """
 
     def __init__(
@@ -68,8 +70,10 @@ class UnitSystemPolicy:
         """Enforce the policy on a TrackedQuantity.
 
         If the quantity type is unknown to the policy, returns unchanged.
-        If strict mode is on and the unit doesn't match, raises ValueError.
-        If auto_convert is on, converts to the expected unit.
+        If strict mode is on and the unit doesn't match, raises ValueError,
+        whatever *auto_convert* says.
+        If auto_convert is on, converts to the expected unit; if it is off, logs
+        a warning and returns the quantity unchanged.
         """
         expected = self._units.get(quantity_type)
         if expected is None:
@@ -78,10 +82,19 @@ class UnitSystemPolicy:
         if self.validate(tracked_quantity, quantity_type):
             return tracked_quantity
 
-        if self.strict and not self.auto_convert:
+        if self.strict:
             raise ValueError(
                 f"Unit policy violation: expected '{expected}' for "
                 f"'{quantity_type}', got '{tracked_quantity.units}'"
             )
+
+        if not self.auto_convert:
+            logger.warning(
+                "Unit policy mismatch left unconverted: expected '{}' for '{}', got '{}'",
+                expected,
+                quantity_type,
+                tracked_quantity.units,
+            )
+            return tracked_quantity
 
         return tracked_quantity.to(expected)

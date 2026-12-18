@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from collections.abc import Mapping
+from typing import Any, Optional
 
 # Reader imports
 from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
@@ -28,13 +31,13 @@ wwyaml = WorkingWithYAML()
 
 
 def engine(
-    inputfile: str = None,
-    cfg: dict = None,
+    inputfile: Optional[str] = None,
+    cfg: Optional[dict[str, Any]] = None,
     config_flag: bool = True,
-    root_folder: str = None,
+    root_folder: Optional[str] = None,
     log_to_file: bool = True,
     embed: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Run an assetutilities workflow.
 
     Additive params (workspace-hub#3297); defaults are byte-identical to today's
@@ -49,14 +52,14 @@ def engine(
       ``cfg`` directly under ``root_folder`` (re-entrant, sandboxed, no-file
       logging) -- the embeddable run path #3282 consumes.
     """
-    cfg_argv_dict = {}
+    cfg_argv_dict: dict[str, Any] = {}
     loaded_from_file = cfg is None
     if cfg is None:
         inputfile, cfg_argv_dict = app_manager.validate_arguments_run_methods(inputfile)
         cfg = wwyaml.ymlInput(inputfile, updateYml=None)
-        cfg = AttributeDict(cfg)
         if cfg is None:
-            raise ValueError("cfg is None")
+            raise ValueError(f"cfg is None: no configuration found in {inputfile}")
+        cfg = AttributeDict(cfg)
 
     if "basename" in cfg:
         basename = cfg["basename"]
