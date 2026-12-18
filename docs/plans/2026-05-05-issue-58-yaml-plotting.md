@@ -1,5 +1,8 @@
 # Plan: YAML plotting — placeholder triage (#58)
 
+> Superseded: the July 2026 re-plan and the approved November 2026 plan on #58 replace the
+> "triage + close. No code" scope below. The plotting workflow and its report are delivered.
+
 - Issue: https://github.com/vamseeachanta/assetutilities/issues/58
 - Tier: T3 (placeholder; recommend close in favor of #52)
 - Repo: assetutilities (proposed: close as duplicate)

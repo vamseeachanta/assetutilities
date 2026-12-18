@@ -63,3 +63,22 @@ class TestLegacyDictParsingIsSafe:
         _set_argv(monkeypatch, real_config, "{1, 2, 3}")
         with pytest.raises(ValueError):
             parse_hybrid_arguments(inputfile=real_config)
+
+
+@pytest.mark.parametrize("name", ["input.yml", "input.YAML"])
+def test_word_pytest_in_the_config_path_does_not_hide_the_file(
+    monkeypatch, tmp_path, name
+):
+    """Such a path used to count as a pytest run, so the file was ignored."""
+    config = tmp_path / "pytest-demo" / name
+    config.parent.mkdir()
+    config.write_text("a: 1")
+    monkeypatch.setattr(sys, "argv", ["/app/assetutilities", str(config)])
+    assert parse_hybrid_arguments()[0] == str(config)
+
+
+def test_pytest_runner_with_a_config_file_still_counts_as_pytest(
+    monkeypatch, real_config
+):
+    monkeypatch.setattr(sys, "argv", ["/usr/bin/pytest", real_config])
+    assert parse_hybrid_arguments()[0] is None

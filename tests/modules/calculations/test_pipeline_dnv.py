@@ -13,7 +13,7 @@ class TestPipelineDnv:
         assert result > 0.0
 
     def test_burst_pressure_capacity_zero_diameter_raises_error(self):
-        with pytest.raises(ZeroDivisionError):
+        with pytest.raises(ValueError, match="D must be positive"):
             burst_pressure_capacity(D=0.0, t=0.02, f_y=450e6, f_u=535e6)
 
     def test_pressure_containment_check_happy_path(self):
@@ -21,7 +21,7 @@ class TestPipelineDnv:
         assert result > 0.0
 
     def test_pressure_containment_check_zero_capacity_raises_error(self):
-        with pytest.raises(ZeroDivisionError):
+        with pytest.raises(ValueError, match="t must be positive"):
             pressure_containment_check(P_li=1e7, D=0.5, t=0.0, f_y=450e6, f_u=535e6)
 
     def test_local_buckling_combined_loading_happy_path(self):
@@ -37,5 +37,5 @@ class TestPipelineDnv:
         assert result > 0.0
 
     def test_buckle_arrest_capacity_zero_diameter_raises_error(self):
-        with pytest.raises(ZeroDivisionError):
+        with pytest.raises(ValueError, match="D must be positive"):
             buckle_arrest_capacity(D=0.0, t=0.02, f_y=450e6)

@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Plots from YAML, and HTML plots that work offline
+
+- New registered workflow `yaml_to_plot`: plots arrays read from a YAML file and can add the
+  input and version to the page (`plot_yml_data.report.provenance`).
+- Plotly pages from the XY plots and the validation report embed the Plotly library instead of
+  loading it from the internet. Each page grows by 3 to 4 MB.
+
 ### Bug fixes found by new tests of the most-used modules
 
 Behaviour changes callers may notice:
@@ -42,6 +49,14 @@ Behaviour changes callers may notice:
 - `UnitFormatter.format_quantity(precision=...)` is applied and arrays can be formatted.
 - `workflow_api` failure signatures are the same for Windows and POSIX stack frames, so
   signatures recorded on Windows before this change differ from new ones.
+- `download_data` accepts its addresses as a mapping or a list, writes to the results folder by
+  default and creates a missing output folder. Its packaged configuration no longer names a
+  default address, so a run downloads only what its input lists.
+- `web_scraping` reads `input_settings` in its packaged configuration too (it was named
+  `settings_master`), and the `scrapy` engine warns that it does not start a crawl.
+
+- The command line accepts a configuration file whose path contains the word `pytest`; it
+  used to ignore the file and stop with an error.
 
 Calls that always failed and now work: `ReadFromCSV.to_df`, the `NonAlias`, `ruamel` and
 `round_trip_dump` styles of `SaveData.saveDataYaml`, `DataFrame_To_xlsx_xlsxwriter`,
@@ -51,6 +66,17 @@ functions with `*args` or `**kwargs`.
 
 Type hints now cover the public functions of `common` (configuration, YAML, readers,
 writers, database, paths), `units`, `modules.zip_utilities` and `workflow_api`.
+
+### Engine registry
+
+- Every built-in workflow is registered in `engine_registry.py`; the `if / elif` chain in
+  `engine.py` is gone. Handlers are imported on first use, so importing the engine no longer
+  loads Scrapy, python-docx and other optional packages.
+- Handler classes are no longer importable from `assetutilities.engine`; import them from
+  their own modules.
+- Registering a built-in name again needs `replace=True`. An unknown `basename` lists the
+  known ones.
+- `engine(cfg, config_flag=False)` works for `file_management`; before, it failed.
 
 ### Constants and calculations — steel-grade data removed (#225)
 
@@ -70,6 +96,14 @@ its copies disagreed (X65 448 vs 450 MPa, X70 482 vs 483 MPa, X65 SMTS 530 vs
   fresh copy on each access.
 - `tests/unit/test_no_steel_grade_literals.py` fails on any new grade literal in
   the package.
+
+### Pipeline screening functions
+
+- The burst, containment, combined-loading and buckle-arrest functions of `pipeline_dnv`
+  raise `ValueError` for a zero, negative or non-finite diameter, wall, strength or factor.
+  Before, a zero wall gave a combined utilization of 0, which reads as a pass.
+- Their documentation says that they are simplified and do not reproduce the standard. The
+  calculated values are unchanged.
 
 ## [0.2.0] - tag `v0.2.0` (pending)
 

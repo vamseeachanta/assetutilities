@@ -3,20 +3,16 @@ import pandas as pd  # noqa
 import scrapy
 from scrapy import FormRequest
 
-# from scrapy.crawler import CrawlerProcess
 from scrapy.utils.response import (  # noqa useful while program is running
     open_in_browser,
 )
 import os  # noqa
+from collections.abc import Mapping
 from io import BytesIO  # noqa
-import logging  # noqa
-
-from colorama import Fore, Style
-from colorama import init as colorama_init
-
-colorama_init()
+import logging
 
 logging.getLogger("scrapy").propagate = False
+logger = logging.getLogger(__name__)
 
 
 class SpiderScrapy(scrapy.Spider):
@@ -29,15 +25,17 @@ class SpiderScrapy(scrapy.Spider):
         self.cfg = cfg
 
     def router(self, cfg):
+        """Check the configuration. Starting a crawl is not implemented."""
+        if not isinstance(cfg.get("input_settings"), Mapping):
+            raise ValueError("web_scraping needs an input_settings mapping")
+        items = cfg.get("input")
+        if not isinstance(items, list) or not all(isinstance(i, Mapping) for i in items):
+            raise ValueError("web_scraping needs an input list of mappings")
 
-        # process = CrawlerProcess(settings=settings)
-
-        input_settings = cfg["input_settings"]
-        for input_item in cfg["input"]:
-            input_item = {**input_settings, **input_item}
-            # process.crawl(SpiderScrapy, input_item=input_item, cfg=cfg)
-
-        # process.start()
+        # scrapy.Spider has its own ``logger`` attribute; use the module's here.
+        logger.warning(
+            "The scrapy workflow only checks its configuration; no crawl was started"
+        )
 
     def parse(self, response):
         first_request_data = self.cfg["form_data"]["first_request"]
@@ -48,13 +46,9 @@ class SpiderScrapy(scrapy.Spider):
 
     def step2(self, response):
         if response.status == 200:
-            print(
-                f"{Fore.GREEN} submitted given form data successfully!{Style.RESET_ALL}"
-            )
+            logger.info("Submitted the form data")
         else:
-            print(
-                f"{Fore.RED}Failed to submit the form data {Style.RESET_ALL}. Status code: {response.status}"
-            )
+            logger.error("Failed to submit the form data. Status: %s", response.status)
 
         second_request_data = self.cfg["form_data"]["second_request"]
 
@@ -71,10 +65,7 @@ class SpiderScrapy(scrapy.Spider):
             with open(file_path, "wb") as f:
                 f.write(response.body)
                 self.scraped_data = pd.read_csv(BytesIO(response.body))
-                print()
-                print("\n****The Scraped data of given parameter ****\n")
-                print(self.scraped_data)
+                logger.info("Scraped data for %s:\n%s", label, self.scraped_data)
         else:
-            print(
-                f"{Fore.RED}Failed to export CSV file.{Style.RESET_ALL} Status code: {response.status}"
-            )
+            logger.error("Failed to export the CSV file. Status: %s", response.status)
+

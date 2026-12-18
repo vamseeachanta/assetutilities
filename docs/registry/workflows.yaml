@@ -148,3 +148,11 @@ workflows:
       - examples/workflows/gitpython/results/gitpython_report.yml
     test: uv run python -m assetutilities examples/workflows/gitpython/input.yml
     runtime: fast
+
+  - id: yaml_to_plot
+    basename: yaml_utilities
+    input: examples/workflows/yaml_to_plot/input.yml
+    outputs:
+      - examples/workflows/yaml_to_plot/results/Plot/input.html
+    test: uv run python -m assetutilities examples/workflows/yaml_to_plot/input.yml
+    runtime: fast

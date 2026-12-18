@@ -16,7 +16,10 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "ci"))
 from select_test_targets import (  # noqa: E402
     ALWAYS_XDIST,
     MATRIX_IGNORE_DOMAINS,
+    SOURCE_ROUTES,
+    UNTESTED_SOURCES,
     _has_tests,
+    audit_sources,
     select,
     to_matrix,
 )
@@ -358,3 +361,83 @@ def test_privacy_guard_is_always_selected(changed):
     ]
     assert targets.count("tests/hygiene") == 1
     assert targets.count("tests/ci") == 1
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [
+        ("src/assetutilities/cli/email_cleanup.py", set()),
+        ("src/assetutilities/data_inventory.py", set()),
+        ("src/modules/web-contextualization/resource_fetcher.py", set()),
+        (
+            "src/assetutilities/modules/pdf_utilities/read_pdf.py",
+            {"tests/modules/edit_pdf", "tests/modules/read_pdf"},
+        ),
+        (
+            "src/assetutilities/workflow_api/publication/promotion.py",
+            {
+                "tests/modules/gallery",
+                "tests/modules/reportgen",
+                "tests/workflow_api",
+                "tests/workflows",
+            },
+        ),
+        (
+            "src/assetutilities/agent_os/cli/main.py",
+            {"tests/agent_os", "tests/modules/agent_os"},
+        ),
+    ],
+)
+def test_source_runs_the_suites_that_exercise_it(changed, expected):
+    """These folders used to select only the always-on set (issue #193)."""
+    assert (REPO_ROOT / changed).is_file()
+    result = select([changed], REPO_ROOT)
+    assert result["scope"] == "modules"
+    assert set(result["xdist"]) - set(ALWAYS_XDIST) == expected
+    assert len(result["xdist"]) == len(set(result["xdist"]))
+
+
+def test_engine_registry_is_core():
+    path = "src/assetutilities/engine_registry.py"
+    assert (REPO_ROOT / path).is_file()
+    assert select([path], REPO_ROOT)["scope"] == "full"
+
+
+def test_every_source_folder_reaches_tests():
+    """Drift guard: route a new source folder, or list it as untested."""
+    gaps = [r["source"] for r in audit_sources(REPO_ROOT) if r["status"] == "unreachable"]
+    assert gaps == [], "add to SOURCE_ROUTES or UNTESTED_SOURCES in the selector"
+
+
+def test_route_tables_have_no_stale_entries():
+    for source in [*SOURCE_ROUTES, *UNTESTED_SOURCES]:
+        assert (REPO_ROOT / source).exists(), source
+    for targets in SOURCE_ROUTES.values():
+        for target in targets:
+            assert _has_tests(REPO_ROOT / target), target
+
+
+def test_audit_reports_each_status(tmp_path):
+    for name in (
+        "src/assetutilities/engine.py",
+        "src/assetutilities/cli/run.py",
+        "src/assetutilities/orphan/code.py",
+        "src/assetutilities/modules/alpha/code.py",
+        "src/assetutilities/modules/test_utilities/code.py",
+        "src/assetutilities/workflow_api/code.py",
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    # workflow_api has a route, but none of its suites exist in this tree.
+    for name in ("tests/unit", "tests/modules/alpha"):
+        (tmp_path / name).mkdir(parents=True)
+    rows = {r["source"]: (r["status"], r["targets"]) for r in audit_sources(tmp_path)}
+    assert rows == {
+        "src/assetutilities/engine.py": ("core", []),
+        "src/assetutilities/cli/": ("routed", ["tests/unit"]),
+        "src/assetutilities/orphan/": ("unreachable", []),
+        "src/assetutilities/modules/alpha/": ("routed", ["tests/modules/alpha"]),
+        "src/assetutilities/modules/test_utilities/": ("untested", []),
+        "src/assetutilities/workflow_api/": ("unreachable", []),
+    }

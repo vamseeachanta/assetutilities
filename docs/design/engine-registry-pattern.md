@@ -2,7 +2,8 @@
 
 Issue: [#29](https://github.com/vamseeachanta/assetutilities/issues/29) — *tech debt | switch engine to registry design pattern*
 
-Status: design / migration plan (no refactor performed here)
+Status: done. All built-in workflows are registered in `src/assetutilities/engine_registry.py`
+and the `if / elif` chain is gone. Sections 1 to 6 describe the state before the change.
 
 ## 1. Context & motivation
 

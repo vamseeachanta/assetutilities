@@ -119,7 +119,10 @@ def inventory() -> list[dict]:
         records.append(
             {
                 "path": source.relative_to(ROOT).as_posix(),
-                "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                # Same digest for LF and CRLF checkouts.
+                "sha256": hashlib.sha256(
+                    source.read_bytes().replace(b"\r\n", b"\n")
+                ).hexdigest(),
                 "name": source.stem,
                 "tests": count,
             }

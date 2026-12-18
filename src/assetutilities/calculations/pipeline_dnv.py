@@ -1,17 +1,22 @@
-# ABOUTME: DNV OS-F101 submarine pipeline system design checks (LRFD format).
+# ABOUTME: Simplified submarine pipeline screening checks with partial safety factors.
 # ABOUTME: Covers burst pressure, local buckling, von Mises stress, and buckle arrest.
-"""DNV OS-F101 (2013) submarine pipeline design checks.
+"""Simplified submarine pipeline screening checks.
 
-Implements LRFD-format design equations from DNV OS-F101 Section 5:
-  - Pressure containment (burst): Section 5 D300
-  - Local buckling combined loading: Section 5 D500
-  - Von Mises equivalent stress: Section 5 D600
-  - Buckle arrest capacity: Section 5 D800
+The functions cover topics of DNV OS-F101 (2013) Section 5, but the burst and
+combined-loading expressions are simplifications that do NOT reproduce the
+equations of that standard, and the default factors have not been checked
+against it (issue #192). A utilization from this module is a screening number:
+engineering acceptance is not evaluated, and a value below 1.0 does not show
+compliance with any code.
 
-All stress values are in Pa, pressure in Pa, dimensions in metres.
+  - Pressure containment (burst): topic of Section 5 D300, simplified
+  - Local buckling combined loading: topic of Section 5 D500, simplified
+  - Von Mises equivalent stress: plane-stress definition
+  - Buckle arrest: topic of Section 5 D800; see the unit warning there
 
-Partial safety factors (gamma values) follow Table 5-4 and 5-6 of the standard.
-Default fabrication factor alpha_fab = 0.85 for seam-welded pipe (Table 5-3).
+All stress values are in Pa, pressure in Pa, dimensions in metres. Diameters,
+wall thicknesses, strengths and factors must be positive and finite; other
+values raise ValueError.
 """
 import math
 
@@ -31,13 +36,20 @@ _DEFAULT_ALPHA_U = 0.96       # material strength factor (supplementary requirem
 
 
 # ---------------------------------------------------------------------------
-# Internal helper
+# Internal helpers
 # ---------------------------------------------------------------------------
+
+def _require_positive(**values: float) -> None:
+    """Reject inputs outside the physical domain, including NaN and infinity."""
+    for name, value in values.items():
+        if not (math.isfinite(value) and value > 0.0):
+            raise ValueError(f"{name} must be positive and finite, got {value}")
+
 
 def _characteristic_strength(f_y: float, f_u: float, alpha_U: float) -> float:
     """Return the characteristic flow stress for pressure containment.
 
-    DNV OS-F101 Eq 5.8: f_cb = min(f_y * alpha_U, f_u * alpha_U / 1.15).
+    f_cb = min(f_y * alpha_U, f_u * alpha_U / 1.15)
     """
     return min(f_y * alpha_U, f_u * alpha_U / 1.15)
 
@@ -54,7 +66,7 @@ def burst_pressure_capacity(
     alpha_U: float = _DEFAULT_ALPHA_U,
     alpha_fab: float = _DEFAULT_ALPHA_FAB,
 ) -> float:
-    """Burst pressure capacity per DNV OS-F101 Section 5 D300.
+    """Simplified burst pressure capacity (not the DNV OS-F101 equation).
 
     P_b = (2 * t / D) * f_cb * alpha_fab
 
@@ -63,12 +75,13 @@ def burst_pressure_capacity(
         t: Nominal wall thickness [m].
         f_y: Specified minimum yield strength [Pa].
         f_u: Specified minimum tensile strength (SMTS) [Pa].
-        alpha_U: Material strength factor (default 0.96, Table 5-2).
-        alpha_fab: Fabrication factor (default 0.85 for seam-welded, Table 5-3).
+        alpha_U: Material strength factor (default 0.96).
+        alpha_fab: Fabrication factor (default 0.85, seam-welded pipe).
 
     Returns:
         Burst pressure capacity P_b [Pa].
     """
+    _require_positive(D=D, t=t, f_y=f_y, f_u=f_u, alpha_U=alpha_U, alpha_fab=alpha_fab)
     f_cb = _characteristic_strength(f_y, f_u, alpha_U)
     return (2.0 * t / D) * f_cb * alpha_fab
 
@@ -84,12 +97,11 @@ def pressure_containment_check(
     alpha_U: float = _DEFAULT_ALPHA_U,
     alpha_fab: float = _DEFAULT_ALPHA_FAB,
 ) -> float:
-    """LRFD pressure containment (burst) utilization.
+    """Pressure containment (burst) utilization on the simplified capacity.
 
-    The design requirement is:  P_li <= P_b / (gamma_m * gamma_SCPC)
     Returned utilization = P_li * gamma_m * gamma_SCPC / P_b
 
-    A value <= 1.0 means the design is acceptable.
+    A value <= 1.0 passes this screening check only; see the module docstring.
 
     Args:
         P_li: Local incidental pressure [Pa].
@@ -105,6 +117,7 @@ def pressure_containment_check(
     Returns:
         Utilization ratio (dimensionless). >1.0 indicates overstress.
     """
+    _require_positive(gamma_m=gamma_m, gamma_SCPC=gamma_SCPC)
     P_b = burst_pressure_capacity(D=D, t=t, f_y=f_y, f_u=f_u,
                                   alpha_U=alpha_U, alpha_fab=alpha_fab)
     allowable = P_b / (gamma_m * gamma_SCPC)
@@ -123,37 +136,39 @@ def local_buckling_combined_loading(
 ) -> float:
     """Local buckling utilization under combined bending, pressure, and tension.
 
-    DNV OS-F101 Section 5 D500 — LRFD combined loading check.
+    Simplified interaction, not the DNV OS-F101 combined loading equation:
+        U = (M / M_c)^2 + (delta_p / p_c) + (|S| / S_c)
 
-    The utilization is defined as:
-        U = (M / M_c)^2 + (delta_p / p_c) + (S / S_c)
+    where the safety factors reduce each thin-wall resistance:
+        M_c  = (pi/4) * D^2 * t * f_y / (gamma_m * gamma_SC)  (bending)
+        p_c  = 2 * f_y * t / (D * gamma_m * gamma_SC)         (pressure, hoop yield)
+        S_c  = pi * D * t * f_y / (gamma_m * gamma_SC)        (axial)
 
-    where:
-        M_c  = gamma_m * gamma_SC * f_y * (pi/4) * D^2 * t  (plastic moment capacity)
-        p_c  = gamma_m * gamma_SC * 2 * f_y * t / D          (collapse pressure)
-        S_c  = gamma_m * gamma_SC * pi * D * t * f_y          (axial capacity)
+    A negative delta_p (net external pressure) lowers the result. Collapse under
+    external pressure is not checked.
 
     Args:
         D: Outer diameter [m].
         t: Wall thickness [m].
         f_y: Yield strength [Pa].
         M: Applied bending moment [N.m].
-        S: Applied effective axial force [N]. Positive = tension.
+        S: Applied effective axial force [N]. Only its magnitude is used.
         delta_p: Net internal overpressure (pi - pe) [Pa].
         gamma_m: Material resistance factor.
         gamma_SC: Safety-class resistance factor for local buckling.
 
     Returns:
-        Combined utilization ratio (dimensionless). >1.0 = failure.
+        Combined utilization ratio (dimensionless). >1.0 fails this screening check.
     """
+    _require_positive(D=D, t=t, f_y=f_y, gamma_m=gamma_m, gamma_SC=gamma_SC)
     # Characteristic resistances divided by safety factors
     M_c = (math.pi / 4.0) * D**2 * t * f_y / (gamma_m * gamma_SC)
     p_c = 2.0 * f_y * t / (D * gamma_m * gamma_SC)
     S_c = math.pi * D * t * f_y / (gamma_m * gamma_SC)
 
-    term_M = (M / M_c) ** 2 if M_c > 0 else 0.0
-    term_p = delta_p / p_c if p_c > 0 else 0.0
-    term_S = abs(S) / S_c if S_c > 0 else 0.0
+    term_M = (M / M_c) ** 2
+    term_p = delta_p / p_c
+    term_S = abs(S) / S_c
 
     return float(term_M + term_p + term_S)
 
@@ -163,7 +178,7 @@ def von_mises_equivalent_stress(
     sigma_h: float,
     tau: float,
 ) -> float:
-    """Von Mises equivalent stress per DNV OS-F101 Section 5 D600.
+    """Von Mises equivalent stress for plane stress.
 
     sigma_eq = sqrt(sigma_l^2 - sigma_l * sigma_h + sigma_h^2 + 3 * tau^2)
 
@@ -184,12 +199,13 @@ def buckle_arrest_capacity(
     f_y: float,
     gamma_m: float = _DEFAULT_GAMMA_M,
 ) -> float:
-    """Buckle arrest capacity per DNV OS-F101 Section 5 D800 (LRFD).
+    """Buckle arrest expression with an unqualified empirical coefficient.
 
     F_ba = 10.7 * f_y * t^2 * (t / D)^0.4 / gamma_m
 
-    This is the characteristic buckle-arrest pressure reduced by the material
-    resistance factor to give the design buckle-arrest capacity.
+    Unit warning: with f_y in Pa and t in m the result is a force in N, not a
+    pressure. Do not compare it with a pressure. The coefficient and the form
+    are not qualified against a source (issue #192).
 
     Args:
         D: Outer diameter [m].
@@ -198,8 +214,9 @@ def buckle_arrest_capacity(
         gamma_m: Material resistance factor.
 
     Returns:
-        Design buckle-arrest capacity [Pa].
+        The value of the expression above [N].
     """
+    _require_positive(D=D, t=t, f_y=f_y, gamma_m=gamma_m)
     return 10.7 * f_y * t**2 * (t / D) ** 0.4 / gamma_m
 
 

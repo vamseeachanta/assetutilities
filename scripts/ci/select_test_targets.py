@@ -19,7 +19,8 @@ Decision tree (first match wins):
   * otherwise collect the modules touched under ``tests/modules/<m>/`` or the
     src homes (``src/assetutilities/<m>/``, ``src/assetutilities/modules/<m>/``,
     ``src/modules/<m>/``) — but only keep ones with a real
-    ``tests/modules/<m>/`` dir — and route exact contract paths (e.g.
+    ``tests/modules/<m>/`` dir — add the suites listed in ``SOURCE_ROUTES``
+    for source whose tests live elsewhere, and route exact contract paths (e.g.
     ``config/repo_structure.yml`` -> ``tests/repo_structure``) ->
     ``scope=modules``. Integration source and test changes also select their
     non-module integration suite, retaining any existing module targets. Test
@@ -67,6 +68,7 @@ MATRIX_IGNORE_DOMAINS = {
 # Changing any of these can affect every module -> run the whole tree.
 CORE_EXACT = {
     "src/assetutilities/engine.py",
+    "src/assetutilities/engine_registry.py",
     "src/assetutilities/__main__.py",
     "src/assetutilities/__init__.py",
     "src/assetutilities/calculation.py",
@@ -106,6 +108,33 @@ CONTRACT_PREFIX_ROUTES = {
     "tests/agent_os/integration/": "tests/agent_os/integration",
 }
 
+# Source whose tests are not (only) in tests/modules/<module>. A key ending in
+# "/" covers a folder; any other key is one file. These add to the module home.
+# audit_sources() fails when a source folder reaches no test at all.
+SOURCE_ROUTES = {
+    "src/assetutilities/agent_os/": ("tests/agent_os",),
+    "src/assetutilities/cli/": ("tests/unit",),
+    "src/assetutilities/data_inventory.py": ("tests/unit",),
+    "src/assetutilities/modules/pdf_utilities/": (
+        "tests/modules/edit_pdf",
+        "tests/modules/read_pdf",
+    ),
+    "src/assetutilities/workflow_api/": (
+        "tests/modules/gallery",
+        "tests/modules/reportgen",
+        "tests/workflow_api",
+        "tests/workflows",
+    ),
+    "src/modules/web-contextualization/": ("tests/unit",),
+}
+
+# Source that is known to reach no test, with the reason.
+UNTESTED_SOURCES = {
+    "src/assetutilities/modules/__init__.py": "re-exports only",
+    "src/assetutilities/modules/test_utilities/": "small helper without tests",
+    "src/assetutilities/tests/": "copies of the suites in tests/modules/calculations",
+}
+
 # A module's source can live under any of these prefixes; the canonical TEST
 # home is always tests/modules/<m>/ (we only shard a module that has one).
 _MODULE_SRC_RES = (
@@ -139,6 +168,61 @@ def _has_tests(directory: Path) -> bool:
         if next(directory.rglob(pattern), None) is not None:
             return True
     return False
+
+
+def _covers(key: str, path: str) -> bool:
+    return path.startswith(key) if key.endswith("/") else path == key
+
+
+def source_targets(path: str, root: Path) -> list[str]:
+    """Return the existing suites for a source path: module home, then routes."""
+    targets = []
+    for rx in _MODULE_SRC_RES:
+        match = rx.match(path)
+        if match:
+            targets.append(f"tests/modules/{match.group(1)}")
+            break
+    for key, routed in SOURCE_ROUTES.items():
+        if _covers(key, path):
+            targets.extend(routed)
+    return [t for t in dict.fromkeys(targets) if (root / t).is_dir()]
+
+
+def audit_sources(root: Path) -> list[dict]:
+    """Report which suites a change to each source folder or file would run.
+
+    ``status`` is ``core`` (whole tree), ``routed``, ``untested`` (listed in
+    UNTESTED_SOURCES with a ``reason``) or ``unreachable``, which is a gap.
+    """
+    rows: dict[str, dict] = {}
+    for file in sorted((root / "src").rglob("*.py")):
+        path = file.relative_to(root).as_posix()
+        if "__pycache__" in path:
+            continue
+        parts = path.split("/")
+        depth = 4 if path.startswith("src/assetutilities/modules/") else 3
+        source = path if len(parts) <= depth else "/".join(parts[:depth]) + "/"
+        targets = source_targets(path, root)
+        reason = next(
+            (why for key, why in UNTESTED_SOURCES.items() if _covers(key, path)), None
+        )
+        if _is_core(path):
+            row = {"source": source, "status": "core", "targets": []}
+        elif targets:
+            row = {"source": source, "status": "routed", "targets": targets}
+        elif reason:
+            row = {
+                "source": source,
+                "status": "untested",
+                "targets": [],
+                "reason": reason,
+            }
+        else:
+            row = {"source": source, "status": "unreachable", "targets": []}
+        # Files of one folder normally agree; a gap in any of them must show.
+        if source not in rows or row["status"] == "unreachable":
+            rows[source] = row
+    return [rows[source] for source in sorted(rows)]
 
 
 def select(changed: list[str], root: Path) -> dict:
@@ -179,14 +263,13 @@ def select(changed: list[str], root: Path) -> dict:
                 suites.add(f"tests/{sd.group(1)}")
                 relevant = True
             continue
-        for rx in _MODULE_SRC_RES:
-            ms = rx.match(p)
-            if ms:
-                # only map a src change to a module that has a test home
-                if (root / "tests" / "modules" / ms.group(1)).is_dir():
-                    modules.add(ms.group(1))
-                    relevant = True
-                break
+        for target in source_targets(p, root):
+            mt = _MODULE_TEST_RE.match(target + "/")
+            if mt:
+                modules.add(mt.group(1))
+            else:
+                suites.add(target)
+            relevant = True
         # anything else (reports/, notebooks/, *.md, docs/, scripts/ non-ci,
         # examples/) is not test-relevant.
 
