@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
-import logging
 import os
 import re
+
+from loguru import logger
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -20,8 +21,8 @@ def get_db_connection(db_properties: dict[str, Any]) -> tuple[Database, bool]:
         return dbe, connection_status
     except Exception as e:
         connection_status = False
-        logging.error(f"Error as {dbe._redact(e)}")
-        logging.warning(
+        logger.error(f"Error as {dbe._redact(e)}")
+        logger.warning(
             "No connection for environment: {}".format(
                 db_properties.get("server", None)
             )
@@ -85,7 +86,7 @@ class Database:
                     return f(self, *args, **kwargs)
                 except Exception as e:
                     last_exc = e
-                    logging.info(str(e))
+                    logger.info(str(e))
             # Exhausted all attempts; re-raise the last error instead of
             # recursing forever.
             if last_exc is not None:
@@ -97,14 +98,14 @@ class Database:
         try:
             self.enable_connection_and_cursor()
         except Exception as e:
-            logging.error(f"No connection to input db, error {self._redact(e)}")
+            logger.error(f"No connection to input db, error {self._redact(e)}")
         try:
             if cfg_input["source"] == "db":
                 self.get_input_data_from_db(cfg_input)
             else:
-                logging.warning("No input data source defined")
+                logger.warning("No input data source defined")
         except Exception as e:
-            logging.error(f"Error getting input data in error {e}")
+            logger.error(f"Error getting input data in error {e}")
 
     def _redact(self, message: Any) -> str:
         """Strip this connection's password out of arbitrary text.
@@ -139,8 +140,8 @@ class Database:
         except Exception as e:
             # The previous implementation printed the whole db_properties dict,
             # which carries `password` and `connection_string` (issue #80).
-            logging.error(f"Error as {self._redact(e)}")
-            logging.warning(f"No connection for environment: {self.describe_connection()}")
+            logger.error(f"Error as {self._redact(e)}")
+            logger.warning(f"No connection for environment: {self.describe_connection()}")
             return False
 
     def enable_connection_and_cursor(self) -> None:
@@ -149,8 +150,8 @@ class Database:
         from sqlalchemy import create_engine  # type: ignore
 
         if self.server_type == "mssql":
-            logging.info("  ******DATABASE******")
-            logging.info(
+            logger.info("  ******DATABASE******")
+            logger.info(
                 f"Attempt to connect to Server: {self.server}, user: {self.user}, password:not displayed, database: {self.database}"
             )
             try:
@@ -198,7 +199,7 @@ class Database:
                             connection_string_generic, echo=False
                         )
                     except Exception:
-                        logging.warning("Generic driver did not work. Utilizing specific driver")
+                        logger.warning("Generic driver did not work. Utilizing specific driver")
                         self.engine = create_engine(
                             connection_string_driver_specific,
                             echo=False,
@@ -221,46 +222,46 @@ class Database:
                     # self.get_db_version()
 
                 self.conn = self.engine.connect()
-                logging.info(
+                logger.info(
                     f"Connection to Server: {self.server} Successful by user {self.user} to database {self.database}!"
                 )
 
             except Exception as e:
                 # Log the cause; it was discarded before (issue #80).
-                logging.error(f"MSSQL connection failed: {self._redact(e)}")
+                logger.error(f"MSSQL connection failed: {self._redact(e)}")
 
         if self.server_type == "postgresql":
             import psycopg2  # type: ignore
 
-            logging.info("  ******DATABASE******")
-            logging.info(
+            logger.info("  ******DATABASE******")
+            logger.info(
                 f"Attempt to connect to Server: {self.server}, user: {self.user}, password:not displayed, database: {self.database}"
             )
             try:
                 if self.connection_string is not None:
                     self.engine = create_engine(self.connection_string)
                     self.conn = self.engine.connect()
-                    logging.info(
+                    logger.info(
                         f"Connection to Server: {self.server} Successful by user {self.user} to database {self.database}!"
                     )
                 else:
                     connection_string = f"postgresql+psycopg2://{self.user}:{self.password}@{self.server}:{self.port}/{self.database}"
                     self.engine = create_engine(connection_string)
                     self.conn = self.engine.connect()
-                    logging.info(
+                    logger.info(
                         f"Connection to Server: {self.server} Successful by user {self.user} to database {self.database}!"
                     )
             except (Exception, psycopg2.Error) as error:
                 message = self._redact(error)
-                logging.error(f"Error while connecting to PostgreSQL {message}")
+                logger.error(f"Error while connecting to PostgreSQL {message}")
 
         if self.server_type == "mongodb":
             from pprint import pprint
 
             from pymongo import MongoClient  # type: ignore
 
-            logging.info("  ******DATABASE******")
-            logging.info(
+            logger.info("  ******DATABASE******")
+            logger.info(
                 f"Attempt to connect to Server: {self.server}, user: {self.user}, password:not displayed, database: {self.database}"
             )
             try:
@@ -280,11 +281,11 @@ class Database:
                 )
             except Exception as error:
                 message = self._redact(error)
-                logging.error(f"Error while connecting to MongoDB {message}")
+                logger.error(f"Error while connecting to MongoDB {message}")
 
         if self.server_type in ["accdb", "mdb"]:
-            logging.info("  ******DATABASE******")
-            logging.info(
+            logger.info("  ******DATABASE******")
+            logger.info(
                 f"Attempt to connect to Server: {None}, user: {None}, password:not displayed, database: {self.database}"
             )
             try:
@@ -320,16 +321,16 @@ class Database:
                 # Raise instead of exiting so callers can report the failure
                 # (issue #80). The print that used to sit after sys.exit() was
                 # unreachable dead code and has been removed.
-                logging.info(f"Access file connection failed: {e}")
+                logger.info(f"Access file connection failed: {e}")
                 raise ConnectionError(f"Access file connection failed: {e}") from e
 
     def perform_analysis(self, cfg_analysis: dict[str, Any]) -> dict[str, Any]:
         db_analysis_result = {}
         if cfg_analysis["simple"]:
-            logging.info("Performing db data analysis")
+            logger.info("Performing db data analysis")
             db_analysis_result = self.get_db_basic_analysis_outputs()
         if cfg_analysis["table_statistics"]["flag"]:
-            logging.info("Performing db table statistics")
+            logger.info("Performing db table statistics")
             statistics_df_columns = cfg_analysis["table_statistics"][
                 "statistics_df_columns"
             ]
@@ -344,7 +345,7 @@ class Database:
             cfg_analysis.__contains__("extreme_events")
             and cfg_analysis["extreme_events"]["flag"]
         ):
-            logging.info("Performing event identification analysis")
+            logger.info("Performing event identification analysis")
             cfg_extreme_events = cfg_analysis["extreme_events"]
             extreme_events_df_array = self.perform_extreme_event_analysis(
                 cfg_extreme_events
@@ -387,14 +388,14 @@ class Database:
                 values.append("NULL" if arg is None else str(arg))
         query = f"exec dbo.{sp} {', '.join(values)}".rstrip()
 
-        logging.debug(query)
+        logger.debug(query)
         df = pd.read_sql_query(query, self.conn)
         return df
 
     def get_df_from_query(self, query: str) -> pd.DataFrame:
         import pandas as pd
 
-        logging.debug(query)
+        logger.debug(query)
         df = pd.read_sql_query(query, self.conn)
         return df
 
@@ -433,7 +434,7 @@ class Database:
             self.analysis.update({"version": df})
             return df
         else:
-            logging.warning("Not a valid filename")
+            logger.warning("Not a valid filename")
 
     def get_db_tables(self) -> pd.DataFrame | None:
         filename = self._sql_script_path("tables_in_database.sql")
@@ -442,7 +443,7 @@ class Database:
             self.analysis.update({"tables": df})
             return df
         else:
-            logging.warning("Not a valid filename")
+            logger.warning("Not a valid filename")
 
     def get_db_functions(self) -> pd.DataFrame | None:
         filename = self._sql_script_path("functions_in_database.sql")
@@ -451,7 +452,7 @@ class Database:
             self.analysis.update({"store_procedures": df})
             return df
         else:
-            logging.warning("Not a valid filename")
+            logger.warning("Not a valid filename")
 
     def get_columns_for_all_db_tables(
         self, db_table_df: pd.DataFrame
@@ -467,7 +468,7 @@ class Database:
                 column_df = self.get_table_columns(table_name)
             except Exception:
                 column_df = pd.DataFrame()
-                logging.error(
+                logger.error(
                     f"          ..... FAILURE DB table columns for table {row_index} of {len(self.analysis.tables)}: {table_name}"
                 )
             column_df_array.append(column_df)
@@ -485,7 +486,7 @@ class Database:
             self.schema = self.analysis.tables.iloc[table_index].TABLE_SCHEMA
             self.StatisticsClass_df = self.get_schema_statistics_class()
             table_name = self.analysis.tables.iloc[table_index].TABLE_NAME
-            logging.info(
+            logger.info(
                 f"          ..... DB table statistics for table {table_index} of {len(self.analysis.tables)}: {table_name}"
             )
             try:
@@ -493,7 +494,7 @@ class Database:
                 if len(self.table_statistics) > 0:
                     self.save_to_db(self.table_statistics, "TableStatistics")
             except Exception:
-                logging.error(
+                logger.error(
                     f"          ..... FAILURE DB table statistics for table {table_index} of {len(self.analysis.tables)}: {table_name}"
                 )
 
@@ -505,7 +506,7 @@ class Database:
             df = self.executeScriptsFromFile(filename, query_argument_array)
             return df
         else:
-            logging.warning("Not a valid filename")
+            logger.warning("Not a valid filename")
 
     def get_table_statistics(
         self, table_name: str, chosen_columns: list[str] | None = None
@@ -631,7 +632,7 @@ class Database:
             self.schema = cfg["schema"]
             self.StatisticsClass_df = self.get_schema_statistics_class()
             table_name = cfg["sets"][table_index]["table"]
-            logging.info(
+            logger.info(
                 "          ..... DB table statistics for table {} of {}: {}".format(
                     table_index, len(cfg["sets"]), table_name
                 )
@@ -681,20 +682,20 @@ class Database:
                     if len(self.table_statistics) > 0:
                         self.save_to_db(self.table_statistics, "TableStatistics")
                     else:
-                        logging.warning(
+                        logger.warning(
                             "          ..... No table statistics for table {} of {}: {}".format(
                                 table_index, len(cfg["sets"]), table_name
                             )
                         )
                 else:
-                    logging.error(
+                    logger.error(
                         "          ..... FAILURE DB table timeline statistics for table {} of {}: {}".format(
                             table_index, len(cfg["sets"]), table_name
                         )
                     )
             except Exception as e:
-                logging.error(f"Error is: {e}")
-                logging.error(
+                logger.error(f"Error is: {e}")
+                logger.error(
                     "          ..... FAILURE DB table timeline statistics for table {} of {}: {}".format(
                         table_index, len(cfg["sets"]), table_name
                     )
@@ -708,7 +709,7 @@ class Database:
             df = self.executeScriptsFromFile(filename, query_argument_array)
             return df
         else:
-            logging.warning("Not a valid filename")
+            logger.warning("Not a valid filename")
 
     def save_application_data(self, app_object: Any) -> None:
         import pandas as pd
@@ -882,7 +883,7 @@ class Database:
             # Nothing to write. The previous implementation fell through to a
             # reference to `filename`, which was only assigned inside the
             # non-empty branch, raising UnboundLocalError (issue #80).
-            logging.info("No row to upsert; dataframe is empty")
+            logger.info("No row to upsert; dataframe is empty")
             return
 
         statement, parameters = self.build_upsert_statement(df, cfg)
@@ -894,7 +895,7 @@ class Database:
         filename = self._sql_script_path("table_columns_info.sql")
         if os.path.isfile(filename):
             return self.executeScriptsFromFile(filename, [schema_table])
-        logging.warning("Not a valid filename")
+        logger.warning("Not a valid filename")
         return None
 
     def get_table_column_statistics(
@@ -904,11 +905,11 @@ class Database:
         query_argument_array = [column_name, schema_table]
         filename = self._sql_script_path("table_statistics.sql")
         if os.path.isfile(filename):
-            logging.info(f"          ............................ Column : {column_name}")
+            logger.info(f"          ............................ Column : {column_name}")
             df_statistics = self.executeScriptsFromFile(filename, query_argument_array)
             return df_statistics
         else:
-            logging.warning("Not a valid filename")
+            logger.warning("Not a valid filename")
 
     def get_table_column_time_traces(
         self,
@@ -928,18 +929,18 @@ class Database:
             end_time,
         ]
         if start_time is not None and end_time is not None:
-            logging.info(
+            logger.info(
                 f"          .....getting timetrace for Column : {column_name} from {start_time} to {end_time}"
             )
             filename = self._sql_script_path("get_column_timetraces.sql")
             if os.path.isfile(filename):
-                logging.info(f"          ............................ Column : {column_name}")
+                logger.info(f"          ............................ Column : {column_name}")
                 df_timetraces = self.executeScriptsFromFile(
                     filename, query_argument_array
                 )
                 return df_timetraces
             else:
-                logging.warning("Not a valid filename")
+                logger.warning("Not a valid filename")
 
     def executeScriptsFromFile(
         self, filename: str, arg_array: list[Any] | None = None
@@ -966,11 +967,11 @@ class Database:
             sqlFile = sqlFile.format(*arg_array)
 
         try:
-            logging.debug(f"     .....Executing query: {sqlFile}")
+            logger.debug(f"     .....Executing query: {sqlFile}")
             df = pd.read_sql_query(sqlFile, self.conn, parse_dates=self.parse_dates)
             return df
         except Exception as e:
-            logging.error(f"Command skipped: {e}")
+            logger.error(f"Command skipped: {e}")
 
     def read_from_file(self, filename: str) -> str:
         with open(filename, encoding="utf-8") as fd:
@@ -988,12 +989,12 @@ class Database:
             sql = sql.format(*arg_array)
 
         try:
-            logging.debug(f"     .....Executing query: {sql}")
+            logger.debug(f"     .....Executing query: {sql}")
             df = pd.read_sql_query(sql, self.conn, parse_dates=self.parse_dates)
             return df
         except Exception as e:
             # self.conn.execute(query)
-            logging.error(f"Command skipped: {e}")
+            logger.error(f"Command skipped: {e}")
 
     def executeNoDataQuery_using_dict(self, query: str, dict: dict[str, Any]) -> None:
         pass
@@ -1021,7 +1022,7 @@ class Database:
             # Log only the leading verb, never the statement body: the previous
             # print echoed every interpolated data value into stdout/logs
             # (issue #80).
-            logging.debug(
+            logger.debug(
                 f"     .....Executing no-data query: {sql.strip().split(None, 1)[0]}"
             )
             from sqlalchemy import text  # type: ignore
@@ -1036,12 +1037,12 @@ class Database:
                 # Returns the connection to the pool, also after a failure.
                 Session.remove()
         except Exception as e:
-            logging.error(f"Command skipped: {e}")
+            logger.error(f"Command skipped: {e}")
 
     def get_input_data_from_db(self, cfg_input: dict[str, Any]) -> None:
         for set_index in range(0, len(cfg_input["sets"])):
             set_info = cfg_input["sets"][set_index]
-            logging.info("Preparing input data for: '{}'".format(set_info["label"]))
+            logger.info("Preparing input data for: '{}'".format(set_info["label"]))
             self.schema = set_info.get("schema")
             if not set_info.__contains__("query"):
                 table_name = set_info["table_name"]
@@ -1065,7 +1066,7 @@ class Database:
 
                     df = pd.DataFrame()
             setattr(self, "input_data_" + set_info["label"], df)
-            logging.info(
+            logger.info(
                 "Preparing input data for: '{}'  ... COMPLETE".format(set_info["label"])
             )
 
@@ -1077,7 +1078,7 @@ class Database:
             df = self.executeScriptsFromFile(filename, query_argument_array)
             return df
         else:
-            logging.warning("Not a valid filename")
+            logger.warning("Not a valid filename")
 
     def perform_extreme_event_analysis(
         self, cfg_extreme_events: dict[str, Any]
@@ -1124,7 +1125,7 @@ class Database:
                                 == result_df.StartTime.iloc[row_index]
                             ][quantity_column_name].iloc[0]
                         except Exception as e:
-                            logging.debug(
+                            logger.debug(
                                 f"Related quantity unavailable for row "
                                 f"{row_index}: {e}"
                             )

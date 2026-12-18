@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Iterable
 
 import pytest
+from loguru import logger
 
 
 def _unique_paths(paths: Iterable[Path]) -> list[Path]:
@@ -49,15 +50,8 @@ def _extend_sys_path() -> None:
 _extend_sys_path()
 
 
-WINDOWS_ONLY_SEGMENTS = {
-    "excel_utilities",
-    "word_utilities",
-    "file_edit",
-    "file_management",
-    "visualization",
-    "yaml_utlities",
-    "zip_utilities",
-}
+# Exporting a range as a picture needs Microsoft Excel.
+WINDOWS_ONLY_SEGMENTS = {"excel_utilities"}
 
 ORCAFLEX_SENTINELS = ("orcaflex", "orca_flex", "orcawave")
 
@@ -96,6 +90,22 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(
                 pytest.mark.skip(reason="Test depends on OrcaFlex tooling not available in CI"),
             )
+
+
+@pytest.fixture
+def caplog(caplog):
+    """Let ``caplog`` also see the loguru messages of the library modules."""
+
+    def wanted(record):
+        return record["level"].no >= caplog.handler.level
+
+    # An earlier test may have set up logging, which passes loguru messages on to
+    # standard logging. With both ways open, caplog would see each message twice.
+    logger.remove()
+    logger.add(caplog.handler, format="{message}", level=0, filter=wanted)
+    yield caplog
+    logger.remove()
+    logger.add(sys.stderr)
 
 
 @pytest.fixture

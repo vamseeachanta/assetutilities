@@ -2,7 +2,6 @@
 # ABOUTME: Extracted from common/data.py SaveData class.
 from __future__ import annotations
 
-import logging
 import os
 import shutil
 from typing import Any, Optional
@@ -10,6 +9,7 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 import yaml
+from loguru import logger
 
 
 class _NoAliasDumper(yaml.SafeDumper):
@@ -94,7 +94,7 @@ class SaveData:
     def DataFrameArray_To_xlsx_openpyxl(
         self, dfArray: list[pd.DataFrame], data: dict[str, Any]
     ) -> None:
-        logging.info("Opening new workbook")
+        logger.info("Opening new workbook")
         with pd.ExcelWriter(data["FileName"], engine="openpyxl") as writer:
             for dfIndex in range(0, len(dfArray)):
                 dfArray[dfIndex].to_excel(
@@ -139,9 +139,9 @@ class SaveData:
                 mode="a",
             ) as writer:
                 df.to_excel(writer, sheet_name=sheetname, index=index)
-            logging.info(f"Data write to sheet {sheetname} SUCCESS...")
+            logger.info(f"Data write to sheet {sheetname} SUCCESS...")
         else:
-            logging.info(f"No data to write to sheet {sheetname}")
+            logger.info(f"No data to write to sheet {sheetname}")
 
     def df_to_table_as_image(self, df: pd.DataFrame, cfg: dict[str, Any]) -> None:
         (ax, fig) = self.render_df_table(
@@ -219,7 +219,7 @@ class SaveData:
             f.write(text.encode())
 
     def WriteOrcaFlexYMLFile(self, Files: list[Any], output_filename: str) -> None:
-        logging.info(f'Write file: "{output_filename}" .... ')
+        logger.info(f'Write file: "{output_filename}" .... ')
         with open(output_filename, "w") as f:
             for file in Files:
                 if isinstance(file, str):
@@ -227,4 +227,4 @@ class SaveData:
                         f.write(infile.read())
                 else:
                     yaml.dump(file, f)
-        logging.info(f'Write file: "{output_filename}" .... COMPLETE')
+        logger.info(f'Write file: "{output_filename}" .... COMPLETE')

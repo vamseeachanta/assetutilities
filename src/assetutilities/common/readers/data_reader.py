@@ -2,13 +2,13 @@
 # ABOUTME: Extracted from common/data.py ReadData and DefineData classes.
 from __future__ import annotations
 
-import logging
 import os
 from functools import reduce
 from typing import Any, Optional, Union
 import operator
 
 import pandas as pd
+from loguru import logger
 
 
 class ReadData:
@@ -204,7 +204,7 @@ class ReadData:
             pages=cfg["files"]["from_pdf"][file_index]["page"],
             suppress_stdout=False,
         )
-        logging.info(df)
+        logger.info(df)
         return df
 
     def update_extension_of_filename(self) -> None:

@@ -10,7 +10,6 @@ Usage:
     validator.generate_interactive_report(results, Path("report.html"))
 """
 
-import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +17,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import yaml
 from plotly.subplots import make_subplots
+from loguru import logger
 
 
 class DataValidator:
@@ -30,7 +30,6 @@ class DataValidator:
         Args:
             config_path: Optional path to YAML configuration file
         """
-        self.logger = logging.getLogger(self.__class__.__name__)
         self.config = self._load_config(config_path) if config_path else {}
 
     def _load_config(self, config_path: Path) -> Dict[str, Any]:
@@ -45,11 +44,11 @@ class DataValidator:
         """
         try:
             with open(config_path, "r") as f:
-                config = yaml.safe_load(f)
-            self.logger.info(f"Loaded validation config from {config_path}")
+                config = yaml.safe_load(f) or {}
+            logger.info(f"Loaded validation config from {config_path}")
             return config
         except Exception as e:
-            self.logger.error(f"Failed to load config: {e}")
+            logger.error(f"Failed to load config: {e}")
             return {}
 
     def validate_dataframe(
@@ -176,8 +175,10 @@ class DataValidator:
 
         for field in numeric_fields:
             if field in df.columns:
-                non_numeric = pd.to_numeric(df[field], errors="coerce").isna().sum()
-                if non_numeric > 0 and not df[field].isna().all():
+                # Blank cells are missing data, which is counted on its own.
+                converted = pd.to_numeric(df[field], errors="coerce")
+                non_numeric = (converted.isna() & df[field].notna()).sum()
+                if non_numeric > 0:
                     issues.append(f"{field}: {non_numeric} non-numeric values")
 
         return issues
@@ -300,8 +301,9 @@ class DataValidator:
             type_issues = validation_results["type_issues"]
             issue_counts = {}
             for issue in type_issues:
-                field = issue.split(":")[0]
-                count = int(issue.split(":")[1].split()[0])
+                # The count follows the last colon; a column name may hold one too.
+                field, _, count_text = issue.rpartition(":")
+                count = int(count_text.split()[0])
                 issue_counts[field] = count
 
             fig.add_trace(
@@ -370,7 +372,7 @@ class DataValidator:
         # Save as HTML
         output_path.parent.mkdir(parents=True, exist_ok=True)
         fig.write_html(output_path, include_plotlyjs=True)
-        self.logger.info(f"Interactive validation report saved to {output_path}")
+        logger.info(f"Interactive validation report saved to {output_path}")
 
     def _get_quality_color(self, score: float) -> str:
         """

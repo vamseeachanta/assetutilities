@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import importlib.util
-import logging
 import os
 from pathlib import Path
 from typing import Any, Optional, Union
 
 from webcolors import rgb_to_hex
+from loguru import logger
 
 from assetutilities.common.data import SaveData
 
@@ -62,7 +62,7 @@ def is_dir_valid_func(
         if analysis_root_folder is not None and os.path.isabs(dir):
             # Absolute path that doesn't exist - no fallback
             dir_is_valid = False
-            logging.error(f"Directory not found: {dir}")
+            logger.error(f"Directory not found: {dir}")
         else:
             # Try CWD for relative paths
             file_name_cwd = os.path.join(os.getcwd(), dir)
@@ -72,9 +72,9 @@ def is_dir_valid_func(
                 dir_is_valid = False
                 if analysis_root_folder is not None:
                     file_name_analysis_root = os.path.join(analysis_root_folder, dir)
-                    logging.error(f"Directory not found: {dir} (checked analysis_root: {file_name_analysis_root} and cwd: {file_name_cwd})")
+                    logger.error(f"Directory not found: {dir} (checked analysis_root: {file_name_analysis_root} and cwd: {file_name_cwd})")
                 else:
-                    logging.error(f"Directory not found: {dir}")
+                    logger.error(f"Directory not found: {dir}")
 
     return dir_is_valid, dir
 
@@ -103,7 +103,7 @@ def is_file_valid_func(
         if analysis_root_folder is not None and os.path.isabs(file_name):
             # Absolute path that doesn't exist - no fallback
             file_is_valid = False
-            logging.error(f"File not found: {file_name}")
+            logger.error(f"File not found: {file_name}")
         else:
             # Try CWD for relative paths
             file_name_cwd = os.path.join(os.getcwd(), file_name)
@@ -113,9 +113,9 @@ def is_file_valid_func(
                 file_is_valid = False
                 if analysis_root_folder is not None:
                     file_name_analysis_root = os.path.join(analysis_root_folder, file_name)
-                    logging.error(f"File not found: {file_name} (checked analysis_root: {file_name_analysis_root} and cwd: {file_name_cwd})")
+                    logger.error(f"File not found: {file_name} (checked analysis_root: {file_name_analysis_root} and cwd: {file_name_cwd})")
                 else:
-                    logging.error(f"File not found: {file_name}")
+                    logger.error(f"File not found: {file_name}")
 
     return file_is_valid, file_name
 

@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Word files, reports, validation and command line
+
+- `WordUtilities`: the task `search_strings` works. It reads the texts from
+  `search_strings` in the configuration and puts the matching paragraphs in
+  `cfg["word_utilities"]["search_strings"]`. Before, it always stopped with an error.
+- `WordUtilities`: whole numbers in a CSV file stay whole numbers in the Word table.
+- `explain_function` returns the result of the function. Before, a symbolic result came back
+  as LaTeX text.
+- `DataValidator`: blank cells count as missing data only, not as non-numeric values too. An
+  empty configuration file gives the defaults.
+- `create-module-agent --config FILE` reads the file. Before, every file was refused with a
+  warning and its settings were ignored.
+- Removed `modules/pdf_utilities/fillable_pdf.py`. It needs a package that is not a
+  dependency, and nothing used it.
+
 ### Plot fixes
 
 - `common.visualizations`: titled plots no longer get two empty axes on top, which hid the
@@ -112,6 +127,12 @@ functions with `*args` or `**kwargs`.
 
 Type hints now cover the public functions of `common` (configuration, YAML, readers,
 writers, database, paths), `units`, `modules.zip_utilities` and `workflow_api`.
+
+### Logging
+
+- All library modules log through loguru, so one set-up reaches every message. Without any
+  set-up, loguru also shows debug and info messages on the error stream; standard logging
+  showed warnings and errors only. `logger.remove()` turns them off.
 
 ### Engine registry
 

@@ -5,6 +5,8 @@ import copy
 import logging
 from typing import Any
 
+from loguru import logger
+
 # Reader imports
 from assetutilities.common.update_deep import update_deep_dictionary
 from assetutilities.common.visualization.visualization_polar import VisualizationPolar
@@ -20,7 +22,7 @@ class VisualizationComponents:
         logging.getLogger("PIL").setLevel(logging.WARNING)
         # logging.getLogger('matplotlib.font_manager').disabled = True
 
-        logging.info("Starting visualization application ...")
+        logger.info("Starting visualization application ...")
 
         cfg = self.get_cfg_with_master_data(cfg)
 
@@ -40,7 +42,7 @@ class VisualizationComponents:
         else:
             raise (Exception("Other plots coding to be completed ... FAIL"))
 
-        logging.info("Starting visualization application ...")
+        logger.info("Starting visualization application ...")
 
     def get_cfg_with_master_data(self, cfg: Any) -> Any:
         if "master_settings" in cfg:

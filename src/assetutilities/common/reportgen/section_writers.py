@@ -1,8 +1,8 @@
-import logging
 import os
 from pathlib import Path
 
 from docx import Document
+from loguru import logger
 
 from .dom import DocumentDOM
 from .writers import ReportWriter, ReportWriterRegistry
@@ -15,12 +15,12 @@ class SectionMarkdownWriter(ReportWriter):
             raise TypeError("SectionMarkdownWriter expects a DocumentDOM instance")
         super().__init__(dom)
 
-        logging.debug(f"Available report details: {self.dom.report_details}")
+        logger.debug(f"Available report details: {self.dom.report_details}")
 
     def flush(self) -> None:
         """Generate markdown report using target_file, ignoring DOM's target_md_file"""
         output_path = Path(os.path.join(self.output_dir, self.target_file))
-        logging.info(f"Writing Section markdown report to: {output_path}")
+        logger.info(f"Writing Section markdown report to: {output_path}")
 
         with open(output_path, "w", encoding="utf-8") as f:
             # Write first section
@@ -50,7 +50,7 @@ class SectionMarkdownWriter(ReportWriter):
                             else:  # text type
                                 f.write(f"{para['content']}\n\n")
 
-        logging.info(f"Generated Section markdown report at: {output_path}")
+        logger.info(f"Generated Section markdown report at: {output_path}")
 
 
 class SectionDocxWriter(ReportWriter):
@@ -96,7 +96,7 @@ class SectionDocxWriter(ReportWriter):
     def flush(self) -> None:
         """Generate Word document report"""
         output_path = Path(os.path.join(self.output_dir, self.target_file))
-        logging.info(f"Writing Section Word report to: {output_path}")
+        logger.info(f"Writing Section Word report to: {output_path}")
 
         doc = Document()
 
@@ -131,7 +131,7 @@ class SectionDocxWriter(ReportWriter):
 
         # Save document
         doc.save(str(output_path))
-        logging.info(f"Generated Section Word report at: {output_path}")
+        logger.info(f"Generated Section Word report at: {output_path}")
 
 
 # Register the writers

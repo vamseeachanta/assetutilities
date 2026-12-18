@@ -1,7 +1,10 @@
+from pathlib import Path
+
 import pandas as pd
 from docx import Document
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
 from docx.shared import Pt
+from loguru import logger
 
 
 class WordUtilities:
@@ -17,17 +20,26 @@ class WordUtilities:
             raise ValueError("Task not found in WorkUtilities")
 
     def search_strings(self, cfg):
-        document_name = cfg["files"]["file_name"]
-        document_data = Document(document_name)
-        search_string = None
-        for paragraph in document_data.paragraphs:
-            if search_string in paragraph.text:
-                print(True)
+        """Find each text of ``cfg["search_strings"]`` in the paragraphs of a document.
 
-        # Open the .docx file
-        # document = opendocx("A document.docx")
+        Stores the paragraphs that hold each text in ``cfg["word_utilities"]``.
+        """
+        search_strings = cfg.get("search_strings")
+        if isinstance(search_strings, str):
+            search_strings = [search_strings]
+        if not search_strings:
+            raise ValueError("search_strings needs at least one text to look for")
 
-        # Search returns true if found
+        paragraphs = [
+            paragraph.text for paragraph in Document(cfg["files"]["file_name"]).paragraphs
+        ]
+        found = {
+            text: [paragraph for paragraph in paragraphs if text in paragraph]
+            for text in search_strings
+        }
+        for text, matches in found.items():
+            logger.info(f"'{text}' found in {len(matches)} paragraphs")
+        cfg["word_utilities"] = {"search_strings": found}
 
     def csv_to_docx(self, cfg):
         input_csv = cfg["files"]["file_name"]
@@ -50,7 +62,8 @@ class WordUtilities:
                 for run in paragraph.runs:
                     run.font.size = Pt(10)
 
-        for _index, row in df.iterrows():
+        # Row by row as tuples: as a Series, whole numbers next to decimals become 1.0.
+        for row in df.itertuples(index=False, name=None):
             row_cells = table.add_row().cells
             for i, cell in enumerate(row):
                 row_cells[i].text = str(cell)
@@ -59,7 +72,7 @@ class WordUtilities:
                     for run in paragraph.runs:
                         run.font.size = Pt(10)
 
-        output_docx = input_csv.replace(".csv", ".docx")
+        output_docx = str(Path(input_csv).with_suffix(".docx"))
         doc.save(output_docx)
 
-        print("CSV file has been converted to DOCX file ")
+        logger.info(f"CSV file has been converted to {output_docx}")
