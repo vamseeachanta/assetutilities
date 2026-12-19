@@ -74,6 +74,27 @@ data = area.to_dict()
 restored = TrackedQuantity.from_dict(data)
 ```
 
+Numbers, NumPy arrays and pint quantities can stand on either side of `+`, `-`, `*` and `/`.
+Unary minus, `abs()`, `**` and `sum()` work too. Each one adds a step to the history.
+
+```python
+diameter = 2 * TrackedQuantity(0.25, "m", source="drawing_rev3")
+gap = TrackedQuantity(0.1, "m") - diameter
+print(abs(gap).magnitude)  # 0.4
+```
+
+Comparisons use the value with its unit and leave the history out:
+
+```python
+TrackedQuantity(1.0, "m") == TrackedQuantity(100.0, "cm")  # True
+TrackedQuantity(1.0, "m") == TrackedQuantity(1.0, "s")     # False
+TrackedQuantity(1.0, "m") < TrackedQuantity(1.0, "s")      # raises UnitMismatchError
+```
+
+- `==` is exact, as for floats. Use `math.isclose` on the magnitudes of calculated values.
+- Array quantities compare element by element and give an array.
+- A tracked quantity has no hash, so it cannot be a dictionary key or a member of a set.
+
 ### @unit_checked Decorator
 
 Validates and converts units at function boundaries. Raw floats pass through for backward compatibility.
