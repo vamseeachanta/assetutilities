@@ -18,7 +18,7 @@ STANDARD_LOGGING = {
     "common/logging_setup.py": "passes loguru messages on to standard logging",
     "common/set_logging.py": "passes loguru messages on to standard logging",
     "common/visualization_components.py": "sets the levels of Matplotlib and Pillow",
-    "common/webscraping/scrapper_scrapy.py": "Scrapy logs through the standard module",
+    "common/webscraping/scrapper_scrapy.py": "stops Scrapy's own records reaching the root",
     "devtools/cli.py": "command line tool",
     "devtools/modernize_deps.py": "command line tool",
     "devtools/organize_structure.py": "command line tool",
@@ -42,6 +42,18 @@ def test_only_the_listed_modules_use_standard_logging():
         if _imports_logging(path)
     }
     assert found == set(STANDARD_LOGGING)
+
+
+def test_each_library_module_on_the_list_says_why():
+    # Command line tools are exempt; each library module states its reason
+    # in a comment beside the import (issue #281).
+    missing = [
+        name
+        for name in STANDARD_LOGGING
+        if name.startswith("common/")
+        and "# Standard logging:" not in (PACKAGE / name).read_text(encoding="utf-8")
+    ]
+    assert missing == []
 
 
 def test_loguru_calls_have_no_percent_placeholders():

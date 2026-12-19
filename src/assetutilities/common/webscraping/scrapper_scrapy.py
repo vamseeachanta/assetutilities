@@ -9,10 +9,14 @@ from scrapy.utils.response import (  # noqa useful while program is running
 import os  # noqa
 from collections.abc import Mapping
 from io import BytesIO  # noqa
+# Standard logging: kept only to stop Scrapy's own records, which it writes
+# through the standard module, from reaching the root handlers. This module's
+# messages go through loguru like the rest of the library.
 import logging
 
+from loguru import logger
+
 logging.getLogger("scrapy").propagate = False
-logger = logging.getLogger(__name__)
 
 
 class SpiderScrapy(scrapy.Spider):
@@ -32,7 +36,7 @@ class SpiderScrapy(scrapy.Spider):
         if not isinstance(items, list) or not all(isinstance(i, Mapping) for i in items):
             raise ValueError("web_scraping needs an input list of mappings")
 
-        # scrapy.Spider has its own ``logger`` attribute; use the module's here.
+        # scrapy.Spider has its own ``logger`` attribute; use loguru's here.
         logger.warning(
             "The scrapy workflow only checks its configuration; no crawl was started"
         )
@@ -48,7 +52,7 @@ class SpiderScrapy(scrapy.Spider):
         if response.status == 200:
             logger.info("Submitted the form data")
         else:
-            logger.error("Failed to submit the form data. Status: %s", response.status)
+            logger.error("Failed to submit the form data. Status: {}", response.status)
 
         second_request_data = self.cfg["form_data"]["second_request"]
 
@@ -65,7 +69,7 @@ class SpiderScrapy(scrapy.Spider):
             with open(file_path, "wb") as f:
                 f.write(response.body)
                 self.scraped_data = pd.read_csv(BytesIO(response.body))
-                logger.info("Scraped data for %s:\n%s", label, self.scraped_data)
+                logger.info("Scraped data for {}:\n{}", label, self.scraped_data)
         else:
-            logger.error("Failed to export the CSV file. Status: %s", response.status)
+            logger.error("Failed to export the CSV file. Status: {}", response.status)
 

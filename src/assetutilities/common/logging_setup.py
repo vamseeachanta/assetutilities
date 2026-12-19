@@ -33,6 +33,9 @@ during the migration.
 from __future__ import annotations
 
 from typing import Any
+
+# Standard logging: kept on purpose. It is the fallback when loguru cannot be
+# imported, and it writes the run-log file on that path (see the module text).
 import logging
 import os
 import sys
