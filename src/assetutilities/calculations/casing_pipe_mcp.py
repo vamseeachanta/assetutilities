@@ -172,6 +172,15 @@ def mcp_tool(payload: dict) -> dict:
     """Return burst, collapse (with regime) and pipe-body yield of one pipe as JSON.
 
     Raises :class:`ToolInputError` naming the field when the payload is refused.
+
+    The payload and result are JSON objects, not numbers: every input field
+    carries its unit in its name and in :data:`INPUT_SCHEMA` (diameter and
+    wall in inches, yield strength in psi, temperature in degF), and the
+    result states the unit of each output.
+
+    Reference: the method section of this module's docstring (API TR 5C3 /
+    ISO TR 10400 burst and collapse, pipe-body yield, and the stated
+    industry-practice temperature derating).
     """
     inputs = _validate(payload)
     pipe = CasingPipeProperties(

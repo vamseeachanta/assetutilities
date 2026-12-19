@@ -75,11 +75,17 @@ def burst_pressure_capacity(
         t: Nominal wall thickness [m].
         f_y: Specified minimum yield strength [Pa].
         f_u: Specified minimum tensile strength (SMTS) [Pa].
-        alpha_U: Material strength factor (default 0.96).
-        alpha_fab: Fabrication factor (default 0.85, seam-welded pipe).
+        alpha_U: Material strength factor, dimensionless (default 0.96).
+        alpha_fab: Fabrication factor, dimensionless (default 0.85,
+            seam-welded pipe).
 
     Returns:
-        Burst pressure capacity P_b [Pa].
+        Burst pressure capacity P_b [Pa]; (m / m) * Pa.
+
+    Reference: derived here as above, a thin-wall hoop-stress screening
+    expression with f_cb = min(f_y * alpha_U, f_u * alpha_U / 1.15); not the
+    DNV-OS-F101 (2013) burst equation, and the factors have not been checked
+    against it (issue #192).
     """
     _require_positive(D=D, t=t, f_y=f_y, f_u=f_u, alpha_U=alpha_U, alpha_fab=alpha_fab)
     f_cb = _characteristic_strength(f_y, f_u, alpha_U)
@@ -104,18 +110,27 @@ def pressure_containment_check(
     A value <= 1.0 passes this screening check only; see the module docstring.
 
     Args:
-        P_li: Local incidental pressure [Pa].
+        P_li: Local incidental pressure [Pa]. A negative or NaN value is not
+            refused and gives a negative (passing) or NaN utilization
+            (issue #329).
         D: Outer diameter [m].
         t: Wall thickness [m].
         f_y: Yield strength [Pa].
         f_u: SMTS [Pa].
-        gamma_m: Material resistance factor.
-        gamma_SCPC: Safety-class resistance factor for pressure containment.
-        alpha_U: Material strength factor.
-        alpha_fab: Fabrication factor.
+        gamma_m: Material resistance factor, dimensionless.
+        gamma_SCPC: Safety-class resistance factor for pressure containment,
+            dimensionless.
+        alpha_U: Material strength factor, dimensionless.
+        alpha_fab: Fabrication factor, dimensionless.
 
     Returns:
         Utilization ratio (dimensionless). >1.0 indicates overstress.
+
+    Reference: derived here as P_li / (P_b / (gamma_m * gamma_SCPC)) on the
+    simplified capacity of :func:`burst_pressure_capacity` (Pa / Pa). It is
+    a screening number, not the DNV-OS-F101 (2013) pressure containment
+    check; the default factors have not been checked against that standard
+    (issue #192).
     """
     _require_positive(gamma_m=gamma_m, gamma_SCPC=gamma_SCPC)
     P_b = burst_pressure_capacity(D=D, t=t, f_y=f_y, f_u=f_u,
@@ -151,14 +166,19 @@ def local_buckling_combined_loading(
         D: Outer diameter [m].
         t: Wall thickness [m].
         f_y: Yield strength [Pa].
-        M: Applied bending moment [N.m].
+        M: Applied bending moment [N·m].
         S: Applied effective axial force [N]. Only its magnitude is used.
         delta_p: Net internal overpressure (pi - pe) [Pa].
-        gamma_m: Material resistance factor.
-        gamma_SC: Safety-class resistance factor for local buckling.
+        gamma_m: Material resistance factor, dimensionless.
+        gamma_SC: Safety-class resistance factor for local buckling,
+            dimensionless.
 
     Returns:
         Combined utilization ratio (dimensionless). >1.0 fails this screening check.
+
+    Reference: derived here, the thin-wall resistances above (m² * m * Pa =
+    N·m, Pa, m * m * Pa = N) in a simplified interaction; not the
+    DNV-OS-F101 (2013) combined loading equation (issue #192).
     """
     _require_positive(D=D, t=t, f_y=f_y, gamma_m=gamma_m, gamma_SC=gamma_SC)
     # Characteristic resistances divided by safety factors
@@ -189,6 +209,9 @@ def von_mises_equivalent_stress(
 
     Returns:
         Von Mises equivalent stress [Pa]. Always non-negative.
+
+    Reference: derived here, the von Mises (maximum distortion energy)
+    criterion for plane stress with the radial stress taken as zero.
     """
     return math.sqrt(sigma_l**2 - sigma_l * sigma_h + sigma_h**2 + 3.0 * tau**2)
 

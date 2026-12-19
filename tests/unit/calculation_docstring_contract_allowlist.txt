@@ -4,9 +4,6 @@
 # This list only shrinks: fix the docstring and remove the line. Never add a line.
 # The text after # is what the check found on 19 Dec 2026.
 
-assetutilities.calculations.casing_pipe:axial_tensile_yield_strength  # no reference line
-assetutilities.calculations.casing_pipe:wall_thickness_for_design_pressure  # no reference line
-assetutilities.calculations.casing_pipe_mcp:mcp_tool  # no reference line
 assetutilities.calculations.drilling_riser:gardner_top_tension  # no reference line
 assetutilities.calculations.drilling_riser:grant_faired_drag_coefficient  # cd_bare: no unit; return: no unit
 assetutilities.calculations.drilling_riser:imas_scr_response_amplification  # A: no unit; B: no unit; return: no unit; no reference line
@@ -14,20 +11,8 @@ assetutilities.calculations.drilling_riser:jacobsen_suppression_damage_ratio  # 
 assetutilities.calculations.drilling_riser:kim_natural_frequency_with_pressure  # pipe_cross_section_in2: no unit
 assetutilities.calculations.drilling_riser:miller_mud_column_pressure  # mud_weight_ppg: no unit
 assetutilities.calculations.drilling_riser_integrity:riser_collapse_pressure  # return: no unit
-assetutilities.calculations.lifecycle_cost:annual_equivalent_cost  # discount_rate: no unit; return: no unit; no reference line
-assetutilities.calculations.lifecycle_cost:effective_transit_days  # no reference line
-assetutilities.calculations.lifecycle_cost:levelized_cost  # discount_rate: no unit; return: no unit; no reference line
-assetutilities.calculations.lifecycle_cost:maintenance_cost_mtbf  # cost_per_event: no unit; return: no unit; no reference line
-assetutilities.calculations.lifecycle_cost:marine_transport_cost  # mobilization: no unit; transit_day_rate: no unit; demobilization: no unit; return: no unit; no reference line
-assetutilities.calculations.lifecycle_cost:net_present_value  # discount_rate: no unit; return: no unit; no reference line
-assetutilities.calculations.lifecycle_cost:total_installed_cost  # equipment: no unit; transport: no unit; installation: no unit; commissioning: no unit; contingency: no unit; return: no unit; no reference line
-assetutilities.calculations.lifecycle_cost_mcp:mcp_tool  # no reference line
-assetutilities.calculations.pipeline_dnv:buckle_arrest_capacity  # gamma_m: no unit; no reference line
-assetutilities.calculations.pipeline_dnv:burst_pressure_capacity  # alpha_U: no unit; alpha_fab: no unit
-assetutilities.calculations.pipeline_dnv:local_buckling_combined_loading  # M: no unit; gamma_m: no unit; gamma_SC: no unit
-assetutilities.calculations.pipeline_dnv:pressure_containment_check  # gamma_m: no unit; gamma_SCPC: no unit; alpha_U: no unit; alpha_fab: no unit; no reference line
-assetutilities.calculations.pipeline_dnv:von_mises_equivalent_stress  # no reference line
-assetutilities.calculations.polynomial:Polynomial.evaluate_polynomial  # no docstring
+assetutilities.calculations.pipeline_dnv:buckle_arrest_capacity  # gamma_m: no unit; no reference line — kept: no source for the form or the 10.7 coefficient, result is a force (#192)
+assetutilities.calculations.polynomial:Polynomial.evaluate_polynomial  # no docstring — kept: empty stub, returns None (#331)
 assetutilities.calculations.riser_array:check_minimum_spacing  # min_multiplier: no unit; no reference line
 assetutilities.calculations.riser_array:de_equivalencing_factor  # no reference line
 assetutilities.calculations.riser_array:equivalent_diameter  # no reference line

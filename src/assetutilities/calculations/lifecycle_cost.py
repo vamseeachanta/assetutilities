@@ -30,15 +30,21 @@ def net_present_value(costs: Sequence[float], discount_rate: float) -> float:
     NPV = sum(C_t / (1 + r)^t)  for t = 0, 1, ..., len(costs) - 1
 
     Args:
-        costs: Sequence of costs by year (year-0 first), at least one.
-        discount_rate: Annual discount rate as a decimal (e.g. 0.08 for 8%),
-            above -1.
+        costs: Sequence of costs by year (year-0 first), at least one, each in
+            one currency (for example USD); the function is currency-agnostic.
+        discount_rate: Annual discount rate as a decimal fraction per year
+            (e.g. 0.08 for 8%), above -1.
 
     Returns:
-        Net present value of the cost stream.
+        Net present value of the cost stream, in the currency of ``costs``
+        (for example USD).
 
     Raises:
         ValueError: If costs is empty or not finite, or discount_rate <= -1.
+
+    Reference: standard discounted cash flow, derived here as above. The
+    module header names BS15663 Part 2 (2001), that is ISO 15663-2:2001, as
+    the basis; its clause text has not been checked against a licensed copy.
     """
     _check_stream("costs", costs)
     _check_rate(discount_rate)
@@ -56,16 +62,24 @@ def levelized_cost(
     LCOE = sum(C_t / (1+r)^t) / sum(Q_t / (1+r)^t)
 
     Args:
-        costs: Sequence of costs by year.
-        outputs: Sequence of output quantities by year (same length as costs).
-        discount_rate: Annual discount rate as a decimal, above -1.
+        costs: Sequence of costs by year, each in one currency (for example
+            USD).
+        outputs: Sequence of output quantities by year (same length as costs),
+            in any one unit of output (for example MW·h or bbl).
+        discount_rate: Annual discount rate as a decimal fraction per year,
+            above -1.
 
     Returns:
-        Levelized cost per unit of output.
+        Levelized cost per unit of output, in currency per unit of output
+        (for example USD/bbl when costs are in USD and outputs in bbl).
 
     Raises:
         ValueError: If a stream is empty or not finite, the lengths differ,
             discount_rate <= -1, or the discounted output is zero.
+
+    Reference: standard discounted cash flow, derived here as above; the
+    module header names ISO 15663-2:2001 (BS15663 Part 2), clause text not
+    checked.
     """
     _check_stream("costs", costs)
     _check_stream("outputs", outputs)
@@ -89,15 +103,23 @@ def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) ->
     AEC = NPV * r / (1 - (1 + r)^(-n)), and NPV / n at r = 0 (its limit).
 
     Args:
-        npv: Net present value of all life cycle costs.
-        discount_rate: Annual discount rate as a decimal, above -1.
+        npv: Net present value of all life cycle costs, in one currency (for
+            example USD).
+        discount_rate: Annual discount rate as a decimal fraction per year,
+            above -1.
         life_years: Asset service life in whole years, at least 1.
 
     Returns:
-        Uniform annual cost equivalent to the given NPV over the asset life.
+        Uniform annual cost equivalent to the given NPV over the asset life,
+        in the currency of ``npv`` per year (for example USD/year): n equal
+        payments at the end of years 1 to n.
 
     Raises:
         ValueError: If npv is not finite, discount_rate <= -1 or life_years < 1.
+
+    Reference: the capital recovery factor of standard discounted cash flow,
+    derived here as above; the module header names ISO 15663-2:2001
+    (BS15663 Part 2), clause text not checked.
     """
     if not math.isfinite(npv):
         raise ValueError(f"npv must be a finite number; got {npv}")
@@ -122,12 +144,19 @@ def maintenance_cost_mtbf(
     expected_maintenance_cost = cost_per_event / MTBF * years
 
     Args:
-        cost_per_event: Cost incurred each time a maintenance event occurs.
-        mtbf_years: Mean time between failures in years.
+        cost_per_event: Cost incurred each time a maintenance event occurs, in
+            one currency (for example USD).
+        mtbf_years: Mean time between failures in years. A negative or NaN
+            value is not refused, and zero raises ZeroDivisionError
+            (issue #328).
         years: Period of interest in years.
 
     Returns:
-        Expected total maintenance cost over the specified period.
+        Expected total maintenance cost over the specified period, in the
+        currency of ``cost_per_event`` (for example USD). Undiscounted.
+
+    Reference: derived here, expected events = years / MTBF (years / years),
+    each at cost_per_event.
     """
     return cost_per_event / mtbf_years * years
 
@@ -143,14 +172,22 @@ def marine_transport_cost(
     total = mobilization + transit_day_rate * transit_days + demobilization
 
     Args:
-        mobilization: One-off mobilization cost.
-        transit_day_rate: Day rate while vessel is in transit.
+        mobilization: One-off mobilization cost, in one currency (for example
+            USD).
+        transit_day_rate: Day rate while vessel is in transit, in that
+            currency per day (for example USD/day).
         transit_days: Number of transit days (use effective_transit_days if
             weather downtime must be accounted for).
-        demobilization: One-off demobilization cost.
+        demobilization: One-off demobilization cost, in the same currency
+            (for example USD).
 
     Returns:
-        Total marine transportation cost.
+        Total marine transportation cost, in the same currency (for example
+        USD).
+
+    Reference: derived here, a sum of the cost items above (USD/day * days =
+    USD). The module header names an internal marine transportation
+    document, which is not public and was not opened here.
     """
     return mobilization + transit_day_rate * transit_days + demobilization
 
@@ -171,7 +208,11 @@ def effective_transit_days(nominal_days: float, downtime_fraction: float) -> flo
         Effective transit days after accounting for weather downtime.
 
     Raises:
-        ValueError: If downtime_fraction is outside [0, 1).
+        ValueError: If downtime_fraction is outside [0, 1). A NaN fraction
+            or a negative nominal_days is not refused (issue #328).
+
+    Reference: derived here: working days are (1 - downtime_fraction) of
+    calendar days, so calendar days = nominal days / (1 - fraction).
     """
     if downtime_fraction < 0.0 or downtime_fraction >= 1.0:
         raise ValueError(
@@ -192,13 +233,20 @@ def total_installed_cost(
     TIC = equipment + transport + installation + commissioning + contingency
 
     Args:
-        equipment: Procurement cost of the equipment.
-        transport: Marine / land transportation cost to site.
-        installation: Offshore / onsite installation cost.
-        commissioning: Pre-operational testing and commissioning cost.
-        contingency: Risk-based contingency allowance.
+        equipment: Procurement cost of the equipment, in one currency (for
+            example USD).
+        transport: Marine / land transportation cost to site, same currency
+            (USD in the example).
+        installation: Offshore / onsite installation cost, same currency
+            (USD in the example).
+        commissioning: Pre-operational testing and commissioning cost, same
+            currency (USD in the example).
+        contingency: Risk-based contingency allowance, as an amount in the
+            same currency (USD in the example), not a percentage.
 
     Returns:
-        Total installed cost.
+        Total installed cost, in the same currency (for example USD).
+
+    Reference: derived here, the sum of the five cost items.
     """
     return equipment + transport + installation + commissioning + contingency
