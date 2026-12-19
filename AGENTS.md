@@ -20,6 +20,8 @@ Every calculation states its units, its valid range and the reference it impleme
 1. Take the highest-priority open issue labelled `agent-ready` (`priority:high`, then medium, then low)
    that no open PR and no `pump/*` or `desk/*` branch references. Issues labelled `mcp-candidate` count too.
 2. One issue per PR. Say `Closes #N` only when every acceptance item is met; otherwise `Refs #N`.
+   Changelog: add `changelog.d/<issue>-<short-name>.md` (an optional `### Title` line, then list items);
+   do not edit `CHANGELOG.md`, so open PRs stop conflicting. The release folds the fragments in (`changelog.d/README.md`).
 3. Write the test first; run the tests of the modules you touch (the fast check below).
 4. Never merge, never force-push, never close an owner-decision issue. Stop and comment on the issue
    if the work needs credentials, paid data, a new install or an owner decision.

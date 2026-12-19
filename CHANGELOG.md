@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-<!-- New entries go under [Unreleased]; cutting a release is described in docs/releasing.md -->
+<!-- Pull requests add changelog.d/<issue>-<short-name>.md, not entries here; the release folds them in (docs/releasing.md) -->
 
 ## [Unreleased]
 
