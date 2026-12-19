@@ -298,7 +298,14 @@ def axial_tensile_yield_strength(pipe: CasingPipeProperties) -> float:
         pipe: Casing/tubing geometric and material properties.
 
     Returns:
-        Axial tensile yield force in lbf.
+        Axial tensile yield force in lbf (psi * in² = lbf). The pipe geometry
+        is not checked, so a wall of OD/2 or more, or a negative wall, still
+        gives a number (issue #330).
+
+    Reference: derived here, pipe-body yield F = Yp * pi / 4 * (OD² - ID²),
+    the same expression the ``casing_rating`` MCP tool states. The module
+    header names API TR 5C3 (2008) and ISO TR 10400 (2007) for the casing
+    ratings; the clause has not been checked.
     """
     return pipe.yield_strength_psi * pipe.cross_sectional_area_in2
 
@@ -329,7 +336,11 @@ def wall_thickness_for_design_pressure(
             caller's materials table.
 
     Returns:
-        Required wall thickness in inches.
+        Required wall thickness in inches (psi * in / psi). A negative OD or
+        pressure is not refused and gives a negative thickness (issue #330).
+
+    Reference: derived here by solving the Barlow burst rating of
+    :func:`burst_pressure_rating`, P = 0.875 * 2 * Yp * t / OD, for t.
     """
     yp = _resolve_yield_strength_psi(
         grade, yield_strength_psi, "wall_thickness_for_design_pressure", stacklevel=4
