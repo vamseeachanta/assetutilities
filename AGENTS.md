@@ -1,6 +1,6 @@
 ---
 purpose: Shared engineering utilities — project config, unit conversions, calculations, CLI tools
-entry_points: [src/assetutilities/engine.py, src/assetutilities/calculation.py, src/assetutilities/cli/]
+entry_points: [src/assetutilities/engine.py, src/assetutilities/calculations/, src/assetutilities/units/, src/assetutilities/cli/]
 test_command: "bash scripts/ci/fast_check.sh"
 depends_on: []
 maturity: stable
