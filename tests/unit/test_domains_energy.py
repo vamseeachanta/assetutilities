@@ -23,6 +23,9 @@ class TestEnergyUnitMappingCoverage:
 class TestEnergyConversionsMatchWorldEnergyData:
     """Verify pint conversions match the hardcoded UNIT_CONVERSIONS from worldenergydata.
 
+    The gas factor is the exception: this package uses the current EIA heat content
+    (1,036 Btu/cf), while worldenergydata still carries 1,028 (#277).
+
     Tolerances are set to match the precision of the hardcoded values (typically
     3-4 significant figures).
     """
@@ -37,15 +40,15 @@ class TestEnergyConversionsMatchWorldEnergyData:
 
     def test_mcf_to_btu(self):
         result = convert_energy_units(1.0, "MCF", "BTU")
-        assert result == pytest.approx(1.028e6, rel=1e-3)
+        assert result == pytest.approx(1.036e6, rel=1e-9)
 
     def test_mcf_to_boe(self):
         result = convert_energy_units(1.0, "MCF", "BOE")
-        assert result == pytest.approx(0.17724, rel=1e-2)
+        assert result == pytest.approx(1.036 / 5.8, rel=1e-9)
 
     def test_mcf_to_mmbtu(self):
         result = convert_energy_units(1.0, "MCF", "MMBTU")
-        assert result == pytest.approx(1.028, rel=1e-3)
+        assert result == pytest.approx(1.036, rel=1e-9)
 
     def test_toe_to_boe(self):
         result = convert_energy_units(1.0, "TOE", "BOE")
