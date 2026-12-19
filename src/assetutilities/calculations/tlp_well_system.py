@@ -14,6 +14,8 @@ References:
 import math
 from typing import List, Tuple
 
+from assetutilities.calculations.sn_curve import SNCurve, sn_cycles_to_failure
+
 
 def tendon_effective_tension(
     t_pretension: float,
@@ -96,7 +98,9 @@ def wellhead_fatigue_accumulation(
         Total accumulated fatigue damage (dimensionless Miner's sum).
 
     Raises:
-        ValueError: If stress_ranges and annual_cycles have different lengths.
+        ValueError: If stress_ranges and annual_cycles have different lengths,
+            a stress range is not positive, or A or m is not positive
+            (checked by :func:`assetutilities.calculations.sn_curve.sn_cycles_to_failure`).
     """
     if len(stress_ranges) != len(annual_cycles):
         raise ValueError(
@@ -106,7 +110,7 @@ def wellhead_fatigue_accumulation(
     damage = 0.0
     for sigma, n_annual in zip(stress_ranges, annual_cycles):
         n_total = n_annual * service_years
-        n_f = a_param / (sigma ** m_param)
+        n_f = sn_cycles_to_failure(sigma, SNCurve(a_param, m_param))
         damage += n_total / n_f
     return float(damage)
 

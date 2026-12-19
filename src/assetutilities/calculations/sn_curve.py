@@ -1,0 +1,131 @@
+# ABOUTME: One S-N curve helper: cycles to failure on a one- or two-slope curve.
+# ABOUTME: Holds the DNV-RP-C203 (October 2011) D-curve rows used by riser_viv.
+"""Cycles to failure on a one- or two-slope S-N curve.
+
+Curve form, DNV-RP-C203 (October 2011) section 2.4.4, equation (2.4.1)::
+
+    N = a1 / S**m1                 while a1 / S**m1 <= knee_cycles
+    N = a2 / S**m2                 beyond the knee (two-slope curves only)
+
+S is the stress range and a1, a2 are the intercepts in the stress unit of S
+raised to the slope (for DNV-RP-C203, MPa**m cycles). A one-slope curve has no
+knee and uses a1 and m1 at every cycle count.
+
+The segment switch is made on the cycle count from the first segment, as in
+DNV-RP-C203: the knee is at 1e7 cycles in air (Table 2-1) and at 1e6 cycles in
+seawater with cathodic protection (Table 2-2). The thickness correction and the
+low-cycle cap at the B1 curve below 1e5 cycles are not applied.
+
+The D-curve rows below agree with digitalmodel ``fatigue/c203_sn_tables.py``
+(class D of ``BILINEAR``, verified there against the 2011 edition).
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from typing import NamedTuple
+
+
+class SNCurve(NamedTuple):
+    """A one- or two-slope S-N curve.
+
+    Attributes:
+        a1_stress_unit_pow_m1_cycles: Intercept of the first segment, in
+            (stress unit)**m1 cycles. Must be positive.
+        m1: Slope of the first segment (dimensionless), positive.
+        a2_stress_unit_pow_m2_cycles: Intercept of the second segment, in
+            (stress unit)**m2 cycles; None for a one-slope curve.
+        m2: Slope of the second segment; None for a one-slope curve.
+        knee_cycles: Cycle count at the slope change; None for a one-slope
+            curve.
+        reference: Publication, edition and table the constants come from.
+    """
+
+    a1_stress_unit_pow_m1_cycles: float
+    m1: float
+    a2_stress_unit_pow_m2_cycles: float | None = None
+    m2: float | None = None
+    knee_cycles: float | None = None
+    reference: str = "caller-supplied constants"
+
+
+#: DNV-RP-C203 (October 2011), detail category D, S in MPa.
+#: "air": Table 2-1, m1 = 3, log a1 = 12.164, m2 = 5, log a2 = 15.606, knee 1e7.
+#: "seawater_cp": Table 2-2, m1 = 3, log a1 = 11.764, m2 = 5, log a2 = 15.606,
+#: knee 1e6. Fatigue limit at 1e7 cycles 52.63 MPa in both.
+DNV_RP_C203_2011_D_LOG10: Mapping[str, Mapping[str, float]] = {
+    "air": {"m1": 3.0, "log_a1": 12.164, "m2": 5.0, "log_a2": 15.606,
+            "knee_cycles": 1e7},
+    "seawater_cp": {"m1": 3.0, "log_a1": 11.764, "m2": 5.0, "log_a2": 15.606,
+                    "knee_cycles": 1e6},
+}
+
+
+def dnv_rp_c203_2011_d_curve(environment: str) -> SNCurve:
+    """The DNV-RP-C203 (October 2011) D-curve for ``"air"`` or ``"seawater_cp"``.
+
+    Raises:
+        ValueError: If ``environment`` is not one of the two tabulated rows.
+    """
+    if environment not in DNV_RP_C203_2011_D_LOG10:
+        raise ValueError(
+            f"environment must be one of {sorted(DNV_RP_C203_2011_D_LOG10)}, "
+            f"got {environment!r}"
+        )
+    row = DNV_RP_C203_2011_D_LOG10[environment]
+    table = "Table 2-1" if environment == "air" else "Table 2-2"
+    return SNCurve(
+        a1_stress_unit_pow_m1_cycles=10.0 ** row["log_a1"],
+        m1=row["m1"],
+        a2_stress_unit_pow_m2_cycles=10.0 ** row["log_a2"],
+        m2=row["m2"],
+        knee_cycles=row["knee_cycles"],
+        reference=f"DNV-RP-C203 (October 2011) {table}, D-curve, S in MPa",
+    )
+
+
+def _require_positive(name: str, value: float) -> None:
+    if not (isinstance(value, (int, float)) and math.isfinite(value) and value > 0.0):
+        raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+
+
+def _check_curve(curve: SNCurve) -> None:
+    _require_positive("a1_stress_unit_pow_m1_cycles", curve.a1_stress_unit_pow_m1_cycles)
+    _require_positive("m1", curve.m1)
+    second = (curve.a2_stress_unit_pow_m2_cycles, curve.m2, curve.knee_cycles)
+    if all(v is None for v in second):
+        return
+    if any(v is None for v in second):
+        raise ValueError(
+            "a two-slope curve needs a2_stress_unit_pow_m2_cycles, m2 and "
+            "knee_cycles; a one-slope curve gives none of them"
+        )
+    _require_positive("a2_stress_unit_pow_m2_cycles", curve.a2_stress_unit_pow_m2_cycles)
+    _require_positive("m2", curve.m2)
+    _require_positive("knee_cycles", curve.knee_cycles)
+
+
+def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
+    """Cycles to failure N for a stress range on a one- or two-slope curve.
+
+    Args:
+        stress_range: Stress range S, positive, in the stress unit of the
+            curve intercepts (MPa for the DNV-RP-C203 rows).
+        curve: The S-N curve.
+
+    Returns:
+        Cycles to failure N (cycles). A one-slope curve gives a1 / S**m1;
+        a two-slope curve gives a1 / S**m1 while that is at most
+        ``knee_cycles`` and a2 / S**m2 beyond it.
+
+    Raises:
+        ValueError: If the stress range is not positive and finite, or the
+            curve constants are not positive and finite, or a two-slope curve
+            lacks one of a2, m2 and knee_cycles.
+    """
+    _require_positive("stress_range", stress_range)
+    _check_curve(curve)
+    n1 = curve.a1_stress_unit_pow_m1_cycles / (stress_range ** curve.m1)
+    if curve.knee_cycles is None or n1 <= curve.knee_cycles:
+        return float(n1)
+    return float(curve.a2_stress_unit_pow_m2_cycles / (stress_range ** curve.m2))

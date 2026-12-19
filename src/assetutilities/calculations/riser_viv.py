@@ -16,6 +16,13 @@ Consistent SI units throughout: Pa, N, m, kg, s, Hz.
 import math
 from typing import Sequence
 
+from assetutilities.calculations.sn_curve import (
+    DNV_RP_C203_2011_D_LOG10,
+    SNCurve,
+    dnv_rp_c203_2011_d_curve,
+    sn_cycles_to_failure,
+)
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -31,12 +38,7 @@ from typing import Sequence
 #                  log a2 = 15.606, knee at 1e6 cycles.
 # The thickness correction (k = 0.20 for the D-curve) and the B1 cap below
 # 1e5 cycles are not applied here.
-_SN_D_CURVES = {
-    "air": {"m1": 3.0, "log_a1": 12.164, "m2": 5.0, "log_a2": 15.606,
-            "knee_cycles": 1e7},
-    "seawater_cp": {"m1": 3.0, "log_a1": 11.764, "m2": 5.0, "log_a2": 15.606,
-                    "knee_cycles": 1e6},
-}
+_SN_D_CURVES = DNV_RP_C203_2011_D_LOG10
 
 # Single-slope curve used before #272: the Table 2-1 first segment
 # (log a = 12.164, m = 3) applied at every cycle count. It overstates damage
@@ -44,6 +46,8 @@ _SN_D_CURVES = {
 _LEGACY_SINGLE_SLOPE = "legacy_single_slope"
 _SN_LOG10_A = 12.164
 _SN_M = 3.0
+_LEGACY_CURVE = SNCurve(10.0 ** _SN_LOG10_A, _SN_M,
+                        reference="legacy single slope, not a DNV-RP-C203 curve")
 
 # Conventional VIV lock-in reduced velocity bounds (Blevins, 1990)
 _VR_LOCK_IN_LOW = 4.0
@@ -289,21 +293,12 @@ def sn_d_curve_cycles(stress_range_MPa: float, environment: str) -> float:
         ValueError: If ``environment`` is not one of the two tabulated rows,
             or the stress range is not positive.
     """
-    if environment not in _SN_D_CURVES:
-        raise ValueError(
-            f"environment must be one of {sorted(_SN_D_CURVES)}, "
-            f"got {environment!r}"
-        )
+    curve = dnv_rp_c203_2011_d_curve(environment)
     if not stress_range_MPa > 0.0:
         raise ValueError(
             f"stress_range_MPa must be positive, got {stress_range_MPa!r}"
         )
-    c = _SN_D_CURVES[environment]
-    log_s = math.log10(stress_range_MPa)
-    log_n1 = c["log_a1"] - c["m1"] * log_s
-    if log_n1 <= math.log10(c["knee_cycles"]):
-        return float(10.0 ** log_n1)
-    return float(10.0 ** (c["log_a2"] - c["m2"] * log_s))
+    return sn_cycles_to_failure(stress_range_MPa, curve)
 
 
 def viv_fatigue_damage(
@@ -367,7 +362,7 @@ def viv_fatigue_damage(
             continue
         sigma_MPa = sigma_Pa / 1e6
         if environment == _LEGACY_SINGLE_SLOPE:
-            N_i = 10.0 ** (_SN_LOG10_A - _SN_M * math.log10(sigma_MPa))
+            N_i = sn_cycles_to_failure(sigma_MPa, _LEGACY_CURVE)
         else:
             N_i = sn_d_curve_cycles(sigma_MPa, environment)
         total_damage += n_i / N_i

@@ -16,6 +16,8 @@ All stress values in psi, forces in lbf, stiffness in consistent units.
 
 import math
 
+from assetutilities.calculations import sn_curve as _sn_curve
+
 # Seconds in a year (365.25 days)
 _SECONDS_PER_YEAR: float = 365.25 * 24.0 * 3600.0
 
@@ -38,13 +40,13 @@ def sn_cycles_to_failure(
         N_f: Number of cycles to failure.
 
     Raises:
-        ValueError: If delta_sigma is not positive.
+        ValueError: If delta_sigma is not positive, or A or m is not positive.
     """
     if delta_sigma <= 0.0:
         raise ValueError(
             f"delta_sigma must be positive, got {delta_sigma}"
         )
-    return A / (delta_sigma ** m)
+    return _sn_curve.sn_cycles_to_failure(delta_sigma, _sn_curve.SNCurve(A, m))
 
 
 def fatigue_life_years(

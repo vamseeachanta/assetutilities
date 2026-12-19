@@ -39,7 +39,11 @@ def nominal_riser():
 
 @pytest.fixture
 def sn_curve_params():
-    """API X S-N curve parameters for fatigue accumulation."""
+    """Synthetic one-slope S-N parameters; not a published curve.
+
+    A = 2.0e12 with m = 3 is not the API RP 2A X curve; the stresses below are
+    in Pa, so the pair checks arithmetic only.
+    """
     return {
         "a_param": 2.0e12,   # S-N intercept constant (cycles at unit stress range)
         "m_param": 3.0,      # S-N slope exponent
