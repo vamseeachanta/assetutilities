@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### common and workflow_api: catch-all handlers catch only the errors they expect
+
+- **Behaviour change.** Ten `except Exception:` handlers in `common/` and `workflow_api/` now catch
+  only the error each one expects; any other error is raised (#280). `data_reader` and `transform`
+  catch `ValueError` (and `TypeError` for coordinates), the plot save retries at 100 dpi only on
+  `ValueError` or `MemoryError`, the MSSQL driver fallback only on `SQLAlchemyError`, and
+  `code_version` only on a missing package, a missing git or a git timeout.
+- The two per-table database survey loops still continue past a failed table, by design, and now
+  log the error with its traceback. The column survey's failure message no longer raises
+  `AttributeError` when `self.analysis` is unset.
+- `tests/unit/test_narrow_exception_handlers.py` pins that no unnamed catch-all handler in either
+  package discards its error. The six `agent_os/` handlers are left for a second PR.
+
 ### Engine: every advertised basename is checked for a reachable runner
 
 - `tests/unit/test_engine_registry_reachability.py` imports the handler each registered runner

@@ -277,7 +277,7 @@ class ReadData:
                 all_lines_float_objects.append(
                     [float(item) for item in line_string_objects]
                 )
-            except Exception:
+            except ValueError:  # a non-numeric token: keep the row as text
                 all_lines_float_objects.append(line_string_objects)
 
         result: list[list[Any]] = []

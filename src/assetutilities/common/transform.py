@@ -31,7 +31,9 @@ class Transform:
                 latitude = float(df[latitude_column].iloc[df_row])
                 longitude = float(df[longitude_column].iloc[df_row])
                 x, y, zone, ut = utm.from_latlon(latitude, longitude)
-            except Exception:
+            except (TypeError, ValueError):
+                # A missing or non-numeric coordinate, or one outside the UTM
+                # range (utm's OutOfRangeError is a ValueError), has no position.
                 x, y, zone, ut = (None, None, None, None)
             x_array.append(x)
             y_array.append(y)
@@ -266,7 +268,7 @@ class Transform:
                         temp_df = pd.DataFrame.from_dict(
                             df.iloc[df_row][column], orient="columns"
                         )
-                    except Exception:
+                    except ValueError:  # scalar values: read the dict row-wise instead
                         temp_df = pd.DataFrame.from_dict(
                             df.iloc[df_row][column], orient="index"
                         )
