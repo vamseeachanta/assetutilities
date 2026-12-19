@@ -2,6 +2,18 @@
 # ABOUTME: Implements methods from Huse, Norton, Vandiver, Smith, and TNE guidelines.
 
 import math
+import numbers
+from typing import NoReturn
+
+
+def _is_positive_finite(value: object) -> bool:
+    """True for a real, finite number above zero (bool and None are not)."""
+    return (
+        isinstance(value, numbers.Real)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0.0
+    )
 
 
 def tow_out_catenary_tension(
@@ -9,39 +21,61 @@ def tow_out_catenary_tension(
     water_depth: float,
     angle_from_horizontal_deg: float,
 ) -> float:
-    """Compute catenary horizontal tension during riser tow-out (TNE004-1).
+    """Horizontal tension of a riser hanging as a catenary from a vessel.
 
-    For a catenary riser hanging from a vessel, the horizontal component of
-    tension at the vessel connection point is:
-        T_H = w * d / tan(theta)
-    where theta is the riser angle measured from the horizontal at the vessel,
-    w is the submerged weight per unit length, and d is the water depth.
+    Inextensible catenary with no bending stiffness, uniform submerged weight
+    w, touching down tangentially on a flat seabed a vertical distance d
+    below the hang-off, at angle theta from the horizontal at the hang-off:
+
+        T_H = w * d * cos(theta) / (1 - cos(theta))
+
+    Reference: derived here. With the origin at the touchdown point the line is
+    y = a (cosh(x / a) - 1), a = T_H / w. At the hang-off the slope is
+    tan(theta) = sinh(x / a), so cosh(x / a) = 1 / cos(theta) and
+    d = a (1 / cos(theta) - 1). Solving for T_H = w a gives the expression
+    above. Units: N/m * m = N.
+
+    The suspended length is s = a tan(theta) = d sin(theta) / (1 - cos(theta)),
+    and the vertical tension at the hang-off is T_V = w s = T_H tan(theta).
+
+    Before #326 this function returned w * d / tan(theta), attributed to
+    TNE004-1 (not public). That is T_V / tan(theta) with the suspended
+    length s replaced by the depth d; since s > d it underestimates T_H
+    except near vertical (30 deg: 1.732e6 N before, 6.464e6 N now, for
+    w = 1000 N/m and d = 1000 m).
 
     Args:
-        submerged_weight: Submerged weight per unit length of riser (N/m).
-        water_depth: Water depth (m).
-        angle_from_horizontal_deg: Riser angle from horizontal at vessel (degrees),
-            must be in range (0, 90].
+        submerged_weight: Submerged weight per unit length w [N/m].
+            Positive and finite.
+        water_depth: Vertical distance d from touchdown to hang-off [m].
+            Positive and finite.
+        angle_from_horizontal_deg: Riser angle from horizontal at the
+            hang-off [deg], in (0, 90]. 90 is a vertical hang (T_H = 0).
 
     Returns:
-        Horizontal tension component T_H (N).
+        Horizontal tension component T_H [N], the same at every point of
+        the catenary.
 
     Raises:
-        ValueError: If any input is out of valid range.
+        ValueError: If an input is missing, not finite or out of range; the
+            message names the argument.
     """
-    if submerged_weight <= 0.0:
-        raise ValueError("submerged_weight must be positive")
-    if water_depth <= 0.0:
-        raise ValueError("water_depth must be positive")
-    if not (0.0 < angle_from_horizontal_deg <= 90.0):
+    if not _is_positive_finite(submerged_weight):
         raise ValueError(
-            "angle_from_horizontal_deg must be in range (0, 90]"
+            f"submerged_weight must be positive and finite, got {submerged_weight!r}"
         )
-    theta = math.radians(angle_from_horizontal_deg)
-    tan_theta = math.tan(theta)
-    if tan_theta == 0.0:
+    if not _is_positive_finite(water_depth):
+        raise ValueError(f"water_depth must be positive and finite, got {water_depth!r}")
+    if not (_is_positive_finite(angle_from_horizontal_deg)
+            and angle_from_horizontal_deg <= 90.0):
+        raise ValueError(
+            "angle_from_horizontal_deg must be in range (0, 90], "
+            f"got {angle_from_horizontal_deg!r}"
+        )
+    if angle_from_horizontal_deg == 90.0:
         return 0.0
-    return submerged_weight * water_depth / tan_theta
+    cos_theta = math.cos(math.radians(angle_from_horizontal_deg))
+    return float(submerged_weight * water_depth * cos_theta / (1.0 - cos_theta))
 
 
 def hydrodynamic_damping_ratio(
@@ -197,37 +231,40 @@ def crossflow_psd_amplitude(
     current_velocity: float,
     total_mass_per_unit_length: float,
     natural_frequency: float,
-) -> float:
-    """Compute cross-flow RMS response amplitude via power spectral density.
+) -> NoReturn:
+    """Refused: the cross-flow amplitude expression has no established form.
 
-    Uses the PSD-based formulation for the cross-flow response amplitude:
-        A_rms = (C_L * rho_f * D * U^2) / (2 * m_total * omega_n)
-    where omega_n = 2 * pi * f_n.
+    Until #318 this function returned
+    C_L * rho * D * U**2 / (2 * m_total * omega_n) and called it an RMS
+    displacement in m. Its units are kg/m^3 * m * m^2/s^2 / (kg/m * 1/s)
+    = m/s, a velocity, and no source was named ("PSD-based formulation").
+    A displacement needs a further 1/omega_n and a damping term (for a
+    resonant single-degree-of-freedom response, F0 / (2 zeta m omega_n^2)),
+    and an RMS from a spectrum also needs the lift spectrum; neither is an
+    input, so the intended formula cannot be recovered from the code.
+
+    The function now refuses every call rather than return a number in the
+    wrong unit. The signature is kept so that callers get this message.
 
     Args:
-        lift_coefficient: Lift (cross-flow excitation) coefficient C_L.
-        fluid_density: Fluid density rho_f (kg/m^3).
-        diameter: Riser outer diameter D (m).
-        current_velocity: Current velocity U (m/s).
-        total_mass_per_unit_length: Total mass per unit length m_total (kg/m),
-            including structural mass, internal fluid, and hydrodynamic added mass.
-        natural_frequency: Natural frequency f_n (Hz).
+        lift_coefficient: Lift coefficient C_L (dimensionless).
+        fluid_density: Fluid density rho_f [kg/m^3].
+        diameter: Riser outer diameter D [m].
+        current_velocity: Current velocity U [m/s].
+        total_mass_per_unit_length: Total mass per unit length m_total [kg/m].
+        natural_frequency: Natural frequency f_n [Hz].
 
     Returns:
-        Cross-flow RMS displacement amplitude A_rms (m).
+        Nothing; the function always raises.
 
     Raises:
-        ValueError: If total_mass_per_unit_length or natural_frequency are not positive.
+        NotImplementedError: Always (#318).
+
+    Reference: none; no source for the former expression was found (#318).
     """
-    if total_mass_per_unit_length <= 0.0:
-        raise ValueError("total_mass_per_unit_length must be positive")
-    if natural_frequency <= 0.0:
-        raise ValueError("natural_frequency must be positive")
-    omega_n = 2.0 * math.pi * natural_frequency
-    return (
-        lift_coefficient
-        * fluid_density
-        * diameter
-        * current_velocity**2
-        / (2.0 * total_mass_per_unit_length * omega_n)
+    raise NotImplementedError(
+        "crossflow_psd_amplitude is withdrawn (assetutilities #318): the former "
+        "expression C_L*rho*D*U**2/(2*m_total*omega_n) is a velocity in m/s, not a "
+        "displacement, and no source establishes the intended formula. A resonant "
+        "amplitude needs a damping ratio, which this function does not take."
     )
