@@ -25,6 +25,10 @@ def properties(server_type, **extra):
     }
 
 
+class FakeSQLAlchemyError(Exception):
+    """Stands in for sqlalchemy.exc.SQLAlchemyError (sqlalchemy is optional)."""
+
+
 class FakeEngine:
     def connect(self):
         return "connection"
@@ -43,6 +47,7 @@ def drivers(monkeypatch):
 
     fakes = {
         "sqlalchemy": types.SimpleNamespace(create_engine=create_engine),
+        "sqlalchemy.exc": types.SimpleNamespace(SQLAlchemyError=FakeSQLAlchemyError),
         "psycopg2": types.SimpleNamespace(Error=RuntimeError),
         "pyodbc": types.SimpleNamespace(),
         "pymongo": types.SimpleNamespace(
@@ -97,7 +102,7 @@ class TestConnectionStatus:
         def create_engine(url, **_options):
             seen.append(url)
             if len(seen) == 1:
-                raise RuntimeError("no generic driver")
+                raise FakeSQLAlchemyError("no generic driver")
             return FakeEngine()
 
         monkeypatch.setattr(sys.modules["sqlalchemy"], "create_engine", create_engine)

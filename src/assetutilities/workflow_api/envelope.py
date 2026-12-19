@@ -43,8 +43,8 @@ def _sha256_hexdigest(text: str) -> str:
 def _git_sha_or_none() -> str | None:
     """Best-effort ``git rev-parse HEAD`` for the package source tree.
 
-    Returns ``None`` when git is unavailable or the source is not a checkout
-    (e.g. installed from a wheel). Never raises.
+    Returns ``None`` when git is unavailable, times out, or the source is not a
+    checkout (e.g. installed from a wheel). Any other error is raised.
     """
     try:
         here = os.path.dirname(os.path.abspath(__file__))
@@ -59,7 +59,7 @@ def _git_sha_or_none() -> str | None:
         if out.returncode == 0:
             sha = out.stdout.strip()
             return sha or None
-    except Exception:
+    except (OSError, subprocess.SubprocessError):  # no git binary, or it timed out
         return None
     return None
 
@@ -74,7 +74,7 @@ def code_version(package_name: str = "assetutilities") -> dict:
     """
     try:
         pkg_version = importlib.metadata.version(package_name)
-    except Exception:
+    except importlib.metadata.PackageNotFoundError:
         pkg_version = None
     return {"package_version": pkg_version, "git_sha": _git_sha_or_none()}
 
