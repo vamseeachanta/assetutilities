@@ -140,7 +140,7 @@ td,th{padding:10px;text-align:left;border-bottom:1px solid var(--hairline)}
 <li>Check input domains before using the cost utilities.
 <ul><li>The annual-cost function divides by zero for a zero discount rate or zero duration. Levelized cost divides by zero for zero discounted output and does not reject unequal stream lengths. Event-based maintenance divides by the supplied mean time between failures. Add explicit domain handling and tests before exposing these inputs to an unattended decision tool.</li></ul></li>
 <li>Resolve the structural calculation basis before design use.
-<ul><li>The natural-frequency, cross-flow response and buckle-arrest expressions contain dimensional inconsistencies with their stated output units. Casing collapse includes approximate regime selection. These routines require dimensional correction, edition-specific source checking and reference cases before their outputs are used as design evidence. Source locations are given in <a href="#s9-2">Section 9.2</a>.</li></ul></li>
+<ul><li>The buckle-arrest expression is dimensionally inconsistent with its stated output unit; the natural-frequency expression was corrected and the cross-flow response routine withdrawn in issues 317 and 318. Casing collapse includes approximate regime selection. These routines require dimensional correction, edition-specific source checking and reference cases before their outputs are used as design evidence. Source locations are given in <a href="#s9-2">Section 9.2</a>.</li></ul></li>
 <li>Complete the public interface where numerical behavior is absent.
 <ul><li>The polynomial evaluator requires a defined coefficient order, units, input domain and value assertions before a polynomial result is reported.</li></ul></li>
 </ul>
@@ -156,7 +156,7 @@ td,th{padding:10px;text-align:left;border-bottom:1px solid var(--hairline)}
 <div class="table-wrap"><table><thead><tr><th>Calculation source</th><th>Existing test functions</th></tr></thead><tbody>
 {% for source in data.sources %}<tr><td><code>{{ source.path }}</code></td><td>{{ source.tests }}</td></tr>{% endfor %}
 </tbody><caption>Table 1. Existing test-function inventory by calculation source. Corresponding test files use the same module name with a test prefix.</caption></table></div>
-<p>The dimensional limitations concern <code>riser_natural_frequency</code> in <code>riser_viv.py</code>, <code>crossflow_psd_amplitude</code> in <code>riser_dynamics.py</code>, and <code>buckle_arrest_capacity</code> in <code>pipeline_dnv.py</code>. With the documented inputs, their expressions have dimensions of length per time, length per time and force, respectively, rather than the stated frequency, displacement and pressure.</p>
+<p>The remaining dimensional limitation concerns <code>buckle_arrest_capacity</code> in <code>pipeline_dnv.py</code>: with the documented inputs its expression is a force rather than the stated pressure. <code>riser_natural_frequency</code> in <code>riser_viv.py</code> now returns the pinned-pinned beam frequency in hertz (issue 317), and <code>crossflow_psd_amplitude</code> in <code>riser_dynamics.py</code>, whose expression was a velocity rather than a displacement, refuses every call (issue 318).</p>
 <p>The calculation is repeated using the documented public entry points as follows. Cost lists begin at the base date; the first nonzero payment is therefore preceded by a zero.</p>
 <pre class="formula"><code>from assetutilities.calculations.lifecycle_cost import (
     net_present_value, annual_equivalent_cost,
