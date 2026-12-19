@@ -1,0 +1,152 @@
+# ABOUTME: unit_convert MCP adapter (#286): fixture cases, refusals, unit sources.
+# ABOUTME: Fixture tests/fixtures/mcp/unit_convert.json feeds the website parity suite.
+import inspect
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from assetutilities.units import registry
+from assetutilities.units.unit_convert_mcp import (
+    CUSTOM_UNITS,
+    INPUT_SCHEMA,
+    TOOL_NAME,
+    ToolInputError,
+    mcp_tool,
+)
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "mcp" / "unit_convert.json"
+DATA = json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+
+def convert(value, from_unit, to_unit):
+    return mcp_tool({"value": value, "from_unit": from_unit, "to_unit": to_unit})
+
+
+def refused_field(payload):
+    with pytest.raises(ToolInputError) as error:
+        mcp_tool(payload)
+    return error.value.field
+
+
+@pytest.mark.parametrize("case", DATA["cases"], ids=lambda c: c["name"])
+def test_fixture_case(case):
+    out = mcp_tool(case["input"])
+    assert out["tool"] == DATA["tool"] == TOOL_NAME
+    assert out["result"]["value"] == pytest.approx(
+        case["expected"]["value"], rel=case["tolerance"]["rel"]
+    )
+    json.dumps(out, allow_nan=False)
+
+
+@pytest.mark.parametrize("case", DATA["refusals"], ids=lambda c: c["name"])
+def test_fixture_refusal(case):
+    assert refused_field(case["input"]) == case["field"]
+
+
+def test_incompatible_units_name_both_dimensions():
+    with pytest.raises(ToolInputError, match=r"\[length\].*\[time\]"):
+        convert(1, "m", "s")
+
+
+def test_every_custom_definition_has_a_source_and_matches_the_registry():
+    source = inspect.getsource(registry._define_custom_units)
+    coded = dict(re.findall(r'define\("(\w+) = ([^="]+?)(?: = \w+)?"\)', source))
+    assert len(coded) == source.count("ureg.define(")
+    assert {k: v.replace(" * ", " ") for k, v in coded.items()} == {
+        k: v[0] for k, v in CUSTOM_UNITS.items()
+    }
+    assert all(v[1] for v in CUSTOM_UNITS.values())
+
+
+@pytest.mark.parametrize("unit", CUSTOM_UNITS)
+def test_custom_unit_round_trip_reports_its_source(unit):
+    out = convert(2.5, unit, "J")
+    assert [u["unit"] for u in out["custom_units"]] == [unit]
+    back = convert(out["result"]["value"], "J", unit)
+    assert back["result"]["value"] == pytest.approx(2.5, rel=1e-12)
+
+
+def test_tcf_is_a_billion_mcf():
+    assert convert(1, "TCF", "MCF")["result"]["value"] == pytest.approx(1e9)
+
+
+@pytest.mark.parametrize(
+    "alias, unit",
+    [("bbl", "oil_barrel"), ("barrels", "oil_barrel"), ("Mcf", "thousand_cubic_feet"),
+     ("MMscf", "MMCF"), ("MMBtu", "MMBTU"), ("boe", "barrel_of_oil_equivalent")],
+)  # fmt: skip
+def test_oilfield_spellings(alias, unit):
+    out = convert(1, alias, unit)["result"]
+    assert out["value"] == pytest.approx(1)
+    assert out["from_unit"] == unit
+
+
+@pytest.mark.parametrize("unit", ["MBTU", "MBtu", "MBOE", "MSCF", "Mbbl", "kbbl", "ksl"])
+def test_ambiguous_or_unknown_unit_is_refused(unit):
+    assert refused_field({"value": 1, "from_unit": unit, "to_unit": "J"}) == "from_unit"
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["", " ", "m**9**9**9", "m**99", "5*m", "m;s", "__import__('os')", "m.real",
+     "(m", "m m", "m" * 65, 3, None],
+)  # fmt: skip
+def test_malformed_unit_is_refused(unit):
+    if unit == "m m":  # pint reads a space as a product: m**2, not a length
+        assert refused_field({"value": 1, "from_unit": unit, "to_unit": "m"}) == "to_unit"
+    else:
+        assert refused_field({"value": 1, "from_unit": unit, "to_unit": "m"}) == "from_unit"
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "1", True, None, 10**400])
+def test_non_finite_or_non_numeric_value_is_refused(value):
+    assert refused_field({"value": value, "from_unit": "m", "to_unit": "ft"}) == "value"
+
+
+def test_overflow_is_refused():
+    assert refused_field({"value": 1e308, "from_unit": "km", "to_unit": "mm"}) == "value"
+
+
+def test_payload_shape():
+    good = {"value": 1, "from_unit": "m", "to_unit": "ft"}
+    assert refused_field([1]) == "payload"
+    assert refused_field({**good, "precision": 3}) == "precision"
+    for key in good:
+        assert refused_field({k: v for k, v in good.items() if k != key}) == key
+
+
+def test_temperature_rules():
+    assert convert(-40, "degC", "degF")["result"]["value"] == pytest.approx(-40)
+    assert convert(10, "delta_degC", "delta_degF")["result"]["value"] == pytest.approx(18)
+    below_zero = {"value": -300, "from_unit": "degC", "to_unit": "K"}
+    assert refused_field(below_zero) == "value"
+    # In a rate the degree is a difference: 1.8 degF per degC, 0.3048 m per ft.
+    gradient = convert(1, "degC/m", "degF/ft")["result"]
+    assert gradient["value"] == pytest.approx(1.8 * 0.3048)
+    assert "delta" in gradient["from_unit"]
+    mixed = {"value": 1, "from_unit": "degC", "to_unit": "delta_degC"}
+    assert refused_field(mixed) == "from_unit"
+
+
+def test_angles_convert_among_themselves():
+    assert convert(60, "rpm", "rad/s")["result"]["value"] == pytest.approx(6.283185307)
+    assert convert(180, "degree", "rad")["result"]["value"] == pytest.approx(3.141592654)
+
+
+def test_compound_units():
+    assert convert(1, "kip/ft**2", "kPa")["result"]["value"] == pytest.approx(47.88026)
+    assert convert(1, "1/hour", "1/s")["result"]["value"] == pytest.approx(1 / 3600)
+
+
+def test_notes_state_the_reading_of_ambiguous_units():
+    assert "42 US gallon" in convert(1, "bbl/day", "m**3/day")["notes"][0]
+    assert "energy equivalents" in convert(1, "MCF", "BOE")["notes"][0]
+    assert "short ton" in convert(1, "ton", "kg")["notes"][0]
+    assert convert(1, "m", "ft")["notes"] == []
+
+
+def test_every_schema_field_states_units():
+    for name, spec in INPUT_SCHEMA["properties"].items():
+        assert "[" in spec["description"] and "]" in spec["description"], name

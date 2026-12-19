@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### `unit_convert` MCP adapter
+
+- New `units.unit_convert_mcp.mcp_tool(payload)`: converts a value between two unit strings and
+  returns the canonical unit names with the definition and published source of each custom unit
+  (BOE, MCF, SCF, MMCF, BCF, TCF, MMBTU, therm, TOE). Registry factors are unchanged (#286).
+- `bbl` is the 42 US gallon oil barrel here (31.5 gallons in pint). `MBTU`, `MBOE`, `MSCF` and
+  `Mbbl` are refused as ambiguous, and so is `Hz` to `rad/s`. Fixture
+  `tests/fixtures/mcp/unit_convert.json`.
+
 ### Seawater viscosity: Sharqawy et al. (2010) salinity correction; `seawater_properties` MCP adapter
 
 - `seawater_dynamic_viscosity` now applies the Sharqawy, Lienhard and Zubair (2010) Eq. (22)

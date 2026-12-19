@@ -1,0 +1,21 @@
+{
+  "tool": "unit_convert",
+  "function": "assetutilities.units.registry.get_registry",
+  "comparator": "published factors",
+  "comparator_note": "Expected values come from the basis named in each case, not from output of the code under test.",
+  "cases": [
+    {"name": "boe_to_mmbtu", "basis": "26 U.S.C. 45K(d)(5): 5.8 million Btu.", "input": {"value": 1, "from_unit": "BOE", "to_unit": "MMBTU"}, "expected": {"value": 5.8}, "tolerance": {"rel": 1e-9}},
+    {"name": "mcf_to_mmbtu", "basis": "EIA Monthly Energy Review Table A4, 2006: 1,028 Btu per cubic foot.", "input": {"value": 1, "from_unit": "MCF", "to_unit": "MMBTU"}, "expected": {"value": 1.028}, "tolerance": {"rel": 1e-9}},
+    {"name": "ksi_to_mpa", "basis": "Issue #286: 6.894757 MPa (seven figures).", "input": {"value": 1, "from_unit": "ksi", "to_unit": "MPa"}, "expected": {"value": 6.894757}, "tolerance": {"rel": 1e-6}},
+    {"name": "bbl_to_m3", "basis": "NIST SP 811 B.8: petroleum barrel, 42 US gallons, 1.589873E-01 m3.", "input": {"value": 1, "from_unit": "bbl", "to_unit": "m**3"}, "expected": {"value": 0.1589873}, "tolerance": {"rel": 1e-6}},
+    {"name": "btu_to_j", "basis": "NIST SP 811 B.8: British thermal unit IT, 1.055056E+03 J.", "input": {"value": 1, "from_unit": "BTU", "to_unit": "J"}, "expected": {"value": 1055.056}, "tolerance": {"rel": 1e-6}},
+    {"name": "toe_to_gj", "basis": "Eurostat glossary: 41 868 kJ/kg, so 41.868 GJ per tonne; the coded factor is rounded to four figures.", "input": {"value": 1, "from_unit": "TOE", "to_unit": "GJ"}, "expected": {"value": 41.868}, "tolerance": {"rel": 1e-4}},
+    {"name": "degf_to_degc", "basis": "Definition: (212 - 32) / 1.8 = 100.", "input": {"value": 212, "from_unit": "degF", "to_unit": "degC"}, "expected": {"value": 100}, "tolerance": {"rel": 1e-9}}
+  ],
+  "refusals": [
+    {"name": "metre_to_second", "input": {"value": 1, "from_unit": "m", "to_unit": "s"}, "field": "to_unit"},
+    {"name": "ambiguous_m_prefix", "input": {"value": 1, "from_unit": "MBTU", "to_unit": "J"}, "field": "from_unit"},
+    {"name": "gas_energy_to_volume", "input": {"value": 1, "from_unit": "MCF", "to_unit": "m**3"}, "field": "to_unit"},
+    {"name": "cycles_to_radians", "input": {"value": 1, "from_unit": "Hz", "to_unit": "rad/s"}, "field": "to_unit"}
+  ]
+}
