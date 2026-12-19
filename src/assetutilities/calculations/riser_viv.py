@@ -53,6 +53,12 @@ _VR_LOCK_IN_HIGH = 8.0
 _ST_DEFAULT = 0.2
 
 
+def _require_non_negative(name: str, value: float) -> None:
+    """Raise ValueError naming the argument when it is negative or NaN."""
+    if not value >= 0.0:
+        raise ValueError(f"{name} must be zero or positive, got {value}")
+
+
 # ---------------------------------------------------------------------------
 # Drag coefficient — smooth cylinder (piecewise Reynolds approximation)
 # Based on Achenbach (1968) measurements; matches BP drag data guidance.
@@ -152,18 +158,21 @@ def strouhal_frequency(U: float, D: float, St: float = _ST_DEFAULT) -> float:
     f_s = St * U / D
 
     Args:
-        U: Flow velocity [m/s].
+        U: Flow speed [m/s]. Zero or positive.
         D: Riser outer diameter [m]. Must be positive.
         St: Strouhal number (default 0.2 for subcritical smooth cylinder).
+            Zero or positive.
 
     Returns:
         Vortex shedding frequency f_s [Hz].
 
     Raises:
-        ValueError: If D <= 0.
+        ValueError: If D <= 0, or U or St is negative.
     """
     if D <= 0.0:
         raise ValueError(f"Diameter must be positive, got {D}")
+    _require_non_negative("U", U)
+    _require_non_negative("St", St)
     return St * U / D
 
 
@@ -180,7 +189,7 @@ def reduced_velocity(U: float, f_n: float, D: float) -> float:
     Blevins 1990).
 
     Args:
-        U: Flow velocity [m/s].
+        U: Flow speed [m/s]. Zero or positive.
         f_n: Natural frequency of the riser mode [Hz]. Must be positive.
         D: Riser outer diameter [m]. Must be positive.
 
@@ -188,12 +197,13 @@ def reduced_velocity(U: float, f_n: float, D: float) -> float:
         Reduced velocity Vr (dimensionless).
 
     Raises:
-        ValueError: If f_n <= 0 or D <= 0.
+        ValueError: If f_n <= 0, D <= 0 or U is negative.
     """
     if f_n <= 0.0:
         raise ValueError(f"Natural frequency must be positive, got {f_n}")
     if D <= 0.0:
         raise ValueError(f"Diameter must be positive, got {D}")
+    _require_non_negative("U", U)
     return U / (f_n * D)
 
 
@@ -236,10 +246,15 @@ def viv_amplitude_response(Vr: float, Ks: float) -> float:
         Vr: Reduced velocity (dimensionless).
         Ks: Mass-damping parameter (Skop-Griffin): Ks = 2 * pi^3 * St^2 * m* * zeta
             where m* = m / (rho * D^2) and zeta is the structural damping ratio.
+            Zero or positive.
 
     Returns:
         Non-dimensional cross-flow amplitude A/D (>= 0).
+
+    Raises:
+        ValueError: If Ks is negative, also outside the lock-in range.
     """
+    _require_non_negative("Ks", Ks)
     if not viv_lock_in(Vr):
         return 0.0
 
@@ -317,8 +332,9 @@ def viv_fatigue_damage(
     thickness correction and the B1 low-cycle cap are not applied.
 
     Args:
-        stress_ranges: Sequence of stress ranges [Pa].
-        cycle_counts:  Corresponding number of cycles (n_i).
+        stress_ranges: Sequence of stress ranges [Pa]. Zero gives no damage.
+        cycle_counts:  Corresponding number of cycles (n_i). Zero gives no
+            damage.
         environment:   ``"air"``, ``"seawater_cp"`` or
             ``"legacy_single_slope"`` (keyword only).
 
@@ -327,8 +343,9 @@ def viv_fatigue_damage(
         D >= 1.0 implies fatigue failure.
 
     Raises:
-        ValueError: If lengths of stress_ranges and cycle_counts differ, or
-            the environment is not one of the three names above.
+        ValueError: If lengths of stress_ranges and cycle_counts differ, a
+            stress range or cycle count is negative or NaN, or the environment
+            is not one of the three names above.
     """
     if environment != _LEGACY_SINGLE_SLOPE and environment not in _SN_D_CURVES:
         raise ValueError(
@@ -343,8 +360,10 @@ def viv_fatigue_damage(
         )
 
     total_damage = 0.0
-    for sigma_Pa, n_i in zip(stress_ranges, cycle_counts):
-        if sigma_Pa <= 0.0 or n_i <= 0.0:
+    for i, (sigma_Pa, n_i) in enumerate(zip(stress_ranges, cycle_counts)):
+        _require_non_negative(f"stress_ranges[{i}]", sigma_Pa)
+        _require_non_negative(f"cycle_counts[{i}]", n_i)
+        if sigma_Pa == 0.0 or n_i == 0.0:
             continue
         sigma_MPa = sigma_Pa / 1e6
         if environment == _LEGACY_SINGLE_SLOPE:
