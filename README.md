@@ -1,93 +1,79 @@
 # assetutilities
 
-> *Everyday complex engineering — made deterministically simple.*
+assetutilities is a Python library of shared engineering utilities: YAML-driven workflows, file, CSV, Excel, PDF and YAML handling, engineering calculations, unit conversion and plotting. Other engineering repos import it; you can also run its workflows from a YAML file.
 
-Shared engineering utilities for project configuration, file and YAML handling,
-data processing, engineering calculations, unit conversions, visualization, and
-automation workflows.
+## Quick start
 
-## Canonical Routing
+Needs Python 3.9 or later (CI uses 3.12) and [uv](https://docs.astral.sh/uv/).
 
-Start with these maintained routing surfaces before changing code:
+```bash
+git clone https://github.com/vamseeachanta/assetutilities.git
+cd assetutilities
+uv sync
+cd examples/workflows/csv_utilities
+uv run python -m assetutilities input.yml
+```
 
-| Surface | Purpose |
+Each workflow is one YAML file. Its `basename` key picks the runner, and the block under that key holds the inputs. The run writes `logs/` and `results/` next to the input file. `examples/workflows/` has one worked input per runner (CSV, Excel, PDF, Word, YAML, zip, plots, Git and more).
+
+## Package layout
+
+The package is under `src/assetutilities/`.
+
+| Area | What it holds |
 |---|---|
-| `AGENTS.md` | Worker entry point, commands, and issue-work boundaries. |
-| `docs/README.md` | Canonical docs entry point and issue routing table. |
-| `docs/maps/assetutilities-operator-map.md` | Module-by-module source, test, and docs map. |
-| `docs/registry/module-routing.yaml` | Machine-readable module routing registry. |
-| `MODULE_STRUCTURE.md` | Current package structure under `src/assetutilities/`. |
+| `engine.py`, `engine_registry.py` | Reads the YAML input and dispatches it to the registered runner |
+| `calculation.py`, `calculations/`, `math_helpers.py` | Engineering calculations: drilling riser, pipeline (DNV), casing, SCR and wellhead fatigue, life-cycle cost |
+| `units/`, `constants/` | Unit conversion, quantities, materials, casing grades, seawater properties |
+| `modules/` | Workflow runners: CSV, Excel, PDF, Git, YAML, zip, data exploration |
+| `common/` | File management, data, YAML, visualization, report generation |
+| `base_configs/` | YAML configuration templates shipped in the wheel |
+| `cli/`, `devtools/` | Command-line helpers and developer tools |
+| `agent_os/` | Agent OS command and cross-repo helpers (retired harness; kept while tests use it) |
 
-Broad inventories under `docs/sub_*` are supporting material,
-not routing authority. Confirm final paths through the canonical surfaces above.
-
-## Package Layout
-
-The package lives under `src/assetutilities/`.
-
-| Area | Typical work |
-|---|---|
-| `engine.py`, `calculation.py`, `math_helpers.py` | Top-level orchestration, calculation dispatch, and math helpers. |
-| `agent_os/` | Agent OS command and cross-repo integration helpers. |
-| `base_configs/` | Shared YAML configuration templates. |
-| `calculations/` | Engineering calculations such as riser, pipeline, fatigue, and lifecycle routines. |
-| `cli/` | Command-line and slash-command helpers. |
-| `common/` | File management, data, YAML, visualization, web scraping, and general shared helpers. |
-| `constants/` | Materials, casing grades, seawater, and conversion constants. |
-| `devtools/` | Developer command wrappers and modernization helpers. |
-| `modules/` | Higher-level utility modules such as CSV, Excel, PDF, YAML, and zip helpers. |
-| `units/` | Unit conversion, quantity, policy, traceability, and domain unit registries. |
+Where to change what: [docs/README.md](docs/README.md) has the routing table by issue type. Module by module: `docs/maps/assetutilities-operator-map.md`, `docs/registry/module-routing.yaml` and `MODULE_STRUCTURE.md`.
 
 ## Development
 
-Use `uv` for local commands:
-
 ```bash
 uv sync --group dev
-uv run python -m pytest tests
+uv run pre-commit install
 ```
 
-After syncing the dev tools, run `uv run pre-commit install`. Check
-`git config --get core.hooksPath`: it must be unset, since a custom value silently
-diverts Git away from installed hooks. The secret scanner reads the repo-local
-`.gitleaks.toml`; the empty linter baseline is also in-repo at
-`config/quality/bandit-baseline-assetutilities.json` and suppresses no findings.
-The same secret scanner runs in CI on pull request changes.
+Do not set `core.hooksPath`; it stops Git from running the installed hooks.
+The secret scan uses the repo's `.gitleaks.toml` locally and in CI.
+The bandit baseline, `config/quality/bandit-baseline-assetutilities.json`, is empty and suppresses nothing.
 
-Targeted routing and hygiene checks:
+A pull request runs the smoke set (`tests/unit`, `tests/data_store`, `tests/hygiene`, `tests/ci`) plus the tests of the modules it touches, on Python 3.12. To run the same checks locally:
 
 ```bash
-uv run python -m pytest tests/docs/test_assetutilities_routing_contract.py tests/hygiene/test_no_backup_artifacts_tracked.py
+git diff --name-only origin/main...HEAD | python3 scripts/ci/select_test_targets.py --files-from -
+uv run python -m pytest <xdist_targets printed above> -q -n logical --benchmark-disable
 bash scripts/hygiene/check-source-hygiene.sh
+uv run python scripts/maintenance/verify_repo_structure.py
 ```
 
-Do not commit backup, cache, runtime, generated-result, or scratch wrapper files
-as trusted source. In particular, `*.bak` and `*.orig` files are ignored and the
-hygiene gate fails if they are tracked.
+The full suite runs every night on main.
 
-## Large and cold files
+Do not commit backups (`*.bak`, `*.orig`), caches, run outputs or scratch files. The hygiene check fails if any are tracked.
 
-Large and cold non-source files live in a content-addressed cold-data store; see
-`data-manifest/MANIFEST.tsv`. Original input data belongs in its owning private
-repository. Client or project originals never go into this public repository.
+## Large files
 
-Set `ACE_DATA_ROOT` to the data root for a local store, or set both `ACE_DATA_HOST`
-and `ACE_DATA_ROOT` for an SSH-accessible store. No machine-specific defaults are
-provided. Linux and Git Bash on Windows can use the same Python command:
+Large, rarely used files are kept in a content-addressed store, not in git. `data-manifest/MANIFEST.tsv` lists them. Client or project originals never go into this public repo; they stay in their owning private repo.
 
-```bash
-python scripts/fetch_data.py --list
-python scripts/fetch_data.py 'docs/sub_mathcad/*'
-python scripts/fetch_data.py --all
-python scripts/fetch_data.py --verify --all
-```
+Point the fetch script at the store with `ACE_DATA_ROOT` (local) or `ACE_DATA_HOST` plus `ACE_DATA_ROOT` (over SSH). There are no machine defaults.
 
-Restoration verifies size and SHA-256 and refuses to overwrite tracked files.
-With no reachable store, fetching prints a visible message and changes nothing.
-Use `--require-store` to fail when fetching or verification needs an unavailable store.
-Restored originals are ignored; compact fixtures occupy separate tracked paths.
+| Command | What it does |
+|---|---|
+| `python scripts/fetch_data.py --list` | Lists the files in the manifest |
+| `python scripts/fetch_data.py 'docs/sub_mathcad/*'` | Restores matching files |
+| `python scripts/fetch_data.py --all` | Restores every file |
+| `python scripts/fetch_data.py --verify --all` | Checks local copies against the manifest |
 
-Under the repository's lean-data rule, non-source files over 1 MB without code or test references move
-to the store; referenced files unchanged for 90 days move with fetch on demand.
-Files under 1 MB stay unless explicitly superseded, re-downloadable, or private.
-The pre-commit hook blocks added files over 1,000 KB.
+A restore checks size and SHA-256 and never overwrites a tracked file. With no store reachable, it prints a message and changes nothing; add `--require-store` to make that an error.
+
+What moves to the store: a non-source file over 1 MB that no code or test uses, and a used file unchanged for 90 days (fetched on demand). Files under 1 MB stay unless superseded, re-downloadable or private. The pre-commit hook blocks any added file over 1,000 KB.
+
+## Licence
+
+MIT; see [LICENSE](LICENSE).
