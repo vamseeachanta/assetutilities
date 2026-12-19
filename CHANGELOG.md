@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Drilling riser integrity: invalid inputs are refused, each formula states its basis
+
+- The functions of `calculations.drilling_riser_integrity` raise `ValueError` naming the argument for
+  negative or non-finite inputs, zero diameter, wall, area, modulus, yield or allowable, a wall of half
+  the diameter or more, a Poisson ratio outside 0 to 0.5 and a safety factor below 1 (#274).
+- Behaviour changes: compression or a negative moment gave a low utilization and is now refused; a zero
+  divisor raised `ZeroDivisionError` and now raises `ValueError`. Results for valid inputs are unchanged.
+- `minimum_top_tension` documents its load case: a suspended riser carrying the LMRP or BOP stack. It is
+  not the API RP 16Q minimum for a connected riser.
+
 ### Life-cycle cost: invalid inputs are refused
 
 - `net_present_value`, `levelized_cost` and `annual_equivalent_cost` raise `ValueError` naming the
