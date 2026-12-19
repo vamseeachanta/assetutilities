@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### `lifecycle_cost` MCP adapter
+
+- New `calculations.lifecycle_cost_mcp.mcp_tool(payload)`: present value of a cost stream, levelised
+  cost per unit of output and annual equivalent cost, from yearly costs, optional yearly outputs, a
+  discount rate and a service life. Year 0 is the first element and is not discounted; every result
+  says so. Out-of-range input is refused with the field name, including the index of a bad stream
+  entry. Fixture `tests/fixtures/mcp/lifecycle_cost.json` (#288).
+- Without `outputs` the levelised cost is returned as `null` and listed under `not_evaluated`.
+  The library functions are unchanged.
+
 ### common and workflow_api: catch-all handlers catch only the errors they expect
 
 - **Behaviour change.** Ten `except Exception:` handlers in `common/` and `workflow_api/` now catch
