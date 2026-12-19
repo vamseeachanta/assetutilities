@@ -210,3 +210,61 @@ class TestDumpOrderedYaml:
 
             # Assert
             assert os.path.exists(output_path)
+
+
+class TestNoGlobalAliasChange:
+    """#250: importing saveData must not change ``yaml.safe_dump`` for the program."""
+
+    def test_safe_dump_keeps_anchors_after_import_in_fresh_process(self):
+        # A fresh interpreter, so no earlier import in this test session hides the effect.
+        import subprocess
+        import sys
+
+        code = (
+            "import yaml\n"
+            "shared = [1, 2]\n"
+            "before = yaml.safe_dump({'a': shared, 'b': shared})\n"
+            "import assetutilities.common.saveData\n"
+            "import assetutilities.common.yml_utilities\n"
+            "after = yaml.safe_dump({'a': shared, 'b': shared})\n"
+            "assert before == after, (before, after)\n"
+            "assert '*id001' in after, after\n"
+            "print('ok')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "ok"
+
+    def test_safe_dumper_class_is_not_patched(self):
+        from assetutilities.common import saveData
+
+        assert yaml.SafeDumper.ignore_aliases is not saveData.NoAliasDumper.ignore_aliases
+        assert saveData.noalias_dumper is saveData.NoAliasDumper
+        assert issubclass(saveData.NoAliasDumper, yaml.SafeDumper)
+
+    @pytest.mark.parametrize("style", ["NonAlias", "OrderedDumper"])
+    def test_named_dumpers_still_write_repeated_objects_in_full(self, style):
+        shared = [1, 2]
+        data = {"a": shared, "b": shared}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filename = os.path.join(tmpdir, "shared")
+            saveDataYaml(data, filename, default_flow_style=style)
+            with open(filename + ".yml") as f:
+                text = f.read()
+
+        assert "&" not in text and "*" not in text, text
+        assert yaml.safe_load(text) == {"a": [1, 2], "b": [1, 2]}
+
+    def test_ordered_dumper_keeps_insertion_order(self):
+        data = OrderedDict([("z", 1), ("a", 2)])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filename = os.path.join(tmpdir, "ordered")
+            saveDataYaml(data, filename, default_flow_style="OrderedDumper")
+            with open(filename + ".yml") as f:
+                text = f.read()
+
+        assert text.index("z:") < text.index("a:"), text

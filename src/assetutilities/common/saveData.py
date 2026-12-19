@@ -8,8 +8,21 @@ from typing import Any
 import yaml
 from yaml import SafeDumper
 
-noalias_dumper = yaml.dumper.SafeDumper
-noalias_dumper.ignore_aliases = lambda self, data: True
+
+class NoAliasDumper(SafeDumper):
+    """Safe dumper that writes repeated objects in full, without anchors or aliases.
+
+    A subclass, so the setting applies only where this dumper is passed. Before #250
+    the module set ``ignore_aliases`` on ``yaml.SafeDumper`` itself, which changed
+    every ``yaml.safe_dump`` in the program once this module was imported.
+    """
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
+
+
+# Name kept for callers that import it.
+noalias_dumper = NoAliasDumper
 
 
 def saveDataJson(data: Any, fileName: str) -> None:
@@ -17,7 +30,7 @@ def saveDataJson(data: Any, fileName: str) -> None:
         json.dump(data, f)
 
 
-class OrderedDumper(SafeDumper):
+class OrderedDumper(NoAliasDumper):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
 
