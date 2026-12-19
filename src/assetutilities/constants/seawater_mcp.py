@@ -24,6 +24,8 @@ from importlib import metadata
 from typing import Any
 
 from .seawater import (
+    SALINITY_RANGE_PPT,
+    TEMPERATURE_RANGE_C,
     seawater_density,
     seawater_dynamic_viscosity,
     seawater_kinematic_viscosity,
@@ -42,10 +44,8 @@ FUNCTION_ADDRESS = (
 
 # Accepted input ranges: the validity range stated in seawater.py for EOS-80
 # at the surface. These are tool limits, not data values.
-MIN_TEMPERATURE_C = 0.0
-MAX_TEMPERATURE_C = 40.0
-MIN_SALINITY_G_PER_KG = 0.0
-MAX_SALINITY_G_PER_KG = 42.0
+MIN_TEMPERATURE_C, MAX_TEMPERATURE_C = TEMPERATURE_RANGE_C
+MIN_SALINITY_G_PER_KG, MAX_SALINITY_G_PER_KG = SALINITY_RANGE_PPT
 
 # Stated tolerance of each output against its reference.
 DENSITY_TOLERANCE = (

@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Seawater functions: inputs outside 0 to 40 °C or 0 to 42 g/kg are refused
+
+- **Behaviour change.** `seawater_density`, `seawater_dynamic_viscosity` and
+  `seawater_kinematic_viscosity` raise `ValueError` naming the argument; they extrapolated before.
+  Results inside the range are unchanged (#275).
+- All three are tested at 12 points of ITTC 7.5-02-01-03 (2011), Tables 3 and 4. They agree within
+  0.06 kg/m3 for density (practical salinity) and 0.1 % for viscosity.
+
 ### Gas energy units: MCF and SCF move to EIA's current heat content (+0.8 %)
 
 - **Results change.** `MCF`, `SCF`, `MMCF`, `BCF` and `TCF` now use 1,036 Btu per cubic foot, in
