@@ -174,7 +174,10 @@ def cmd_propagate_commands(args):
         
         source_repo = None
         for location in assetutils_locations:
-            if location.exists() and (location / ".agent-os/commands").exists():
+            if location.exists() and any(
+                (location / marker).exists()
+                for marker in CommandPropagator.COMMAND_LOCATIONS
+            ):
                 source_repo = location
                 break
         

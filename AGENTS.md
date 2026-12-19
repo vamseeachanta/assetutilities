@@ -26,7 +26,7 @@ Run the same selection locally before pushing:
 
 ```bash
 git diff --name-only origin/main...HEAD | python3 scripts/ci/select_test_targets.py --files-from -
-uv run python -m pytest <xdist_targets printed above> -q -n logical --benchmark-disable
+uv run --group test python -m pytest <xdist_targets printed above> -q -n logical --benchmark-disable
 bash scripts/hygiene/check-source-hygiene.sh
 uv run python scripts/maintenance/verify_repo_structure.py
 ```
