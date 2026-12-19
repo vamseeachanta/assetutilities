@@ -20,7 +20,13 @@ from assetutilities.calculations.scr_fatigue import (
 
 @pytest.fixture
 def sn_params():
-    """DNV D-curve S-N parameters (seawater, cathodic protection)."""
+    """Synthetic one-slope S-N parameters; not a published curve.
+
+    A = 1.592e12 is not a DNV-RP-C203 (October 2011) value. The D-curve in
+    seawater with cathodic protection (Table 2-2) has log a1 = 11.764
+    (a1 = 5.808e11 MPa**3 cycles), so this A would overstate its life 2.74
+    times. The stresses below are in Pa, so the pair checks arithmetic only.
+    """
     return {
         "a_param": 1.592e12,  # cycles at unit stress range
         "m_param": 3.0,       # slope exponent

@@ -13,6 +13,8 @@ References:
 import math
 from typing import List, Tuple
 
+from assetutilities.calculations.sn_curve import SNCurve, sn_cycles_to_failure
+
 # Threshold reduced velocity for VIV onset (Brooks 1987)
 _VR_ONSET = 4.0
 
@@ -112,7 +114,9 @@ def fatigue_damage_tdz(
         Total Miner's damage sum (dimensionless).
 
     Raises:
-        ValueError: If input lists have different lengths.
+        ValueError: If input lists have different lengths, a stress range is
+            not positive, or A or m is not positive (checked by
+            :func:`assetutilities.calculations.sn_curve.sn_cycles_to_failure`).
     """
     if not (len(stress_ranges) == len(cycle_counts) == len(kc_numbers)):
         raise ValueError(
@@ -122,7 +126,7 @@ def fatigue_damage_tdz(
     damage = 0.0
     for sigma, n_i, kc in zip(stress_ranges, cycle_counts, kc_numbers):
         soil_factor = soil_interaction_fatigue_factor(kc)
-        n_f = a_param / (sigma ** m_param)
+        n_f = sn_cycles_to_failure(sigma, SNCurve(a_param, m_param))
         damage += n_i / n_f * soil_factor
     return float(damage)
 
@@ -147,15 +151,15 @@ def scr_sn_fatigue_life(
         Number of cycles to failure N_f.
 
     Raises:
-        ValueError: If sigma_a or a_param are non-positive.
+        ValueError: If sigma_a or a_param are non-positive, or m_param is
+            not positive.
     """
     if sigma_a <= 0.0:
         raise ValueError(f"sigma_a must be positive; got {sigma_a}")
     if a_param <= 0.0:
         raise ValueError(f"a_param must be positive; got {a_param}")
     delta_sigma = 2.0 * sigma_a
-    n_f = a_param / (delta_sigma ** m_param)
-    return float(n_f)
+    return sn_cycles_to_failure(delta_sigma, SNCurve(a_param, m_param))
 
 
 def allen_viv_amplitude_ratio(vr: float) -> float:
