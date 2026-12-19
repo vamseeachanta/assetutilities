@@ -51,8 +51,6 @@ entries:
     purpose: "Maps modules to the source, tests and documentation needed for common issues."
   - path: docs/modules/
     purpose: "Organizes usage guides, diagrams and examples by module or workflow."
-  - path: docs/modules/agent-os/
-    purpose: "Explains how to set up, use and troubleshoot the Agent OS specification workflow."
   - path: docs/modules/ai/
     purpose: "Collects agent configurations, prompt templates and examples of AI workflows."
   - path: docs/modules/ascii_workflows/
@@ -311,16 +309,12 @@ entries:
     purpose: "Builds the developer tools HTML report and its change data from public API calls."
   - path: scripts/reports/
     purpose: "Builds calculation and constants reference reports using HTML templates and stylesheets."
-  - path: scripts/tools/
-    purpose: "Provides a command-line tool for managing the web resources used by module agents."
   - path: slash_commands/
     purpose: "Implements a slash command for trunk-based Git development and branch cleanup."
   - path: src/
     purpose: "Contains the assetutilities Python package and separate Agent OS workflow modules."
   - path: src/assetutilities/
     purpose: "Provides the engine that runs configured workflows, engineering calculations and shared utility APIs."
-  - path: src/assetutilities/agent_os/
-    purpose: "Implements Agent OS commands for creating module agents, managing specifications and distributing commands across repositories."
   - path: src/assetutilities/base_configs/
     purpose: "Supplies default YAML configurations for workflows such as spreadsheet processing, plotting and PDF extraction."
   - path: src/assetutilities/calculations/
@@ -341,24 +335,8 @@ entries:
     purpose: "Parses engineering quantities, applies unit policies and formats calculated values for output."
   - path: src/assetutilities/workflow_api/
     purpose: "Defines how workflows accept inputs, run, record results and publish artifacts."
-  - path: src/modules/
-    purpose: "Holds Agent OS extensions for specification creation, cross-repository integration and web resource processing."
-  - path: src/modules/agent-os/
-    purpose: "Provides configuration, templates and workflow components for creating enhanced specifications across repositories."
-  - path: src/modules/agent_os/
-    purpose: "Implements and demonstrates saving specifications and using them across repositories."
-  - path: src/modules/web-contextualization/
-    purpose: "Fetches and caches web resources, extracts PDF content and indexes it for search."
   - path: tests/
     purpose: "Contains automated checks and fixtures for package behavior, engineering calculations and repository workflows."
-  - path: tests/agent_os/
-    purpose: "Tests Agent OS configuration, commands and interactions between workflow components."
-  - path: tests/agent_os/cli/
-    purpose: "Tests interactive command-line sessions, progress indicators and error handling."
-  - path: tests/agent_os/commands/
-    purpose: "Tests module-agent creation and command handling for context, documentation, specifications and templates."
-  - path: tests/agent_os/integration/
-    purpose: "Tests enhanced specification workflows and the retention of engineering values in learning records."
   - path: tests/bash-setup/
     purpose: "Tests project detection and how the Git Bash setup script configures a shell."
   - path: tests/bash-setup/bash-tests/
@@ -383,10 +361,6 @@ entries:
     purpose: "Checks repository hygiene rules for backup artifacts, personal references and YAML fixture headers."
   - path: tests/modules/
     purpose: "Groups workflow and calculation tests with their module-specific configurations, inputs and expected results."
-  - path: tests/modules/agent-os/
-    purpose: "Tests enhanced specification workflows, documentation templates and integration with the Agent OS framework."
-  - path: tests/modules/agent_os/
-    purpose: "Tests persistence and cross-repository integration in the Python specification workflow."
   - path: tests/modules/all_yml_tests/
     purpose: "Runs YAML configurations found in the test tree and records the outcomes in a CSV file and a text summary."
   - path: tests/modules/calculations/

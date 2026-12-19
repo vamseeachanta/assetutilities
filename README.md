@@ -29,7 +29,6 @@ The package is under `src/assetutilities/`.
 | `common/` | File management, data, YAML, visualization, report generation |
 | `base_configs/` | YAML configuration templates shipped in the wheel |
 | `cli/`, `devtools/` | Command-line helpers and developer tools |
-| `agent_os/` | Agent OS command and cross-repo helpers (retired harness; kept while tests use it) |
 
 Where to change what: [docs/README.md](docs/README.md) has the routing table by issue type. Module by module: `docs/maps/assetutilities-operator-map.md`, `docs/registry/module-routing.yaml` and `MODULE_STRUCTURE.md`.
 

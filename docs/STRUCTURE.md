@@ -27,7 +27,6 @@
 | docs/examples/ | Walks through a source hygiene check with a worked example. |  |  |
 | docs/maps/ | Maps modules to the source, tests and documentation needed for common issues. |  |  |
 | docs/modules/ | Organizes usage guides, diagrams and examples by module or workflow. |  |  |
-| docs/modules/agent-os/ | Explains how to set up, use and troubleshoot the Agent OS specification workflow. |  |  |
 | docs/modules/ai/ | Collects agent configurations, prompt templates and examples of AI workflows. |  |  |
 | docs/modules/ascii_workflows/ | Diagrams how text-based tools support development, documentation and collaboration. |  |  |
 | docs/modules/datetime/ | Documents date parsing errors encountered when appending dates to spreadsheets. |  |  |
@@ -157,11 +156,9 @@
 | scripts/release/ | Builds Python distributions and validates release artifacts. |  |  |
 | scripts/reporting/ | Builds the developer tools HTML report and its change data from public API calls. |  |  |
 | scripts/reports/ | Builds calculation and constants reference reports using HTML templates and stylesheets. |  |  |
-| scripts/tools/ | Provides a command-line tool for managing the web resources used by module agents. |  |  |
 | slash_commands/ | Implements a slash command for trunk-based Git development and branch cleanup. |  |  |
 | src/ | Contains the assetutilities Python package and separate Agent OS workflow modules. |  |  |
 | src/assetutilities/ | Provides the engine that runs configured workflows, engineering calculations and shared utility APIs. |  |  |
-| src/assetutilities/agent_os/ | Implements Agent OS commands for creating module agents, managing specifications and distributing commands across repositories. |  |  |
 | src/assetutilities/base_configs/ | Supplies default YAML configurations for workflows such as spreadsheet processing, plotting and PDF extraction. |  |  |
 | src/assetutilities/calculations/ | Implements engineering calculations for offshore risers, pipelines, wells and lifecycle costs. |  |  |
 | src/assetutilities/cli/ | Provides command-line scripts for creating agents and specifications and distributing slash commands. |  |  |
@@ -172,15 +169,7 @@
 | src/assetutilities/modules/ | Groups workflow implementations for tabular data, spreadsheets, PDF documents, YAML, Git and ZIP archives. |  |  |
 | src/assetutilities/units/ | Parses engineering quantities, applies unit policies and formats calculated values for output. |  |  |
 | src/assetutilities/workflow_api/ | Defines how workflows accept inputs, run, record results and publish artifacts. |  |  |
-| src/modules/ | Holds Agent OS extensions for specification creation, cross-repository integration and web resource processing. |  |  |
-| src/modules/agent-os/ | Provides configuration, templates and workflow components for creating enhanced specifications across repositories. |  |  |
-| src/modules/agent_os/ | Implements and demonstrates saving specifications and using them across repositories. |  |  |
-| src/modules/web-contextualization/ | Fetches and caches web resources, extracts PDF content and indexes it for search. |  |  |
 | tests/ | Contains automated checks and fixtures for package behavior, engineering calculations and repository workflows. |  |  |
-| tests/agent_os/ | Tests Agent OS configuration, commands and interactions between workflow components. |  |  |
-| tests/agent_os/cli/ | Tests interactive command-line sessions, progress indicators and error handling. |  |  |
-| tests/agent_os/commands/ | Tests module-agent creation and command handling for context, documentation, specifications and templates. |  |  |
-| tests/agent_os/integration/ | Tests enhanced specification workflows and the retention of engineering values in learning records. |  |  |
 | tests/bash-setup/ | Tests project detection and how the Git Bash setup script configures a shell. |  |  |
 | tests/bash-setup/bash-tests/ | Runs shell tests for backing up and modifying Bash startup files. |  |  |
 | tests/benchmarks/ | Measures execution time for two functions used in steel catenary riser fatigue calculations. |  |  |
@@ -193,8 +182,6 @@
 | tests/governance/ | Checks that repository hooks are self-contained and retired identifier checks stay disabled. |  |  |
 | tests/hygiene/ | Checks repository hygiene rules for backup artifacts, personal references and YAML fixture headers. |  |  |
 | tests/modules/ | Groups workflow and calculation tests with their module-specific configurations, inputs and expected results. |  |  |
-| tests/modules/agent-os/ | Tests enhanced specification workflows, documentation templates and integration with the Agent OS framework. |  |  |
-| tests/modules/agent_os/ | Tests persistence and cross-repository integration in the Python specification workflow. |  |  |
 | tests/modules/all_yml_tests/ | Runs YAML configurations found in the test tree and records the outcomes in a CSV file and a text summary. |  |  |
 | tests/modules/calculations/ | Checks engineering calculations and their reports, including riser fatigue, pipeline design and lifecycle cost. |  |  |
 | tests/modules/csv_utilities/ | Tests CSV input routing, encoding selection, delimiters and row limits. |  |  |

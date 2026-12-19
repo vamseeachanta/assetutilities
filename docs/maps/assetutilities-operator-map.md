@@ -5,10 +5,9 @@ human-readable companion to `docs/registry/module-routing.yaml`.
 
 | Module | Source path | Tests path | Related docs path | Typical issue labels | Key dependencies |
 |---|---|---|---|---|---|
-| `agent_os` | `src/assetutilities/agent_os/` | `tests/bash-setup/`, focused agent command tests when added | `docs/modules/agent-os/`, `docs/commands/` | `cat:automation`, `domain:repo-organization` | CLI helpers, cross-repo command conventions |
 | `base_configs` | `src/assetutilities/base_configs/` | Config consumer tests under `tests/modules/` | `docs/README.md` | `cat:configuration`, `cat:maintenance` | YAML utilities, common file loading |
 | `calculations` | `src/assetutilities/calculations/` | `tests/benchmarks/`, calculation-focused tests | `docs/README.md` | `cat:engineering-calculations`, `cat:engineering` | constants, units, common data helpers |
-| `cli` | `src/assetutilities/cli/` | `tests/bash-setup/`, `tests/unit/test_email_cleanup.py` | `docs/commands/`, [Gmail cleanup](../sub_gmail/filters.md) | `cat:automation`, `cat:harness` | agent_os, devtools, Gmail API |
+| `cli` | `src/assetutilities/cli/` | `tests/bash-setup/`, `tests/unit/test_email_cleanup.py` | `docs/commands/`, [Gmail cleanup](../sub_gmail/filters.md) | `cat:automation`, `cat:harness` | devtools, Gmail API |
 | `common` | `src/assetutilities/common/` | `tests/unit/test_common_*.py`, `tests/modules/` | `docs/modules/` | `cat:engineering`, `cat:data-pipeline` | pandas, YAML, file system, visualization dependencies |
 | `constants` | `src/assetutilities/constants/` | `tests/unit/test_constants.py`, `tests/test_casing_grades.py` | `docs/README.md` | `cat:engineering-calculations`, `cat:maintenance` | units, calculations |
 | `devtools` | `src/assetutilities/devtools/` | focused devtool tests when added | `src/assetutilities/devtools/README.md` | `cat:maintenance`, `cat:harness` | pyproject, CLI entry points |
