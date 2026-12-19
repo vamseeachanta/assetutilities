@@ -30,6 +30,12 @@ def builder():
     return module
 
 
+@pytest.fixture(scope="module")
+def rendered(builder):
+    """The report page, built once for the checks that only read it."""
+    return builder.render_report()
+
+
 def test_hand_anchor_pressure(builder):
     # NIST SP 811 (2008), Table 5: kilo = 1000.
     # p = 101.325 kPa * 1000 Pa/kPa = 101325 Pa; relative tolerance 1e-12.
@@ -234,9 +240,9 @@ class ReportParser(HTMLParser):
             self.example_text.append(text)
 
 
-def test_every_worked_number_matches_module(builder):
+def test_every_worked_number_matches_module(builder, rendered):
     parser = ReportParser()
-    parser.feed(builder.render_report())
+    parser.feed(rendered)
     values = builder.calculate()["values"]
     assert {name for name, _ in parser.numbers} == set(values)
     for name, value in parser.numbers:
@@ -318,8 +324,8 @@ def test_tolerant_rebuild_and_source_freshness(
     assert b"\r" not in (tmp_path / "changes.json").read_bytes()
 
 
-def test_structure_sources_and_public_wording(builder):
-    html = builder.render_report()
+def test_structure_sources_and_public_wording(rendered):
+    html = rendered
     parser = ReportParser()
     parser.feed(html)
     assert 'class="hs-doc doc"' in html
@@ -361,11 +367,11 @@ def test_structure_sources_and_public_wording(builder):
         "download-draft",
     ],
 )
-def test_change_panel_and_comment_save(builder, tmp_path, interaction):
+def test_change_panel_and_comment_save(rendered, tmp_path, interaction):
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is required for the comment interaction check")
-    html = builder.render_report()
+    html = rendered
     scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
     assert len(scripts) == 1
     assert '<button id="confirm-download" type="button" hidden>' in html

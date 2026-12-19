@@ -8,6 +8,7 @@ The monthly example retains January and the preceding December across a year.
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -201,10 +202,8 @@ def test_base_failure_stops_inspection(monkeypatch):
     assert len(calls) == 1
 
 
-@pytest.fixture
-def git_repository(tmp_path):
-    repo = tmp_path / "repository"
-    repo.mkdir()
+def git_runner(repo):
+    """Return a function that runs Git in ``repo`` without inherited bindings."""
     environment = {
         key: value for key, value in os.environ.items() if not key.startswith("GIT_")
     }
@@ -217,7 +216,17 @@ def git_repository(tmp_path):
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout.decode("utf-8").strip()
 
-    run_git("init", "--initial-branch=main")
+    return run_git
+
+
+@pytest.fixture(scope="module")
+def repository_template(tmp_path_factory):
+    """One repository with a single commit, copied for each test."""
+    repo = tmp_path_factory.mktemp("template") / "repository"
+    repo.mkdir()
+    run_git = git_runner(repo)
+    # Sample hooks would only make every copy slower.
+    run_git("init", "--initial-branch=main", "--template=")
     tree = run_git("hash-object", "-w", "-t", "tree", "--stdin", input="")
     # Build the fixture commit without requiring or changing Git identity settings.
     commit = run_git(
@@ -226,11 +235,24 @@ def git_repository(tmp_path):
               "committer Fixture <> 0 +0000\n\nInitial fixture\n",
     )
     run_git("update-ref", "refs/heads/main", commit)
-    return repo, run_git
+    return repo
 
 
-def configure_remote(run_git, name, url="."):
-    """Configure a remote the way ``git remote add`` would, via plain config.
+@pytest.fixture
+def git_repository(repository_template, tmp_path):
+    repo = tmp_path / "repository"
+    shutil.copytree(repository_template, repo)
+    return repo, git_runner(repo)
+
+
+def create_refs(run_git, commit, *refs):
+    """Point every ref at ``commit`` with a single Git process."""
+    run_git("update-ref", "--stdin",
+            input="".join(f"create {ref} {commit}\n" for ref in refs))
+
+
+def configure_remotes(repo, *names):
+    """Configure remotes the way ``git remote add`` would, via plain config.
 
     Newer Git (seen on 2.56) refuses ``git remote add`` when the new name's ref
     namespace nests inside or around an existing remote's, for example
@@ -239,9 +261,10 @@ def configure_remote(run_git, name, url="."):
     config), and ``git remote`` still lists them, so the namespace tests keep
     modelling them by writing the same url and default fetch refspec directly.
     """
-    run_git("config", f"remote.{name}.url", url)
-    run_git("config", "--add", f"remote.{name}.fetch",
-            f"+refs/heads/*:refs/remotes/{name}/*")
+    with (repo / ".git/config").open("a", encoding="utf-8", newline="\n") as config:
+        for name in names:
+            config.write(f'[remote "{name}"]\n\turl = .\n'
+                         f"\tfetch = +refs/heads/*:refs/remotes/{name}/*\n")
 
 
 @pytest.mark.parametrize("base,base_ref", [
@@ -320,19 +343,14 @@ def test_base_protection_across_namespaces(
 ):
     repo, run_git = git_repository
     commit = run_git("rev-parse", "HEAD")
-    for remote_name in sorted({"origin", "mirror", remote}):
-        configure_remote(run_git, remote_name)
+    configure_remotes(repo, *sorted({"origin", "mirror", remote}))
     assert set(run_git("remote").splitlines()) == {"origin", "mirror", remote}
     protected = [f"refs/heads/{name}", f"refs/remotes/origin/{name}",
                  f"refs/remotes/{remote}/{name}"]
-    expected = {"refs/heads/main": "protected"}
-    for ref in protected:
-        run_git("update-ref", ref, commit)
-        expected[ref] = "protected"
+    expected = dict.fromkeys(["refs/heads/main", *protected], "protected")
     if unrelated:
-        ref = "refs/heads/topic/integration"
-        run_git("update-ref", ref, commit)
-        expected[ref] = "merged_review"
+        expected["refs/heads/topic/integration"] = "merged_review"
+    create_refs(run_git, commit, *(ref for ref in expected if ref != "refs/heads/main"))
     base = f"{remote}/{name}" if remote_base else name
     commands = [("status", "--porcelain"), ("rev-parse", "HEAD"),
                 ("for-each-ref", "--format=%(refname) %(objectname)"),
@@ -354,8 +372,7 @@ def test_base_protection_across_namespaces(
 def test_default_names_with_configured_remote_prefix(git_repository, capsys, name, remote):
     repo, run_git = git_repository
     remote_names = ("mirror", "mirror/team", "mirror/team/nested")
-    for remote_name in remote_names:
-        configure_remote(run_git, remote_name)
+    configure_remotes(repo, *remote_names)
     assert set(run_git("remote").splitlines()) == set(remote_names)
     ref = f"refs/remotes/{remote}/{name}"
     run_git("update-ref", ref, run_git("rev-parse", "HEAD"))
