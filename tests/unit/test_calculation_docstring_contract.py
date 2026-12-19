@@ -1,0 +1,499 @@
+# ABOUTME: Docstring contract for calculations/ and constants/: a unit for every numeric
+# ABOUTME: argument and return value, and a reference line, per the AGENTS.md objective (#283).
+"""Every public calculation states its units and the reference it implements.
+
+The AGENTS.md objective says every calculation states its units, its valid
+range and the reference it implements. This test checks the first and last
+of those for the public functions and public methods of
+``assetutilities.calculations`` and ``assetutilities.constants`` (modules
+whose name starts with ``_`` are private and are not walked).
+
+What counts as stated:
+
+- **Unit of an argument.** Its entry under ``Args:`` (or ``Parameters``)
+  names a unit: an SI or US customary symbol or word, alone or compound
+  (``psi``, ``kg/m³``, ``m²/s``, ``Pa·s``, ``degrees Celsius``), or says the
+  value has none (``dimensionless``, ``unitless``, ``(-)``, ``ratio``,
+  ``fraction``, ``count``, ``number of``). Only numeric arguments are
+  checked: ``float``, ``int``, numeric sequences and arrays, and arguments
+  without an annotation. Strings, booleans, mappings and objects carry no unit.
+- **Unit of the return value.** The text under ``Returns:``, or the summary
+  line when there is no ``Returns:`` section, names a unit in the same way.
+  Only numeric return annotations (and none) are checked.
+- **Reference.** The docstring has a line that starts with ``Reference``,
+  ``References``, ``Ref``, ``Source`` or ``Standard``, or it cites a
+  standard (``API``, ``DNV``, ``ISO``, ``ASME``, ``BS``, ``NORSOK`` and the
+  others in ``_STANDARD``) or an author and year (``Achenbach, 1968``).
+
+Functions that fail today are listed in
+``calculation_docstring_contract_allowlist.txt`` with the issue number.
+The list only shrinks: a function that is not on it must pass, and a function
+on it that now passes must be taken off.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import pkgutil
+import re
+import typing
+from pathlib import Path
+
+import pytest
+
+import assetutilities.calculations
+import assetutilities.constants
+
+PACKAGES = (assetutilities.calculations, assetutilities.constants)
+ALLOWLIST = Path(__file__).with_name("calculation_docstring_contract_allowlist.txt")
+
+# Unit words and symbols. A compound such as kg/m³ or Pa·s is a unit when
+# every part, after removing exponents, is in this set. "in" (inch) and "t"
+# (tonne) are accepted only inside a compound, because both are common words.
+_UNIT_PARTS = {
+    # length
+    "m",
+    "mm",
+    "cm",
+    "km",
+    "µm",
+    "um",
+    "ft",
+    "inch",
+    "inches",
+    "yd",
+    "mi",
+    "nmi",
+    "metre",
+    "metres",
+    "meter",
+    "meters",
+    "foot",
+    "feet",
+    "millimetre",
+    "millimetres",
+    # time and frequency
+    "s",
+    "sec",
+    "second",
+    "seconds",
+    "min",
+    "minute",
+    "minutes",
+    "h",
+    "hr",
+    "hour",
+    "hours",
+    "day",
+    "days",
+    "year",
+    "years",
+    "yr",
+    "Hz",
+    "rpm",
+    # angle and temperature
+    "rad",
+    "radian",
+    "radians",
+    "deg",
+    "degree",
+    "degrees",
+    "°",
+    "°C",
+    "°F",
+    "degC",
+    "degF",
+    "K",
+    "Celsius",
+    "Fahrenheit",
+    "Kelvin",
+    # pressure, stress and force
+    "Pa",
+    "kPa",
+    "MPa",
+    "GPa",
+    "psi",
+    "psia",
+    "psig",
+    "ksi",
+    "bar",
+    "atm",
+    "dbar",
+    "N",
+    "kN",
+    "MN",
+    "lbf",
+    "kip",
+    "kips",
+    "newton",
+    "newtons",
+    "pascal",
+    "pascals",
+    # mass, energy, power
+    "kg",
+    "g",
+    "tonne",
+    "tonnes",
+    "te",
+    "lb",
+    "lbs",
+    "lbm",
+    "kilogram",
+    "kilograms",
+    "J",
+    "kJ",
+    "MJ",
+    "W",
+    "kW",
+    "MW",
+    "Nm",
+    "Btu",
+    # volume and concentration
+    "m3",
+    "bbl",
+    "gal",
+    "L",
+    "ppg",
+    "ppt",
+    "ppm",
+    "psu",
+    # money and counts
+    "USD",
+    "EUR",
+    "GBP",
+    "$",
+    "%",
+    "percent",
+    "cycle",
+    "cycles",
+    "knot",
+    "knots",
+}
+_COMPOUND_ONLY = {"in", "t"}
+_NO_UNIT = re.compile(
+    r"dimensionless|unitless|non-?dimensional|\(-\)|\[-\]|\bratio\b|\bfraction\b"
+    r"|\bcount\b|\bnumber of\b",
+    re.IGNORECASE,
+)
+_TOKEN = re.compile(r"[^\s,;:()\[\]{}=]+")
+_EXPONENT = re.compile(r"(\^?-?[0-9]+|[²³⁻¹])+$")
+
+_REFERENCE_LINE = re.compile(
+    r"^\s*(references?|ref\.?|sources?|standards?)\b\s*:?", re.IGNORECASE | re.MULTILINE
+)
+_STANDARD = re.compile(
+    r"\b(API|DNV|DNVGL|ISO|ASME|BS|EN|NORSOK|ABS|IEC|ASTM|AISC|NACE|ITTC|NIST|OCIMF"
+    r"|CFR|UNESCO|IES|PD)\b[\s-]*[A-Z0-9]"
+)
+_AUTHOR_YEAR = re.compile(
+    r"\b[A-Z][A-Za-z'\-]+(?:(?:,\s*|\s+and\s+|\s*&\s*)[A-Z][A-Za-z'\-]+)*"
+    r"(?:\s+et\s+al\.?)?,?\s*\(?(?:18|19|20)\d{2}[a-z]?\)?"
+)
+
+_SECTION = re.compile(
+    r"^\s*(Args|Arguments|Parameters|Returns?|Yields|Raises|Notes?|Examples?|"
+    r"References?|Attributes|See Also|Warnings?)\s*:?\s*$"
+)
+_NUMERIC = (float, int)
+
+
+def _is_unit_token(token: str) -> bool:
+    token = token.strip(".'\"`")
+    if not token:
+        return False
+    parts = [p for p in re.split(r"[/·*]", token) if p]
+    if not parts:
+        return False
+    compound = len(parts) > 1
+    for part in parts:
+        base = _EXPONENT.sub("", part) or part
+        if base in _UNIT_PARTS:
+            continue
+        if compound and base in _COMPOUND_ONLY:
+            continue
+        if compound and base == "1":  # 1/s
+            continue
+        return False
+    return True
+
+
+def states_unit(text: str) -> bool:
+    """True when ``text`` names a unit or says the value has none."""
+    if _NO_UNIT.search(text):
+        return True
+    return any(_is_unit_token(tok) for tok in _TOKEN.findall(text))
+
+
+def states_reference(doc: str) -> bool:
+    """True when the docstring has a reference line, a standard or an author-year."""
+    return bool(
+        _REFERENCE_LINE.search(doc) or _STANDARD.search(doc) or _AUTHOR_YEAR.search(doc)
+    )
+
+
+def _sections(doc: str) -> dict[str, list[str]]:
+    """Split a Google- or NumPy-style docstring into named sections."""
+    out: dict[str, list[str]] = {"summary": []}
+    current = "summary"
+    lines = doc.splitlines()
+    for i, line in enumerate(lines):
+        if set(line.strip()) == {"-"}:  # NumPy underline
+            continue
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        match = _SECTION.match(line)
+        if match and (line.rstrip().endswith(":") or (nxt and set(nxt) == {"-"})):
+            name = match.group(1).lower()
+            current = {
+                "arguments": "args",
+                "parameters": "args",
+                "return": "returns",
+                "yields": "returns",
+            }.get(name, name)
+            out.setdefault(current, [])
+            continue
+        out[current].append(line)
+    return out
+
+
+def _argument_text(arg_lines: list[str], name: str) -> str | None:
+    """Return the description of argument ``name`` (with its continuation lines)."""
+    head = re.compile(rf"^(\s*)\*{{0,2}}{re.escape(name)}\b\s*(\([^)]*\))?\s*:")
+    for i, line in enumerate(arg_lines):
+        match = head.match(line)
+        if not match:
+            continue
+        indent = len(match.group(1))
+        text = [line[match.end() :]]
+        for more in arg_lines[i + 1 :]:
+            if more.strip() and len(more) - len(more.lstrip()) <= indent:
+                break
+            text.append(more)
+        return " ".join(t.strip() for t in text)
+    return None
+
+
+def _is_numeric(annotation) -> bool:
+    """Numeric scalars, sequences and arrays, and no annotation at all."""
+    if annotation is inspect.Parameter.empty:
+        return True
+    if annotation in (None, type(None)):
+        return False
+    if isinstance(annotation, str):
+        return bool(
+            re.search(r"\b(float|int|ndarray|ArrayLike)\b", annotation)
+        ) and not re.search(r"\b(str|bool|dict|Mapping)\b", annotation)
+    if annotation is bool:
+        return False
+    if annotation in _NUMERIC:
+        return True
+    name = getattr(annotation, "__name__", "")
+    if name in ("ndarray", "Series", "floating", "integer"):
+        return True
+    args = typing.get_args(annotation)
+    if args:
+        meaningful = [a for a in args if a not in (type(None), Ellipsis)]
+        return any(_is_numeric(a) for a in meaningful)
+    return False
+
+
+def check(func) -> list[str]:
+    """Return what the docstring of ``func`` does not state (empty when complete)."""
+    doc = inspect.getdoc(func) or ""
+    if not doc:
+        return ["no docstring"]
+    problems: list[str] = []
+    sections = _sections(doc)
+    try:
+        signature = inspect.signature(func)
+        hints = typing.get_type_hints(func)
+    except (TypeError, ValueError, NameError):
+        signature = inspect.signature(func)
+        hints = {}
+    for name, param in signature.parameters.items():
+        if name in ("self", "cls") or param.kind in (
+            param.VAR_POSITIONAL,
+            param.VAR_KEYWORD,
+        ):
+            continue
+        if not _is_numeric(hints.get(name, param.annotation)):
+            continue
+        text = _argument_text(sections.get("args", []), name)
+        if text is None or not states_unit(text):
+            problems.append(f"{name}: no unit")
+    returns = hints.get("return", signature.return_annotation)
+    if returns is not None and _is_numeric(returns):
+        text = " ".join(sections.get("returns") or sections["summary"][:1])
+        if not states_unit(text):
+            problems.append("return: no unit")
+    if not states_reference(doc):
+        problems.append("no reference line")
+    return problems
+
+
+def public_callables():
+    """Yield (key, callable) for each public function and public method."""
+    for package in PACKAGES:
+        for info in pkgutil.iter_modules(package.__path__):
+            if info.name.startswith("_"):
+                continue
+            module = importlib.import_module(f"{package.__name__}.{info.name}")
+            for name, obj in sorted(vars(module).items()):
+                if (
+                    name.startswith("_")
+                    or getattr(obj, "__module__", None) != module.__name__
+                ):
+                    continue
+                if inspect.isfunction(obj):
+                    yield f"{module.__name__}:{name}", obj
+                elif inspect.isclass(obj):
+                    for attr, member in sorted(vars(obj).items()):
+                        if attr.startswith("_"):
+                            continue
+                        if isinstance(member, (staticmethod, classmethod)):
+                            member = member.__func__
+                        if inspect.isfunction(member):
+                            yield f"{module.__name__}:{name}.{attr}", member
+
+
+def read_allowlist() -> set[str]:
+    entries = set()
+    for line in ALLOWLIST.read_text(encoding="utf-8").splitlines():
+        key = line.split("#", 1)[0].strip()
+        if key:
+            entries.add(key)
+    return entries
+
+
+FAILURES = {key: check(func) for key, func in public_callables()}
+FAILURES = {key: problems for key, problems in FAILURES.items() if problems}
+
+
+def test_walk_finds_the_public_functions():
+    keys = {key for key, _ in public_callables()}
+    assert "assetutilities.constants.seawater:seawater_density" in keys
+    assert (
+        "assetutilities.calculations.riser_viv:drag_coefficient_smooth_cylinder" in keys
+    )
+    assert not any(":_" in key or "._" in key.split(":")[1] for key in keys)
+
+
+def test_every_failing_function_is_on_the_allowlist():
+    new = sorted(set(FAILURES) - read_allowlist())
+    assert not new, (
+        "These functions do not state a unit or a reference (#283). Add them to "
+        "the docstring; do not add them to the allow-list:\n"
+        + "\n".join(f"  {key}  # {'; '.join(FAILURES[key])}" for key in new)
+    )
+
+
+def test_allowlist_only_shrinks():
+    keys = {key for key, _ in public_callables()}
+    allowed = read_allowlist()
+    missing = sorted(allowed - keys)
+    fixed = sorted(allowed & keys - set(FAILURES))
+    assert not missing, f"Allow-list names functions that do not exist: {missing}"
+    assert not fixed, (
+        f"These functions now pass; remove them from {ALLOWLIST.name}: {fixed}"
+    )
+
+
+# --- The checker itself: each rule must be able to fail. ----------------------
+
+
+def _complete(diameter: float, grade: str) -> float:
+    """Return the drag force per unit length in N/m.
+
+    Args:
+        diameter: Outside diameter, m.
+        grade: Material grade name.
+
+    Returns:
+        Drag force per unit length, N/m.
+
+    Reference: Morison et al. (1950).
+    """
+
+
+def _no_arg_unit(diameter: float) -> float:
+    """Return the force.
+
+    Args:
+        diameter: Outside diameter of the pipe.
+
+    Returns:
+        Force in kN.
+
+    Reference: DNV-RP-C205.
+    """
+
+
+def _no_return_unit(diameter: float) -> float:
+    """Return the force.
+
+    Args:
+        diameter: Outside diameter in inches.
+
+    Returns:
+        The force on the pipe.
+
+    Source: API RP 2A.
+    """
+
+
+def _no_reference(ratio: float) -> float:
+    """Return a stress in MPa.
+
+    Args:
+        ratio: Diameter to thickness ratio.
+    """
+
+
+def _numpy_style(depth, salinity_ppt):
+    """Pressure at depth.
+
+    Parameters
+    ----------
+    depth : float
+        Water depth, m.
+    salinity_ppt : float
+        Salinity in parts per thousand, ppt.
+
+    Returns
+    -------
+    float
+        Pressure in kPa (UNESCO 1983).
+    """
+
+
+@pytest.mark.parametrize(
+    ("func", "expected"),
+    [
+        (_complete, []),
+        (_no_arg_unit, ["diameter: no unit"]),
+        (_no_return_unit, ["return: no unit"]),
+        (_no_reference, ["no reference line"]),
+        (_numpy_style, []),
+    ],
+)
+def test_checker_rules(func, expected):
+    assert check(func) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Density in kg/m³", True),
+        ("Kinematic viscosity, m²/s", True),
+        ("Dynamic viscosity in Pa·s", True),
+        ("Temperature in degrees Celsius", True),
+        ("Burst rating, psi.", True),
+        ("Drag coefficient Cd (dimensionless).", True),
+        ("Stiffness, lb/in", True),
+        ("Outside diameter in the water", False),
+        ("The value at t", False),
+        ("Reynolds number (U * D / nu)", False),
+    ],
+)
+def test_states_unit(text, expected):
+    assert states_unit(text) is expected
