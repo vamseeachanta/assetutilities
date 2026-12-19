@@ -1,0 +1,90 @@
+# Issue #283: public functions of assetutilities.calculations and assetutilities.constants
+# whose docstrings do not yet state a unit for every numeric argument and the return value,
+# or a reference line (see tests/unit/test_calculation_docstring_contract.py).
+# This list only shrinks: fix the docstring and remove the line. Never add a line.
+# The text after # is what the check found on 19 Dec 2026.
+
+assetutilities.calculations.casing_pipe:axial_tensile_yield_strength  # no reference line
+assetutilities.calculations.casing_pipe:wall_thickness_for_design_pressure  # no reference line
+assetutilities.calculations.casing_pipe_mcp:mcp_tool  # no reference line
+assetutilities.calculations.drilling_riser:gardner_top_tension  # no reference line
+assetutilities.calculations.drilling_riser:grant_faired_drag_coefficient  # cd_bare: no unit; return: no unit
+assetutilities.calculations.drilling_riser:imas_scr_response_amplification  # A: no unit; B: no unit; return: no unit; no reference line
+assetutilities.calculations.drilling_riser:jacobsen_suppression_damage_ratio  # unsuppressed_damage: no unit; suppression_effectiveness: no unit; return: no unit
+assetutilities.calculations.drilling_riser:kim_natural_frequency_with_pressure  # pipe_cross_section_in2: no unit
+assetutilities.calculations.drilling_riser:miller_mud_column_pressure  # mud_weight_ppg: no unit
+assetutilities.calculations.drilling_riser_integrity:riser_collapse_pressure  # return: no unit
+assetutilities.calculations.lifecycle_cost:annual_equivalent_cost  # discount_rate: no unit; return: no unit; no reference line
+assetutilities.calculations.lifecycle_cost:effective_transit_days  # no reference line
+assetutilities.calculations.lifecycle_cost:levelized_cost  # discount_rate: no unit; return: no unit; no reference line
+assetutilities.calculations.lifecycle_cost:maintenance_cost_mtbf  # cost_per_event: no unit; return: no unit; no reference line
+assetutilities.calculations.lifecycle_cost:marine_transport_cost  # mobilization: no unit; transit_day_rate: no unit; demobilization: no unit; return: no unit; no reference line
+assetutilities.calculations.lifecycle_cost:net_present_value  # discount_rate: no unit; return: no unit; no reference line
+assetutilities.calculations.lifecycle_cost:total_installed_cost  # equipment: no unit; transport: no unit; installation: no unit; commissioning: no unit; contingency: no unit; return: no unit; no reference line
+assetutilities.calculations.lifecycle_cost_mcp:mcp_tool  # no reference line
+assetutilities.calculations.pipeline_dnv:buckle_arrest_capacity  # gamma_m: no unit; no reference line
+assetutilities.calculations.pipeline_dnv:burst_pressure_capacity  # alpha_U: no unit; alpha_fab: no unit
+assetutilities.calculations.pipeline_dnv:local_buckling_combined_loading  # M: no unit; gamma_m: no unit; gamma_SC: no unit
+assetutilities.calculations.pipeline_dnv:pressure_containment_check  # gamma_m: no unit; gamma_SCPC: no unit; alpha_U: no unit; alpha_fab: no unit; no reference line
+assetutilities.calculations.pipeline_dnv:von_mises_equivalent_stress  # no reference line
+assetutilities.calculations.polynomial:Polynomial.evaluate_polynomial  # no docstring
+assetutilities.calculations.riser_array:check_minimum_spacing  # min_multiplier: no unit; no reference line
+assetutilities.calculations.riser_array:de_equivalencing_factor  # no reference line
+assetutilities.calculations.riser_array:equivalent_diameter  # no reference line
+assetutilities.calculations.riser_array:hydrodynamic_shadow_factor  # spacing_ratio: no unit; return: no unit
+assetutilities.calculations.riser_dynamics:crossflow_psd_amplitude  # lift_coefficient: no unit; no reference line
+assetutilities.calculations.riser_dynamics:smith_residual_collapse_factor  # k: no unit; return: no unit
+assetutilities.calculations.riser_dynamics:tow_out_catenary_tension  # no reference line
+assetutilities.calculations.riser_dynamics:vandiver_added_mass_coefficient  # kc_number: no unit; return: no unit
+assetutilities.calculations.riser_dynamics:viv_fatigue_correction_factor  # return: no unit; no reference line
+assetutilities.calculations.riser_viv:drag_coefficient_bundle  # Re: no unit; pitch_diameter_ratio: no unit; no reference line
+assetutilities.calculations.riser_viv:drag_coefficient_smooth_cylinder  # Re: no unit
+assetutilities.calculations.riser_viv:riser_natural_frequency  # n: no unit; EI: no unit
+assetutilities.calculations.riser_viv:strouhal_frequency  # St: no unit; no reference line
+assetutilities.calculations.riser_viv:viv_lock_in  # no reference line
+assetutilities.calculations.riser_viv_mcp:mcp_tool  # no reference line
+assetutilities.calculations.scr_fatigue:fatigue_damage_tdz  # kc_numbers: no unit; a_param: no unit
+assetutilities.calculations.scr_fatigue:scr_sn_fatigue_life  # a_param: no unit; no reference line
+assetutilities.calculations.scr_fatigue:soil_interaction_fatigue_factor  # return: no unit
+assetutilities.calculations.tlp_well_system:critical_damping_ratio  # no reference line
+assetutilities.calculations.tlp_well_system:platform_set_down  # no reference line
+assetutilities.calculations.tlp_well_system:riser_interference_check  # no reference line
+assetutilities.calculations.tlp_well_system:riser_tensioner_stroke  # no reference line
+assetutilities.calculations.tlp_well_system:tendon_effective_tension  # no reference line
+assetutilities.calculations.tlp_well_system:wellhead_fatigue_accumulation  # no reference line
+assetutilities.calculations.wellhead_fatigue:accumulate_fatigue_damage  # blocks: no unit; no reference line
+assetutilities.calculations.wellhead_fatigue:annual_fatigue_damage  # n_f: no unit; no reference line
+assetutilities.calculations.wellhead_fatigue:britton_fatigue_life_multiplier  # baseline_stiffness: no unit; reduced_stiffness: no unit; m: no unit; return: no unit
+assetutilities.calculations.wellhead_fatigue:denison_conductor_tensioner_load  # viv_amplification: no unit
+assetutilities.calculations.wellhead_fatigue:fatigue_life_years  # n_f: no unit; no reference line
+assetutilities.calculations.wellhead_fatigue:sn_cycles_to_failure  # A: no unit; m: no unit
+assetutilities.calculations.wellhead_fatigue:viv_wellhead_fatigue_damage  # A: no unit; m: no unit
+assetutilities.constants.conversions:bar_to_mpa  # bar: no unit; no reference line
+assetutilities.constants.conversions:celsius_to_fahrenheit  # celsius: no unit; no reference line
+assetutilities.constants.conversions:celsius_to_kelvin  # celsius: no unit; no reference line
+assetutilities.constants.conversions:depth_to_pressure_kpa  # depth_m: no unit
+assetutilities.constants.conversions:fahrenheit_to_celsius  # fahrenheit: no unit; no reference line
+assetutilities.constants.conversions:ft_to_m  # ft: no unit; no reference line
+assetutilities.constants.conversions:inch_to_mm  # inch: no unit; no reference line
+assetutilities.constants.conversions:kelvin_to_celsius  # kelvin: no unit; no reference line
+assetutilities.constants.conversions:kg_to_lb  # kg: no unit; no reference line
+assetutilities.constants.conversions:kg_to_tonne  # kg: no unit; no reference line
+assetutilities.constants.conversions:kip_to_kn  # kip: no unit; no reference line
+assetutilities.constants.conversions:kn_to_kip  # kn: no unit; no reference line
+assetutilities.constants.conversions:kn_to_n  # kn: no unit; no reference line
+assetutilities.constants.conversions:kpa_to_psi  # kpa: no unit; no reference line
+assetutilities.constants.conversions:lb_to_kg  # lb: no unit; no reference line
+assetutilities.constants.conversions:lbf_to_n  # lbf: no unit; no reference line
+assetutilities.constants.conversions:m_to_ft  # m: no unit; no reference line
+assetutilities.constants.conversions:mm_to_inch  # mm: no unit; no reference line
+assetutilities.constants.conversions:mpa_to_bar  # mpa: no unit; no reference line
+assetutilities.constants.conversions:mpa_to_psi  # mpa: no unit; no reference line
+assetutilities.constants.conversions:n_to_kn  # n: no unit; no reference line
+assetutilities.constants.conversions:n_to_lbf  # n: no unit; no reference line
+assetutilities.constants.conversions:psi_to_kpa  # psi: no unit; no reference line
+assetutilities.constants.conversions:psi_to_mpa  # psi: no unit; no reference line
+assetutilities.constants.conversions:short_ton_to_tonne  # short_ton: no unit; no reference line
+assetutilities.constants.conversions:tonne_to_kg  # tonne: no unit; no reference line
+assetutilities.constants.conversions:tonne_to_short_ton  # tonne: no unit; no reference line
+assetutilities.constants.materials:get_steel_grade  # no reference line
+assetutilities.constants.seawater_mcp:mcp_tool  # no reference line
