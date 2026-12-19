@@ -7,14 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-<!-- New entries go under [Unreleased]; cutting a release is described in docs/releasing.md -->
+<!-- Pull requests add changelog.d/<issue>-<short-name>.md, not entries here; the release folds them in (docs/releasing.md) -->
 
 ## [Unreleased]
 
-### Dependency removed: `wkhtmltopdf`
+### `lifecycle_cost` MCP adapter
 
-- `wkhtmltopdf` is no longer a dependency: version 0.2 is yanked on PyPI for a known security
-  vulnerability and no module imports it (#278).
+- New `calculations.lifecycle_cost_mcp.mcp_tool(payload)`: present value of a cost stream, levelised
+  cost per unit of output and annual equivalent cost, from yearly costs, optional yearly outputs, a
+  discount rate and a service life. Year 0 is the first element and is not discounted; every result
+  says so. Out-of-range input is refused with the field name, including the index of a bad stream
+  entry. Fixture `tests/fixtures/mcp/lifecycle_cost.json` (#288).
+- Without `outputs` the levelised cost is returned as `null` and listed under `not_evaluated`.
+  The library functions are unchanged.
 
 ### Drilling riser integrity: invalid inputs are refused, each formula states its basis
 
