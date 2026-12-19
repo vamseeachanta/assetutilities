@@ -102,7 +102,7 @@ def _make_logger() -> Any:
     """
     try:
         from loguru import logger as _loguru_logger  # noqa: PLC0415
-    except Exception:  # pragma: no cover - exercised only without loguru
+    except ImportError:  # pragma: no cover - exercised only without loguru
         return _StdlibLoggerShim()
     return _loguru_logger
 

@@ -357,7 +357,10 @@ class Visualization:
             file_name = self.plt_settings["file_name"]
             try:
                 self.plt.savefig(file_name, dpi=800)
-            except Exception:
+            except (ValueError, MemoryError) as error:
+                # Matplotlib refuses an image over 2**16 pixels a side with a
+                # ValueError; a large figure can also run out of memory.
+                logger.warning(f"Saving {file_name} at 800 dpi failed ({error}); saving at 100 dpi")
                 self.plt.savefig(file_name, dpi=100)
             self.plt.close()
             if self.polar_fig is not None:
