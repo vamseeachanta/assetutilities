@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### `riser_viv_screen` MCP adapter
+
+- New `calculations.riser_viv_mcp.mcp_tool(payload)`: Strouhal shedding frequency, reduced
+  velocity and the 4 <= Vr <= 8 lock-in check for one riser mode, from current speed, outside
+  diameter, natural frequency and Strouhal number; out-of-range input is refused with the field
+  name. Fixture `tests/fixtures/mcp/riser_viv_screen.json` (#287).
+- The cross-flow amplitude A/D is returned as `null` with the reason: the peak correlation in
+  `viv_amplitude_response` (attributed to Vandiver 1993, Eq. 9) and its Gaussian envelope have no
+  traced published source. The library function is unchanged.
+
 ### Seawater viscosity: Sharqawy et al. (2010) salinity correction; `seawater_properties` MCP adapter
 
 - `seawater_dynamic_viscosity` now applies the Sharqawy, Lienhard and Zubair (2010) Eq. (22)

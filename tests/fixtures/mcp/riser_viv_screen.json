@@ -1,0 +1,58 @@
+{
+  "tool": "riser_viv_screen",
+  "function": "assetutilities.calculations.riser_viv.strouhal_frequency, reduced_velocity, viv_lock_in",
+  "comparator": "closed-form",
+  "comparator_note": "Hand arithmetic of f_s = St U / D and Vr = U / (f_n D), stated in each basis; not output of the code under test. Case 1 is the test case of issue #287.",
+  "cases": [
+    {
+      "name": "issue_287_in_lock_in",
+      "basis": "Issue #287: U = 1.0 m/s, D = 0.5 m, St = 0.2: f_s = 0.2 * 1.0 / 0.5 = 0.4 Hz. f_n = 0.4 Hz: Vr = 1.0 / (0.4 * 0.5) = 5.0, inside 4 to 8, lock-in.",
+      "input": {
+        "current_m_s": 1.0,
+        "outside_diameter_m": 0.5,
+        "natural_frequency_hz": 0.4,
+        "strouhal_number": 0.2
+      },
+      "expected": {
+        "shedding_frequency_hz": 0.4,
+        "reduced_velocity": 5.0,
+        "lock_in": true,
+        "frequency_ratio": 1.0
+      },
+      "tolerance": {"rel": 1e-12, "basis": "closed-form arithmetic in double precision"}
+    },
+    {
+      "name": "above_lock_in_default_strouhal",
+      "basis": "U = 0.5 m/s, D = 0.3 m, St default 0.2: f_s = 0.2 * 0.5 / 0.3 = 0.333333 Hz. f_n = 0.1 Hz: Vr = 0.5 / (0.1 * 0.3) = 16.666667, above 8, no lock-in. f_s / f_n = 3.333333.",
+      "input": {
+        "current_m_s": 0.5,
+        "outside_diameter_m": 0.3,
+        "natural_frequency_hz": 0.1
+      },
+      "expected": {
+        "shedding_frequency_hz": 0.33333333333333337,
+        "reduced_velocity": 16.666666666666668,
+        "lock_in": false,
+        "frequency_ratio": 3.3333333333333335
+      },
+      "tolerance": {"rel": 1e-12, "basis": "closed-form arithmetic in double precision"}
+    },
+    {
+      "name": "below_lock_in_supercritical_strouhal",
+      "basis": "U = 0.6 m/s, D = 0.25 m, St = 0.25: f_s = 0.25 * 0.6 / 0.25 = 0.6 Hz. f_n = 1.2 Hz: Vr = 0.6 / (1.2 * 0.25) = 2.0, below 4, no lock-in. f_s / f_n = 0.5.",
+      "input": {
+        "current_m_s": 0.6,
+        "outside_diameter_m": 0.25,
+        "natural_frequency_hz": 1.2,
+        "strouhal_number": 0.25
+      },
+      "expected": {
+        "shedding_frequency_hz": 0.6,
+        "reduced_velocity": 2.0,
+        "lock_in": false,
+        "frequency_ratio": 0.5
+      },
+      "tolerance": {"rel": 1e-12, "basis": "closed-form arithmetic in double precision"}
+    }
+  ]
+}
