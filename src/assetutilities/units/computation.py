@@ -5,11 +5,9 @@ from __future__ import annotations
 
 import functools
 import inspect
-from datetime import datetime, timezone
 from typing import Any, Callable
 
 from assetutilities.units.quantity import ProvenanceEntry, TrackedQuantity
-from assetutilities.units.registry import get_registry
 
 
 def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:

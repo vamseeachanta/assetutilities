@@ -3,8 +3,7 @@
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -87,14 +86,17 @@ class TrackedQuantity:
         """Human-readable dimensionality string (e.g. '[length]', '[mass] / [time] ** 2')."""
         return str(self._quantity.dimensionality)
 
+    def _unit_quantity(self, unit: str) -> Any:
+        """One *unit*, from the registry this quantity was created with."""
+        return self._quantity._REGISTRY.Quantity(1, unit)
+
     def is_compatible(self, other: Any) -> bool:
         """Check if this quantity is dimensionally compatible with *other*.
 
         *other* can be a TrackedQuantity or a unit string (e.g. ``"ft"``).
         """
         if isinstance(other, str):
-            ureg = get_registry()
-            other_qty = ureg.Quantity(1, other)
+            other_qty = self._unit_quantity(other)
         elif isinstance(other, TrackedQuantity):
             other_qty = other._quantity
         else:
@@ -107,7 +109,6 @@ class TrackedQuantity:
         *expected* can be a dimensionality string (e.g. ``"[length]"``) or a
         unit string (e.g. ``"ft"``).
         """
-        ureg = get_registry()
         # Try as a dimensionality string first (contains '[')
         if "[" in expected:
             actual = str(self._quantity.dimensionality)
@@ -118,7 +119,7 @@ class TrackedQuantity:
                 )
         else:
             # Treat as a unit string
-            ref_qty = ureg.Quantity(1, expected)
+            ref_qty = self._unit_quantity(expected)
             if not self._quantity.is_compatible_with(ref_qty):
                 actual = str(self._quantity.dimensionality)
                 expected_dim = str(ref_qty.dimensionality)

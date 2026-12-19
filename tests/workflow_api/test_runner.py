@@ -318,3 +318,14 @@ def test_reproducible_computed_true_on_double_run():
     env = run_workflow("data_exploration", verify_reproducible=True)
     assert env.status == "ok", env.warnings
     assert env.determinism["reproducible"] is True
+
+
+def test_full_cfg_runs_without_the_registry_file(tmp_path, monkeypatch):
+    """The wheel has no docs folder, so an in-memory cfg must not need it."""
+    row = runner_mod.resolve_registry_row("data_exploration")
+    cfg = runner_mod.build_cfg(row, None)
+    monkeypatch.setattr(runner_mod, "_repo_root", lambda: tmp_path)
+    envelope = runner_mod.run_workflow(cfg=cfg)
+    assert envelope.status == "ok", envelope.warnings
+    assert envelope.result["outputs"]
+    assert runner_mod.run_workflow("data_exploration").status == "error"

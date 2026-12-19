@@ -3,6 +3,7 @@
 
 import os
 import re
+from pathlib import Path
 
 import pytest
 from assetutilities.common import utilities
@@ -265,3 +266,22 @@ class TestPlotTemplates:
         template["settings"]["title"] = "changed"
         assert get_template().settings["title"] != "changed"
         assert get_template().Analysis == {}
+
+
+@pytest.mark.parametrize("kind", ["file", "dir"])
+def test_path_lookup_order(tmp_path, monkeypatch, kind):
+    """The analysis root wins over the current directory, for both lookups."""
+    lookup = utilities.is_file_valid_func if kind == "file" else utilities.is_dir_valid_func
+    create = Path.touch if kind == "file" else Path.mkdir
+    root, cwd = tmp_path / "root", tmp_path / "cwd"
+    for folder in (root, cwd):
+        folder.mkdir()
+    create(cwd / "item")
+    monkeypatch.chdir(cwd)
+    assert lookup("item") == (True, str(cwd / "item"))
+    assert lookup("item", str(root)) == (True, str(cwd / "item"))
+    create(root / "item")
+    assert lookup("item", str(root)) == (True, str(root / "item"))
+    assert lookup(str(cwd / "item"), str(root)) == (True, str(cwd / "item"))
+    assert lookup("absent", str(root)) == (False, "absent")
+    assert lookup(str(cwd / "absent")) == (False, str(cwd / "absent"))

@@ -64,8 +64,13 @@ def resolve_registry_row(workflow_id: str) -> dict:
 
 
 def lookup_row_for_cfg(cfg: dict) -> dict | None:
+    """Return the registry row for an in-memory ``cfg``, or None.
+
+    The registry is a file of the repository and not part of the wheel. A full
+    ``cfg`` does not need it: the row only adds the declared result location.
+    """
     basename = cfg.get("basename")
-    if not basename:
+    if not basename or not registry_path().is_file():
         return None
     for row in load_registry().get("workflows", []):
         if row.get("basename") == basename or row.get("id") == basename:

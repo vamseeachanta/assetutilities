@@ -2,8 +2,6 @@ from __future__ import annotations
 
 # Standard library imports
 import importlib.util
-
-# import logging
 import os
 import pkgutil
 import types
@@ -12,7 +10,7 @@ from datetime import datetime, timezone
 from html import escape
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Optional
 
 # Third party imports
 import yaml  # type: ignore[import-untyped]
@@ -26,6 +24,7 @@ from loguru import logger
 # Reader imports
 from assetutilities.common.data import ReadData
 from assetutilities.common.saveData import saveDataYaml
+from assetutilities.common.update_deep import update_deep_dictionary
 from assetutilities.common.utilities import (
     get_common_name_from_2_filenames,
     is_file_valid_func,
@@ -34,8 +33,6 @@ from assetutilities.common.visualization.visualization_templates_matplotlib impo
     VisualizationTemplates,
 )
 from assetutilities.modules.yml_utilities.ruamel_yaml import RuamelYAML
-
-# from assetutilities.engine import engine as aus_engine
 
 viz_templates = VisualizationTemplates()
 
@@ -62,7 +59,8 @@ def ymlInput(
 
 
 def update_deep(d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMapping[str, Any]:
-    return WorkingWithYAML().update_deep(d, u)
+    """Merge ``u`` into ``d``; see :func:`update_deep_dictionary`."""
+    return update_deep_dictionary(d, u)
 
 
 def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None) -> Any:
@@ -190,11 +188,6 @@ class WorkingWithYAML:
             if not os.path.isfile(file_name):
                 raise FileNotFoundError(f"File {file_name} does not exist.")
 
-        # file_name_dict = self.ymlInput(file_name)
-        # cleaned_yaml, ruamel_data_dict = ruamel_yaml_utilities.load_clean_yaml_file(file_name)
-        # safe_yaml = YAML(typ='safe')
-        # ruamel_data_dict = safe_yaml.load(cleaned_yaml)
-
         data = self.load_yml_with_utf_8_sig(file_name)
 
         for key in key_chain:
@@ -316,8 +309,6 @@ class WorkingWithYAML:
             try:
                 with open(updateYml, encoding="utf-8") as ymlfile:
                     cfgUpdateValues = yaml.safe_load(ymlfile)
-                #  Convert to logs
-                # logger.info(cfgUpdateValues)
                 cfg = update_deep(cfg, cfgUpdateValues)  # type: ignore[assignment]
             except Exception as e:
                 # Surface the cause; this handler previously discarded it
@@ -336,8 +327,6 @@ class WorkingWithYAML:
             with open(yaml_file_name, encoding="utf-8") as ymlfile:
                 yaml_content = ymlfile.read()
 
-                # Clean the YAML content
-                # cleaned_yaml = self.clean_yaml_file(yaml_content)
                 docs = yaml.safe_load_all(yaml_content)
                 if type(docs) is types.GeneratorType:
                     for doc in docs:
@@ -345,29 +334,18 @@ class WorkingWithYAML:
                             stream_dict = update_deep(stream_dict, doc)  # type: ignore[assignment]
         except yaml.YAMLError as e:
             logger.error(f"YAML parsing error: {e}")
-        except Exception:
+        except Exception as e:
             raise Exception(
                 "Stopping Program due to some inefficient data in the YAML file"
-            )
+            ) from e
 
         return stream_dict
 
     def update_deep(
         self, d: MutableMapping[str, Any], u: Mapping[str, Any]
     ) -> MutableMapping[str, Any]:
-        for k, v in u.items():
-            # this condition handles the problem
-            if not isinstance(d, Mapping):
-                # Start a fresh mapping: returning ``u`` itself would let a later
-                # merge write into the caller's update values.
-                d = {}
-            if isinstance(v, Mapping):
-                r = update_deep(d.get(k, {}), v)
-                d[k] = r
-            else:
-                d[k] = u[k]
-
-        return d
+        """Merge ``u`` into ``d``; see :func:`update_deep_dictionary`."""
+        return update_deep_dictionary(d, u)
 
     def load_yml_with_utf_8_sig(self, file_name: str) -> Any:
         with open(file_name, encoding="utf-8") as ymlfile:
