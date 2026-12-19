@@ -107,8 +107,14 @@ class TestKimNaturalFrequencyWithPressure:
     def test_internal_pressure_reduces_frequency(self):
         # Higher internal pressure reduces effective tension → lower natural frequency
         fn_low_p = kim_natural_frequency_with_pressure(0.5, 1_000.0, 2_000.0, 10.0, 5000.0, 500_000.0)
-        fn_high_p = kim_natural_frequency_with_pressure(0.5, 10_000.0, 2_000.0, 10.0, 5000.0, 500_000.0)
+        fn_high_p = kim_natural_frequency_with_pressure(0.5, 4_000.0, 2_000.0, 10.0, 5000.0, 500_000.0)
         assert fn_high_p < fn_low_p
+
+    def test_buckled_riser_is_refused(self):
+        # 1 + (2000 - 10000) psi * 10 in^2 / (5e5 lbf / pi^2) = -0.579; this was
+        # clamped and returned 0.0 Hz before #325
+        with pytest.raises(ValueError, match="buckled"):
+            kim_natural_frequency_with_pressure(0.5, 10_000.0, 2_000.0, 10.0, 5000.0, 500_000.0)
 
     def test_external_pressure_increases_frequency(self):
         # Higher external pressure increases effective tension → higher natural frequency

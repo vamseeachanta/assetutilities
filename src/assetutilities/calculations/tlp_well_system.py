@@ -14,6 +14,7 @@ References:
 import math
 from typing import List, Tuple
 
+from assetutilities.calculations import _checks
 from assetutilities.calculations.sn_curve import SNCurve, sn_cycles_to_failure
 
 
@@ -97,8 +98,9 @@ def wellhead_fatigue_accumulation(
 
     Args:
         stress_ranges: List of stress ranges for each bin [Pa or consistent units].
-        annual_cycles: Annual cycle count for each stress range bin.
-        service_years: Total service life [years].
+        annual_cycles: Annual cycle count for each stress range bin
+            [cycles/year], zero or more.
+        service_years: Total service life [years], zero or more.
         a_param: S-N curve intercept constant A (cycles at unit stress range).
         m_param: S-N curve slope exponent m.
 
@@ -109,7 +111,8 @@ def wellhead_fatigue_accumulation(
         ValueError: If stress_ranges and annual_cycles have different lengths,
             a stress range is not positive, or A or m is not positive
             (checked by :func:`assetutilities.calculations.sn_curve.sn_cycles_to_failure`).
-            Negative cycles or service years are not refused (issue #320).
+            A negative, NaN, infinite or missing annual cycle count or
+            service_years raises ValueError naming it (issue #320).
 
     Reference: derived here, the linear Palmgren-Miner sum with n_i = annual
     cycles * years and N_fi from the one-slope S-N curve of
@@ -121,6 +124,9 @@ def wellhead_fatigue_accumulation(
             "stress_ranges and annual_cycles must have the same length; "
             f"got {len(stress_ranges)} and {len(annual_cycles)}"
         )
+    _checks.require_non_negative("service_years", service_years)
+    for i, n_annual in enumerate(annual_cycles):
+        _checks.require_non_negative(f"annual_cycles[{i}]", n_annual)
     damage = 0.0
     for sigma, n_annual in zip(stress_ranges, annual_cycles):
         n_total = n_annual * service_years

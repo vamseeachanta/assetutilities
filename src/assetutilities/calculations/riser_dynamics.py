@@ -15,6 +15,8 @@ def _is_positive_finite(value: object) -> bool:
         and value > 0.0
     )
 
+from assetutilities.calculations import _checks
+
 
 def tow_out_catenary_tension(
     submerged_weight: float,
@@ -195,14 +197,23 @@ def vandiver_added_mass_coefficient(
     extensibility but do not change the result for circular sections.
 
     Args:
-        shape: Cross-section shape; currently only "circular" is supported,
-            but other values are not refused and also return 1.0 (issue #322).
-        kc_number: Keulegan-Carpenter number, dimensionless (optional,
-            included for future use; ignored).
+        shape: Cross-section shape; only "circular" is supported, and any
+            other value raises ValueError (issue #322).
+        kc_number: Keulegan-Carpenter number, dimensionless (optional; does
+            not change the result). When given it must be zero or positive
+            and finite.
 
     Returns:
         Added mass coefficient Ca = 1.0 (dimensionless) for circular cylinders.
+
+    Raises:
+        ValueError: If shape is not "circular", or kc_number is negative,
+            NaN or infinite (issue #322); the message names the argument.
     """
+    if shape != "circular":
+        raise ValueError(f'shape must be "circular" (the only section supported), got {shape!r}')
+    if kc_number is not None:
+        _checks.require_non_negative("kc_number", kc_number)
     return 1.0
 
 
@@ -218,18 +229,17 @@ def smith_residual_collapse_factor(ovality: float, k: float = 2.0) -> float:
         ovality: Normalised pipe ovality (D_max - D_min) / D_nominal (dimensionless,
             must be >= 0).
         k: Empirical reduction coefficient, dimensionless (default 2.0 per
-            Smith 1981). A negative k is not refused and gives eta_r above 1
-            (issue #323).
+            Smith 1981). Zero or positive and finite (issue #323).
 
     Returns:
         Residual collapse pressure factor eta_r in [0, 1], dimensionless.
 
     Raises:
-        ValueError: If ovality is negative. A NaN ovality is not refused and
-            returns 0.0 (issue #319).
+        ValueError: If ovality or k is negative, NaN, infinite or missing
+            (issues #319, #323); the message names the argument.
     """
-    if ovality < 0.0:
-        raise ValueError("ovality must be non-negative")
+    _checks.require_non_negative("ovality", ovality)
+    _checks.require_non_negative("k", k)
     return max(0.0, 1.0 - k * ovality)
 
 

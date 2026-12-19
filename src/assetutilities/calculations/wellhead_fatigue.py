@@ -16,6 +16,7 @@ All stress values in psi, forces in lbf, stiffness in consistent units.
 
 import math
 
+from assetutilities.calculations import _checks
 from assetutilities.calculations import sn_curve as _sn_curve
 
 # Seconds in a year (365.25 days)
@@ -67,16 +68,14 @@ def fatigue_life_years(
         Fatigue life in years.
 
     Raises:
-        ValueError: If cycles_per_year is not positive. A negative ``n_f`` is
-            not refused and gives a negative life (issue #320).
+        ValueError: If n_f or cycles_per_year is not positive and finite, or
+            is missing (issue #320); the message names the argument.
 
     Reference: derived here, life = N_f / (cycles per year); cycles / (cycles/year)
     = years.
     """
-    if cycles_per_year <= 0.0:
-        raise ValueError(
-            f"cycles_per_year must be positive, got {cycles_per_year}"
-        )
+    _checks.require_positive("n_f", n_f)
+    _checks.require_positive("cycles_per_year", cycles_per_year)
     return n_f / cycles_per_year
 
 
@@ -89,21 +88,22 @@ def annual_fatigue_damage(
     D = n_applied / N_f
 
     Args:
-        n_applied: Number of cycles applied in the period.
+        n_applied: Number of cycles applied in the period, zero or more.
         n_f: Cycles to failure at the corresponding stress range, cycles.
 
     Returns:
         Damage fraction, dimensionless (D = 1.0 at failure).
 
     Raises:
-        ValueError: If n_f is not positive. A negative ``n_applied`` is not
-            refused and gives a negative damage (issue #320).
+        ValueError: If n_applied is negative, or n_f is not positive, or
+            either is NaN, infinite or missing (issue #320); the message names
+            the argument.
 
     Reference: derived here, the single-block Palmgren-Miner ratio
     D = n_applied / N_f (cycles / cycles).
     """
-    if n_f <= 0.0:
-        raise ValueError(f"n_f must be positive, got {n_f}")
+    _checks.require_non_negative("n_applied", n_applied)
+    _checks.require_positive("n_f", n_f)
     return n_applied / n_f
 
 
@@ -122,14 +122,17 @@ def accumulate_fatigue_damage(
         Total accumulated damage fraction, dimensionless.
 
     Raises:
-        ValueError: If an n_f is not positive. A negative n_applied is not
-            refused and cancels damage from other blocks (issue #320).
+        ValueError: If a block's n_applied is negative or its n_f is not
+            positive, or either is NaN, infinite or missing (issue #320); the
+            message names the block, for example ``blocks[1] n_applied``.
 
     Reference: derived here, the linear Palmgren-Miner sum
     D = sum(n_i / N_fi), each term from :func:`annual_fatigue_damage`.
     """
     total = 0.0
-    for n_applied, n_f in blocks:
+    for i, (n_applied, n_f) in enumerate(blocks):
+        _checks.require_non_negative(f"blocks[{i}] n_applied", n_applied)
+        _checks.require_positive(f"blocks[{i}] n_f", n_f)
         total += annual_fatigue_damage(n_applied, n_f)
     return total
 
@@ -170,17 +173,22 @@ def viv_wellhead_fatigue_damage(
 
     Args:
         viv_stress_range_psi: VIV-induced stress range at wellhead in psi.
-        viv_frequency_hz: VIV frequency in Hz.
+        viv_frequency_hz: VIV frequency in Hz, zero or more.
         exposure_years: Duration of VIV exposure in years (one year is
-            365.25 days of 86400 s).
+            365.25 days of 86400 s), zero or more.
         A: S-N curve intercept, in psi raised to the power m, times cycles.
         m: S-N curve slope exponent (dimensionless).
 
     Returns:
         Accumulated fatigue damage fraction from VIV loading, dimensionless.
-        A negative frequency or exposure is not refused and gives a negative
-        damage (issue #320).
+
+    Raises:
+        ValueError: If viv_frequency_hz or exposure_years is negative, NaN,
+            infinite or missing (issue #320), or, when cycles are applied,
+            the stress range, A or m is not positive and finite.
     """
+    _checks.require_non_negative("viv_frequency_hz", viv_frequency_hz)
+    _checks.require_non_negative("exposure_years", exposure_years)
     n_applied = viv_frequency_hz * exposure_years * _SECONDS_PER_YEAR
     if n_applied == 0.0:
         return 0.0
@@ -232,18 +240,18 @@ def britton_fatigue_life_multiplier(
         reduced_stiffness: Improved (lower) flex joint stiffness, in the same
             unit as ``baseline_stiffness`` (for example kip·ft/deg). Must be
             positive.
-        m: S-N curve slope exponent (dimensionless).
+        m: S-N curve slope exponent (dimensionless), positive and finite.
 
     Returns:
         Fatigue life multiplier, dimensionless (> 1 when reduced_stiffness <
         baseline_stiffness).
 
     Raises:
-        ValueError: If reduced_stiffness is not positive. A zero or negative
-            baseline_stiffness is not refused (issue #327).
+        ValueError: If baseline_stiffness, reduced_stiffness or m is not
+            positive and finite, or is missing (issue #327); the message names
+            the argument.
     """
-    if reduced_stiffness <= 0.0:
-        raise ValueError(
-            f"reduced_stiffness must be positive, got {reduced_stiffness}"
-        )
+    _checks.require_positive("baseline_stiffness", baseline_stiffness)
+    _checks.require_positive("reduced_stiffness", reduced_stiffness)
+    _checks.require_positive("m", m)
     return (baseline_stiffness / reduced_stiffness) ** m

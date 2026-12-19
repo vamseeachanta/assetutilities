@@ -21,6 +21,8 @@ All forces in lbf, pressures in psi, lengths in ft unless noted.
 
 import math
 
+from assetutilities.calculations import _checks
+
 # Default Strouhal number for smooth cylinders in turbulent flow
 _DEFAULT_STROUHAL: float = 0.2
 
@@ -108,20 +110,38 @@ def kim_natural_frequency_with_pressure(
     zero so the result is 0.0 Hz (issue #325).
 
     Args:
-        fn_vacuum_hz: Natural frequency in vacuum (no pressure) in Hz.
-        internal_pressure_psi: Internal bore pressure in psi.
-        external_pressure_psi: External hydrostatic pressure in psi.
+        fn_vacuum_hz: Natural frequency in vacuum (no pressure) in Hz,
+            positive.
+        internal_pressure_psi: Internal bore pressure in psi, zero or more.
+        external_pressure_psi: External hydrostatic pressure in psi, zero or
+            more.
         pipe_cross_section_in2: Pipe cross-sectional bore area, in²
-            (square inches, inch²).
-        riser_length_ft: Riser suspended length in feet.
-        riser_weight_lbf: Total riser weight in lbf (used as modal mass proxy).
+            (square inches, inch²), zero or more.
+        riser_length_ft: Riser suspended length in feet, positive. Only
+            checked; the expression does not use it (issue #325).
+        riser_weight_lbf: Total riser weight in lbf (used as modal mass
+            proxy), positive.
 
     Returns:
-        Natural frequency in Hz after pressure correction.
+        Natural frequency in Hz after pressure correction. Exactly 0.0 when
+        the net pressure force just cancels W / pi^2.
+
+    Raises:
+        ValueError: If an input is missing, NaN, infinite or outside the
+            range above, naming it; or if the net internal pressure makes
+            1 + delta_T / (W / pi^2) negative, which means the riser has
+            buckled under the effective compression (issue #325).
 
     Reference: attributed to Kim et al. (1975) in the module header; the
     normalisation by W / pi^2 has not been checked against that paper.
     """
+    _checks.require_positive("fn_vacuum_hz", fn_vacuum_hz)
+    _checks.require_non_negative("internal_pressure_psi", internal_pressure_psi)
+    _checks.require_non_negative("external_pressure_psi", external_pressure_psi)
+    _checks.require_non_negative("pipe_cross_section_in2", pipe_cross_section_in2)
+    _checks.require_positive("riser_length_ft", riser_length_ft)
+    _checks.require_positive("riser_weight_lbf", riser_weight_lbf)
+
     # Net pressure change on pipe cross-section (lbf/in^2 * in^2 = lbf)
     # External pressure increases effective tension; internal reduces it.
     delta_pressure_psi = external_pressure_psi - internal_pressure_psi
@@ -129,18 +149,18 @@ def kim_natural_frequency_with_pressure(
     # pipe_cross_section already in in^2)
     delta_tension_lbf = delta_pressure_psi * pipe_cross_section_in2
 
-    # Beam-column approximation: reference axial load = weight over pi^2 * length
-    if riser_weight_lbf == 0.0 or riser_length_ft == 0.0:
-        return fn_vacuum_hz
-
     # Normalised stiffness change parameter
     reference_axial = riser_weight_lbf / (math.pi ** 2)
     ratio = delta_tension_lbf / reference_axial
 
-    # Guard against negative radicand (should not occur for physical inputs)
     radicand = 1.0 + ratio
-    if radicand <= 0.0:
-        radicand = 0.0
+    if radicand < 0.0:
+        raise ValueError(
+            "internal_pressure_psi exceeds external_pressure_psi by so much that "
+            f"1 + delta_T / (W / pi^2) = {radicand:.6g} is negative: the riser has "
+            "buckled under the effective compression and has no real natural "
+            "frequency (issue #325)"
+        )
 
     return fn_vacuum_hz * math.sqrt(radicand)
 
@@ -193,13 +213,20 @@ def jacobsen_suppression_damage_ratio(
 
     Args:
         unsuppressed_damage: Baseline accumulated fatigue damage without
-            suppression, a dimensionless Miner sum.
-        suppression_effectiveness: Fractional reduction in damage (0 to 1),
-            dimensionless. Values outside [0, 1] are not refused (issue #324).
+            suppression, a dimensionless Miner sum, zero or more.
+        suppression_effectiveness: Fractional reduction in damage, a
+            dimensionless fraction in [0, 1].
 
     Returns:
         Residual fatigue damage after suppression, a dimensionless Miner sum.
+
+    Raises:
+        ValueError: If unsuppressed_damage is negative or suppression_effectiveness
+            is outside [0, 1], or either is NaN, infinite or missing
+            (issue #324); the message names the argument.
     """
+    _checks.require_non_negative("unsuppressed_damage", unsuppressed_damage)
+    _checks.require_in_range("suppression_effectiveness", suppression_effectiveness, 0.0, 1.0)
     return unsuppressed_damage * (1.0 - suppression_effectiveness)
 
 

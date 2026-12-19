@@ -19,6 +19,7 @@ the former ``PipeGrade`` enum is deprecated and will be removed in 0.3.0.
 """
 
 import math
+import numbers
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -59,6 +60,25 @@ def _resolve_yield_strength_psi(
     return yp
 
 
+def _require_positive_in(name: str, value: Any, where: str) -> float:
+    """Return ``value`` when it is a positive finite number, else raise naming it."""
+    if (value is None or isinstance(value, bool) or not isinstance(value, numbers.Real)
+            or not math.isfinite(value) or value <= 0.0):
+        raise ValueError(f"{where}: {name} must be a positive finite number, got {value!r}")
+    return float(value)
+
+
+def _require_geometry(od_in: Any, wall_thickness_in: Any, where: str) -> None:
+    """Refuse a non-positive or non-finite OD or wall, and a wall of OD/2 or more (#330)."""
+    od = _require_positive_in("od_in", od_in, where)
+    wall = _require_positive_in("wall_thickness_in", wall_thickness_in, where)
+    if not wall < od / 2.0:
+        raise ValueError(
+            f"{where}: wall_thickness_in must be less than od_in / 2 = {od / 2.0!r}, "
+            f"got {wall_thickness_in!r} (the inside diameter would be zero or negative)"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Pipe geometry dataclass
 # ---------------------------------------------------------------------------
@@ -71,6 +91,10 @@ class CasingPipeProperties:
     an optional label; for back-compat, a grade object exposing
     ``yield_strength_psi`` is used when no explicit value is given (the
     deprecated built-in ``PipeGrade`` warns).
+
+    Construction raises ValueError, naming the field, for an OD or wall that
+    is missing, not positive or not finite, and for a wall of OD/2 or more
+    (issue #330).
     """
 
     od_in: float
@@ -86,6 +110,7 @@ class CasingPipeProperties:
     """Specified minimum yield strength, psi (caller-supplied)."""
 
     def __post_init__(self) -> None:
+        _require_geometry(self.od_in, self.wall_thickness_in, "CasingPipeProperties")
         self.yield_strength_psi = _resolve_yield_strength_psi(
             # warn -> resolve -> __post_init__ -> __init__ -> user code
             self.grade, self.yield_strength_psi, "CasingPipeProperties", stacklevel=5
@@ -336,12 +361,19 @@ def wall_thickness_for_design_pressure(
             caller's materials table.
 
     Returns:
-        Required wall thickness in inches (psi * in / psi). A negative OD or
-        pressure is not refused and gives a negative thickness (issue #330).
+        Required wall thickness in inches (psi * in / psi).
+
+    Raises:
+        ValueError: If od_in or design_pressure_psi is not a positive finite
+            number (issue #330), naming it, or the yield strength is invalid.
 
     Reference: derived here by solving the Barlow burst rating of
     :func:`burst_pressure_rating`, P = 0.875 * 2 * Yp * t / OD, for t.
     """
+    _require_positive_in("od_in", od_in, "wall_thickness_for_design_pressure")
+    _require_positive_in(
+        "design_pressure_psi", design_pressure_psi, "wall_thickness_for_design_pressure"
+    )
     yp = _resolve_yield_strength_psi(
         grade, yield_strength_psi, "wall_thickness_for_design_pressure", stacklevel=4
     )

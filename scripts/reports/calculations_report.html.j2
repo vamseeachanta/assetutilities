@@ -59,7 +59,7 @@ td,th{padding:10px;text-align:left;border-bottom:1px solid var(--hairline)}
 <p>The lifecycle-cost workflow is covered in full from timed cash inputs through present cost to annual equivalent cost. It is selected because its documented interfaces, numerical tests and public reference examples permit a readable arithmetic check without material coefficients or licensed design tables.</p>
 <h3>2.1 Not covered</h3>
 <p>The remaining areas are identified without extending the worked-example conclusion to their results.</p>
-<p>Riser vibration, array interference, riser dynamics, drilling-riser tension and integrity, wellhead fatigue, steel catenary riser fatigue, tension-leg platform geometry, pipeline resistance and casing ratings are not evaluated here. The polynomial evaluator is a placeholder that returns no numerical value. The source and test inventory is provided in <a href="#s9-2">Section 9.2</a>.</p>
+<p>Riser vibration, array interference, riser dynamics, drilling-riser tension and integrity, wellhead fatigue, steel catenary riser fatigue, tension-leg platform geometry, pipeline resistance and casing ratings are not evaluated here. The empty polynomial evaluator stub was removed (issue 331). The source and test inventory is provided in <a href="#s9-2">Section 9.2</a>.</p>
 <p>Within lifecycle costing, levelized output cost, event-based maintenance, transport, downtime and installed-cost summation are additional callable utilities. Their input contracts are listed in <a href="#s10-contract">Appendix 10.2</a>; their use in an asset forecast is outside the selected discounting example.</p>
 </section>
 <section id="s3">
@@ -138,11 +138,9 @@ td,th{padding:10px;text-align:left;border-bottom:1px solid var(--hairline)}
 <li>Restrict this example to deterministic, annually dated cost arithmetic.
 <ul><li>Supply a complete cost register, a stated currency and price date, consistent escalation and discounting, and comparable service before selecting an asset alternative. This follows the study-basis and discounting treatment in <a href="#ref-nist">Reference 1</a>, chapters 2 and 3.</li></ul></li>
 <li>Check input domains before using the cost utilities.
-<ul><li>The annual-cost function divides by zero for a zero discount rate or zero duration. Levelized cost divides by zero for zero discounted output and does not reject unequal stream lengths. Event-based maintenance divides by the supplied mean time between failures. Add explicit domain handling and tests before exposing these inputs to an unattended decision tool.</li></ul></li>
+<ul><li>The annual-cost function divides by zero for a zero discount rate or zero duration. Levelized cost divides by zero for zero discounted output and does not reject unequal stream lengths. Event-based maintenance refuses a zero, negative or non-finite mean time between failures (issue 328). Add explicit domain handling and tests before exposing these inputs to an unattended decision tool.</li></ul></li>
 <li>Resolve the structural calculation basis before design use.
 <ul><li>The buckle-arrest expression is dimensionally inconsistent with its stated output unit; the natural-frequency expression was corrected and the cross-flow response routine withdrawn in issues 317 and 318. Casing collapse includes approximate regime selection. These routines require dimensional correction, edition-specific source checking and reference cases before their outputs are used as design evidence. Source locations are given in <a href="#s9-2">Section 9.2</a>.</li></ul></li>
-<li>Complete the public interface where numerical behavior is absent.
-<ul><li>The polynomial evaluator requires a defined coefficient order, units, input domain and value assertions before a polynomial result is reported.</li></ul></li>
 </ul>
 </section>
 <section id="s9">

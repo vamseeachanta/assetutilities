@@ -3,6 +3,8 @@
 
 import math
 
+from assetutilities.calculations import _checks
+
 
 def equivalent_diameter(n: int, diameter: float) -> float:
     """Compute the equivalent hydrodynamic diameter for a bundle of n risers.
@@ -79,11 +81,10 @@ def hydrodynamic_shadow_factor(spacing_ratio: float) -> float:
         Shadow factor, dimensionless (0 <= factor <= 1.0; 0 for s/D <= 1).
 
     Raises:
-        ValueError: If spacing_ratio is not positive. A NaN is not refused and
-            returns 1.0 (issue #319).
+        ValueError: If spacing_ratio is not positive and finite, or is
+            missing; NaN is refused (issue #319).
     """
-    if spacing_ratio <= 0.0:
-        raise ValueError("spacing_ratio must be positive")
+    _checks.require_positive("spacing_ratio", spacing_ratio)
     ALPHA = 0.55
     factor = 1.0 - math.exp(-ALPHA * (spacing_ratio - 1.0))
     return max(0.0, min(1.0, factor))
@@ -103,21 +104,21 @@ def check_minimum_spacing(
         centre_to_centre: Measured spacing between riser centrelines (m).
         diameter: Riser outer diameter (m).
         min_multiplier: Required minimum spacing as a multiple of D, a
-            dimensionless ratio (default 3.0). A negative value is not refused
+            dimensionless ratio (default 3.0). Positive and finite
             (issue #323).
 
     Returns:
         True if the spacing exceeds the minimum requirement, False otherwise.
 
     Raises:
-        ValueError: If diameter or centre_to_centre are not positive.
+        ValueError: If diameter, centre_to_centre or min_multiplier is not
+            positive and finite (issue #323); the message names the argument.
 
     Reference: BP Riser Array Design Guidelines v2 for the 3D default, as
     named above; the guideline is not public and was not opened here.
     """
-    if diameter <= 0.0:
-        raise ValueError("diameter must be positive")
-    if centre_to_centre <= 0.0:
-        raise ValueError("centre_to_centre must be positive")
+    _checks.require_positive("diameter", diameter)
+    _checks.require_positive("centre_to_centre", centre_to_centre)
+    _checks.require_positive("min_multiplier", min_multiplier)
     minimum_spacing = min_multiplier * diameter
     return centre_to_centre > minimum_spacing

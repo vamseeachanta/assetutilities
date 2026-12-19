@@ -20,6 +20,8 @@ values raise ValueError.
 """
 import math
 
+from assetutilities.calculations import _checks
+
 
 # ---------------------------------------------------------------------------
 # Material strengths are caller inputs (issue #225).
@@ -110,8 +112,7 @@ def pressure_containment_check(
     A value <= 1.0 passes this screening check only; see the module docstring.
 
     Args:
-        P_li: Local incidental pressure [Pa]. A negative or NaN value is not
-            refused and gives a negative (passing) or NaN utilization
+        P_li: Local incidental pressure [Pa], zero or more and finite
             (issue #329).
         D: Outer diameter [m].
         t: Wall thickness [m].
@@ -132,6 +133,7 @@ def pressure_containment_check(
     check; the default factors have not been checked against that standard
     (issue #192).
     """
+    _checks.require_non_negative("P_li", P_li)
     _require_positive(gamma_m=gamma_m, gamma_SCPC=gamma_SCPC)
     P_b = burst_pressure_capacity(D=D, t=t, f_y=f_y, f_u=f_u,
                                   alpha_U=alpha_U, alpha_fab=alpha_fab)
