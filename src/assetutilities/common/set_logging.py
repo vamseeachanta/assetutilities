@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 import inspect
+
+# Standard logging: kept on purpose. set_logging configures the root handlers
+# for code that still logs through the standard module, and its
+# InterceptHandler and PropagateHandler bridge records between the two.
 import logging
 import os
 import sys
