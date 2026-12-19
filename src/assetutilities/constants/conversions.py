@@ -13,32 +13,94 @@ _MPA_PER_PSI = 1.0 / _PSI_PER_MPA
 
 
 def psi_to_mpa(psi: float) -> float:
-    """Convert pounds per square inch to megapascals."""
+    """Convert pounds per square inch to megapascals.
+
+    Args:
+        psi: Pressure in psi.
+
+    Returns:
+        Pressure in MPa.
+
+    Reference: NIST SP 811 (named in the section header above):
+    1 psi = 6894.757293 Pa, from 1 lbf = 4.4482216152605 N and 1 in = 0.0254 m.
+    The factor used here, 145.0377438 psi per MPa, is 4.2e-8 high (issue #332).
+    """
     return psi * _MPA_PER_PSI
 
 
 def mpa_to_psi(mpa: float) -> float:
-    """Convert megapascals to pounds per square inch."""
+    """Convert megapascals to pounds per square inch.
+
+    Args:
+        mpa: Pressure in MPa.
+
+    Returns:
+        Pressure in psi.
+
+    Reference: NIST SP 811 (named in the section header above):
+    1 psi = 6894.757293 Pa, from 1 lbf = 4.4482216152605 N and 1 in = 0.0254 m.
+    The factor used here, 145.0377438 psi per MPa, is 4.2e-8 high (issue #332).
+    """
     return mpa * _PSI_PER_MPA
 
 
 def bar_to_mpa(bar: float) -> float:
-    """Convert bar to megapascals. 1 bar = 0.1 MPa (exact)."""
+    """Convert bar to megapascals. 1 bar = 0.1 MPa (exact).
+
+    Args:
+        bar: Pressure in bar.
+
+    Returns:
+        Pressure in MPa.
+
+    Reference: 1 bar = 1e5 Pa = 0.1 MPa (exact, SI definition of the bar).
+    """
     return bar * 0.1
 
 
 def mpa_to_bar(mpa: float) -> float:
-    """Convert megapascals to bar. 1 MPa = 10 bar (exact)."""
+    """Convert megapascals to bar. 1 MPa = 10 bar (exact).
+
+    Args:
+        mpa: Pressure in MPa.
+
+    Returns:
+        Pressure in bar.
+
+    Reference: 1 bar = 1e5 Pa = 0.1 MPa (exact, SI definition of the bar).
+    """
     return mpa * 10.0
 
 
 def kpa_to_psi(kpa: float) -> float:
-    """Convert kilopascals to pounds per square inch."""
+    """Convert kilopascals to pounds per square inch.
+
+    Args:
+        kpa: Pressure in kPa.
+
+    Returns:
+        Pressure in psi.
+
+    Reference: NIST SP 811 (named in the section header above):
+    1 psi = 6894.757293 Pa, from 1 lbf = 4.4482216152605 N and 1 in = 0.0254 m.
+    The factor used here, 145.0377438 psi per MPa, is 4.2e-8 high (issue #332).
+    """
     return mpa_to_psi(kpa / 1000.0)
 
 
 def psi_to_kpa(psi: float) -> float:
-    """Convert pounds per square inch to kilopascals."""
+    """Convert pounds per square inch to kilopascals.
+
+    Args:
+        psi: Pressure in psi.
+
+    Returns:
+        Pressure in kPa.
+
+    Reference: NIST SP 811 (named in the section header above):
+    1 psi = 6894.757293 Pa, from 1 lbf = 4.4482216152605 N and 1 in = 0.0254 m.
+    The factor used here, 145.0377438 psi per MPa, is 4.2e-8 high (issue #332).
+    """
     return psi_to_mpa(psi) * 1000.0
 
 
@@ -55,22 +117,60 @@ _INCH_PER_MM = 1.0 / _MM_PER_INCH
 
 
 def ft_to_m(ft: float) -> float:
-    """Convert feet to metres."""
+    """Convert feet to metres.
+
+    Args:
+        ft: Length in ft.
+
+    Returns:
+        Length in m.
+
+    Reference: 1 international foot = 0.3048 m (exact), ISO 31-1 as named in the
+    section header above.
+    """
     return ft * _M_PER_FT
 
 
 def m_to_ft(m: float) -> float:
-    """Convert metres to feet."""
+    """Convert metres to feet.
+
+    Args:
+        m: Length in m.
+
+    Returns:
+        Length in ft.
+
+    Reference: 1 international foot = 0.3048 m (exact), ISO 31-1 as named in the
+    section header above.
+    """
     return m * _FT_PER_M
 
 
 def inch_to_mm(inch: float) -> float:
-    """Convert inches to millimetres."""
+    """Convert inches to millimetres.
+
+    Args:
+        inch: Length in inches.
+
+    Returns:
+        Length in mm.
+
+    Reference: 1 inch = 25.4 mm (exact), the international inch.
+    """
     return inch * _MM_PER_INCH
 
 
 def mm_to_inch(mm: float) -> float:
-    """Convert millimetres to inches."""
+    """Convert millimetres to inches.
+
+    Args:
+        mm: Length in mm.
+
+    Returns:
+        Length in inches.
+
+    Reference: 1 inch = 25.4 mm (exact), the international inch.
+    """
     return mm * _INCH_PER_MM
 
 
@@ -86,32 +186,90 @@ _KN_PER_KIP = _N_PER_LBF   # 1 kip = 1000 lbf; 1 kip/kN = 4.4482... kN/kip
 
 
 def n_to_kn(n: float) -> float:
-    """Convert newtons to kilonewtons."""
+    """Convert newtons to kilonewtons.
+
+    Args:
+        n: Force in N.
+
+    Returns:
+        Force in kN.
+
+    Reference: SI prefix k = 1000 (exact).
+    """
     return n / 1000.0
 
 
 def kn_to_n(kn: float) -> float:
-    """Convert kilonewtons to newtons."""
+    """Convert kilonewtons to newtons.
+
+    Args:
+        kn: Force in kN.
+
+    Returns:
+        Force in N.
+
+    Reference: SI prefix k = 1000 (exact).
+    """
     return kn * 1000.0
 
 
 def n_to_lbf(n: float) -> float:
-    """Convert newtons to pound-force."""
+    """Convert newtons to pound-force.
+
+    Args:
+        n: Force in N.
+
+    Returns:
+        Force in lbf.
+
+    Reference: 1 lbf = 4.4482216152605 N (exact), NIST as named in the section
+    header above.
+    """
     return n * _LBF_PER_N
 
 
 def lbf_to_n(lbf: float) -> float:
-    """Convert pound-force to newtons."""
+    """Convert pound-force to newtons.
+
+    Args:
+        lbf: Force in lbf.
+
+    Returns:
+        Force in N.
+
+    Reference: 1 lbf = 4.4482216152605 N (exact), NIST as named in the section
+    header above.
+    """
     return lbf * _N_PER_LBF
 
 
 def kn_to_kip(kn: float) -> float:
-    """Convert kilonewtons to kips (1 kip = 1000 lbf = 4.44822 kN)."""
+    """Convert kilonewtons to kips (1 kip = 1000 lbf = 4.44822 kN).
+
+    Args:
+        kn: Force in kN.
+
+    Returns:
+        Force in kips.
+
+    Reference: 1 lbf = 4.4482216152605 N (exact), NIST as named in the section
+    header above. 1 kip = 1000 lbf.
+    """
     return kn / _KN_PER_KIP
 
 
 def kip_to_kn(kip: float) -> float:
-    """Convert kips to kilonewtons."""
+    """Convert kips to kilonewtons.
+
+    Args:
+        kip: Force in kips.
+
+    Returns:
+        Force in kN.
+
+    Reference: 1 lbf = 4.4482216152605 N (exact), NIST as named in the section
+    header above. 1 kip = 1000 lbf.
+    """
     return kip * _KN_PER_KIP
 
 
@@ -128,32 +286,90 @@ _KG_PER_SHORT_TON = 2000.0 * _KG_PER_LB  # 907.18474 kg
 
 
 def kg_to_lb(kg: float) -> float:
-    """Convert kilograms to pounds."""
+    """Convert kilograms to pounds.
+
+    Args:
+        kg: Mass in kg.
+
+    Returns:
+        Mass in lb.
+
+    Reference: 1 lb = 0.45359237 kg (exact), NIST as named in the section header
+    above.
+    """
     return kg * _LB_PER_KG
 
 
 def lb_to_kg(lb: float) -> float:
-    """Convert pounds to kilograms."""
+    """Convert pounds to kilograms.
+
+    Args:
+        lb: Mass in lb.
+
+    Returns:
+        Mass in kg.
+
+    Reference: 1 lb = 0.45359237 kg (exact), NIST as named in the section header
+    above.
+    """
     return lb * _KG_PER_LB
 
 
 def kg_to_tonne(kg: float) -> float:
-    """Convert kilograms to metric tonnes."""
+    """Convert kilograms to metric tonnes.
+
+    Args:
+        kg: Mass in kg.
+
+    Returns:
+        Mass in tonnes.
+
+    Reference: 1 tonne = 1000 kg (exact).
+    """
     return kg / 1000.0
 
 
 def tonne_to_kg(tonne: float) -> float:
-    """Convert metric tonnes to kilograms."""
+    """Convert metric tonnes to kilograms.
+
+    Args:
+        tonne: Mass in tonnes.
+
+    Returns:
+        Mass in kg.
+
+    Reference: 1 tonne = 1000 kg (exact).
+    """
     return tonne * 1000.0
 
 
 def tonne_to_short_ton(tonne: float) -> float:
-    """Convert metric tonnes to short tons (US tons)."""
+    """Convert metric tonnes to short tons (US tons).
+
+    Args:
+        tonne: Mass in tonnes.
+
+    Returns:
+        Mass in short tons (2000 lb each).
+
+    Reference: 1 short ton = 2000 lb = 907.18474 kg (exact), from 1 lb = 0.45359237 kg
+    (NIST, as named in the section header above).
+    """
     return tonne_to_kg(tonne) / _KG_PER_SHORT_TON
 
 
 def short_ton_to_tonne(short_ton: float) -> float:
-    """Convert short tons (US tons) to metric tonnes."""
+    """Convert short tons (US tons) to metric tonnes.
+
+    Args:
+        short_ton: Mass in short tons (2000 lb each).
+
+    Returns:
+        Mass in tonnes.
+
+    Reference: 1 short ton = 2000 lb = 907.18474 kg (exact), from 1 lb = 0.45359237 kg
+    (NIST, as named in the section header above).
+    """
     return short_ton * _KG_PER_SHORT_TON / 1000.0
 
 
@@ -163,22 +379,62 @@ def short_ton_to_tonne(short_ton: float) -> float:
 # ---------------------------------------------------------------------------
 
 def celsius_to_fahrenheit(celsius: float) -> float:
-    """Convert degrees Celsius to Fahrenheit."""
+    """Convert degrees Celsius to Fahrenheit.
+
+    Args:
+        celsius: Temperature in degrees Celsius.
+
+    Returns:
+        Temperature in degrees Fahrenheit.
+
+    Reference: T(°F) = T(°C) * 9/5 + 32, as stated in the section header above
+    (definition of the Fahrenheit scale).
+    """
     return celsius * 9.0 / 5.0 + 32.0
 
 
 def fahrenheit_to_celsius(fahrenheit: float) -> float:
-    """Convert degrees Fahrenheit to Celsius."""
+    """Convert degrees Fahrenheit to Celsius.
+
+    Args:
+        fahrenheit: Temperature in degrees Fahrenheit.
+
+    Returns:
+        Temperature in degrees Celsius.
+
+    Reference: T(°F) = T(°C) * 9/5 + 32, as stated in the section header above
+    (definition of the Fahrenheit scale).
+    """
     return (fahrenheit - 32.0) * 5.0 / 9.0
 
 
 def celsius_to_kelvin(celsius: float) -> float:
-    """Convert degrees Celsius to Kelvin."""
+    """Convert degrees Celsius to Kelvin.
+
+    Args:
+        celsius: Temperature in degrees Celsius.
+
+    Returns:
+        Temperature in K (kelvin).
+
+    Reference: T(K) = T(°C) + 273.15, as stated in the section header above
+    (definition of the Celsius scale).
+    """
     return celsius + 273.15
 
 
 def kelvin_to_celsius(kelvin: float) -> float:
-    """Convert Kelvin to degrees Celsius."""
+    """Convert Kelvin to degrees Celsius.
+
+    Args:
+        kelvin: Temperature in K (kelvin).
+
+    Returns:
+        Temperature in degrees Celsius.
+
+    Reference: T(K) = T(°C) + 273.15, as stated in the section header above
+    (definition of the Celsius scale).
+    """
     return kelvin - 273.15
 
 
@@ -190,7 +446,16 @@ def depth_to_pressure_kpa(depth_m: float) -> float:
     """Return gauge hydrostatic pressure (kPa) at given seawater depth.
 
     Uses standard seawater density (1025 kg/m³) and g = 9.81 m/s².
-    Result is gauge pressure (zero at surface).
+    Result is gauge pressure (zero at surface): kg/m³ * m/s² * m = Pa,
+    divided by 1000 for kPa.
+
+    Args:
+        depth_m: Water depth below the surface in m. A negative depth is not
+            refused and gives a negative pressure (issue #333).
+
+    Returns:
+        Gauge hydrostatic pressure in kPa.
+
     Reference: DNV-RP-C205 Section 3.
     """
     return RHO_SEAWATER * G * depth_m / 1000.0
