@@ -21,12 +21,10 @@ try:
 except ImportError:
     XLWINGS_AVAILABLE = False
 
-from assetutilities.calculations.polynomial import Polynomial
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
 
 rfe = ReadFromExcel()
-_polynomial = Polynomial()
 
 
 class ExcelUtilities:

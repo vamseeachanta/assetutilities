@@ -25,15 +25,15 @@ class TestCasingPipeCalculations:
         result = burst_pressure_rating(sample_pipe)
         assert result == pytest.approx(6865.4545, rel=1e-4)
 
-    def test_burst_pressure_rating_zero_thickness_returns_zero(self):
-        pipe = CasingPipeProperties(od_in=9.625, wall_thickness_in=0.0, yield_strength_psi=YP_N80)
-        result = burst_pressure_rating(pipe)
-        assert result == 0.0
+    def test_zero_thickness_is_refused(self):
+        # a zero wall gave a burst rating of 0.0 before #330
+        with pytest.raises(ValueError, match="wall_thickness_in must be a positive"):
+            CasingPipeProperties(od_in=9.625, wall_thickness_in=0.0, yield_strength_psi=YP_N80)
 
-    def test_burst_pressure_rating_zero_od_raises_zero_division(self):
-        pipe = CasingPipeProperties(od_in=0.0, wall_thickness_in=0.472, yield_strength_psi=YP_N80)
-        with pytest.raises(ZeroDivisionError):
-            burst_pressure_rating(pipe)
+    def test_zero_od_is_refused(self):
+        # a zero OD raised ZeroDivisionError in burst_pressure_rating before #330
+        with pytest.raises(ValueError, match="od_in must be a positive"):
+            CasingPipeProperties(od_in=0.0, wall_thickness_in=0.472, yield_strength_psi=YP_N80)
 
     def test_axial_tensile_yield_strength_happy_path(self, sample_pipe):
         # Area = pi/4 * (OD^2 - ID^2) = pi/4 * (9.625^2 - 8.681^2) = 13.57 in2

@@ -16,6 +16,7 @@ Consistent SI units throughout: Pa, N, m, kg, s, Hz.
 import math
 from typing import Sequence
 
+from assetutilities.calculations import _checks
 from assetutilities.calculations.sn_curve import (
     DNV_RP_C203_2011_D_LOG10,
     SNCurve,
@@ -53,6 +54,11 @@ _LEGACY_CURVE = SNCurve(10.0 ** _SN_LOG10_A, _SN_M,
 _VR_LOCK_IN_LOW = 4.0
 _VR_LOCK_IN_HIGH = 8.0
 
+# Validity range of the bundle interference correlation, as the docstring of
+# drag_coefficient_bundle states it (p/D)
+_PITCH_RATIO_LOW = 1.5
+_PITCH_RATIO_HIGH = 4.0
+
 # Strouhal number default for subcritical smooth cylinder
 _ST_DEFAULT = 0.2
 
@@ -86,11 +92,10 @@ def drag_coefficient_smooth_cylinder(Re: float) -> float:
         Drag coefficient Cd (dimensionless).
 
     Raises:
-        ValueError: If Re <= 0. A NaN is not refused and returns 0.6
-            (issue #319).
+        ValueError: If Re is not positive and finite, or is missing; NaN is
+            refused (issue #319).
     """
-    if Re <= 0:
-        raise ValueError(f"Reynolds number must be positive, got {Re}")
+    _checks.require_positive("Re", Re)
 
     if Re < 2.0e5:
         # Subcritical — approximately constant
@@ -133,29 +138,38 @@ def drag_coefficient_bundle(
         Re: Reynolds number for individual riser diameter (dimensionless).
         n_risers: Number of risers in the bundle (>= 1).
         pitch_diameter_ratio: Centre-to-centre spacing / riser diameter (p/D),
-            a dimensionless ratio. Values below 1.0, including zero and
-            negative values, are treated as 1.0 without warning (issue #321).
+            a dimensionless ratio. Positive and finite; for two or more risers
+            it must lie in the stated validity range [1.5, 4.0] (issue #321).
+            It is not used for a single riser.
 
     Returns:
         Effective bundle drag coefficient (dimensionless).
 
     Raises:
-        ValueError: If n_risers < 1 or Re <= 0.
+        ValueError: If n_risers is not a whole number >= 1, Re is not
+            positive and finite, pitch_diameter_ratio is not positive and
+            finite, or, for two or more risers, pitch_diameter_ratio is
+            outside [1.5, 4.0] (issue #321). The message names the argument.
 
     Reference: BP Riser Drag Data, an internal guidance document named in
     this module; it is not public and was not opened here, so k = 0.5 and
     its p/D range are as the code states them.
     """
-    if n_risers < 1:
-        raise ValueError(f"n_risers must be >= 1, got {n_risers}")
+    _checks.require_finite("n_risers", n_risers)
+    if n_risers < 1 or n_risers != int(n_risers):
+        raise ValueError(f"n_risers must be >= 1 and a whole number, got {n_risers!r}")
+    _checks.require_positive("pitch_diameter_ratio", pitch_diameter_ratio)
 
     Cd_single = drag_coefficient_smooth_cylinder(Re)
 
     if n_risers == 1:
         return Cd_single
 
+    _checks.require_in_range(
+        "pitch_diameter_ratio", pitch_diameter_ratio, _PITCH_RATIO_LOW, _PITCH_RATIO_HIGH
+    )
     k_interference = 0.5
-    amplification = 1.0 + k_interference * (n_risers - 1) / max(pitch_diameter_ratio, 1.0)
+    amplification = 1.0 + k_interference * (n_risers - 1) / pitch_diameter_ratio
     return Cd_single * amplification
 
 
@@ -232,15 +246,18 @@ def viv_lock_in(Vr: float) -> bool:
     structural natural frequency.  Conventional bounds: Vr in [4, 8].
 
     Args:
-        Vr: Reduced velocity (dimensionless).
+        Vr: Reduced velocity (dimensionless). Zero or positive and finite.
 
     Returns:
-        True if Vr is within the lock-in range [4, 8], else False. A NaN
-        returns False (issue #319).
+        True if Vr is within the lock-in range [4, 8], else False.
+
+    Raises:
+        ValueError: If Vr is negative, NaN, infinite or missing (issue #319).
 
     Reference: the conventional lock-in band 4 <= Vr <= 8 for a smooth
     cylinder, which this module attributes to Blevins (1990).
     """
+    _checks.require_non_negative("Vr", Vr)
     return _VR_LOCK_IN_LOW <= Vr <= _VR_LOCK_IN_HIGH
 
 

@@ -28,12 +28,13 @@ class TestDrillingRiser:
         )
         assert result > 0.5
 
-    def test_kim_natural_frequency_zero_weight_returns_vacuum_freq(self):
-        result = kim_natural_frequency_with_pressure(
-            fn_vacuum_hz=0.5, internal_pressure_psi=1000.0, external_pressure_psi=2000.0,
-            pipe_cross_section_in2=10.0, riser_length_ft=1000.0, riser_weight_lbf=0.0
-        )
-        assert result == 0.5
+    def test_kim_natural_frequency_zero_weight_is_refused(self):
+        # returned fn_vacuum_hz (0.5) unchanged before #325
+        with pytest.raises(ValueError, match="riser_weight_lbf must be positive"):
+            kim_natural_frequency_with_pressure(
+                fn_vacuum_hz=0.5, internal_pressure_psi=1000.0, external_pressure_psi=2000.0,
+                pipe_cross_section_in2=10.0, riser_length_ft=1000.0, riser_weight_lbf=0.0
+            )
 
     def test_grant_faired_drag_coefficient_happy_path(self):
         result = grant_faired_drag_coefficient(cd_bare=1.2, reduction_factor=0.7)

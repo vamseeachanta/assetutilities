@@ -4,6 +4,8 @@
 import math
 from typing import Sequence
 
+from assetutilities.calculations import _checks
+
 
 def _check_rate(discount_rate: float) -> None:
     """Refuse a rate at which the factor 1 + r is zero, negative or undefined."""
@@ -145,19 +147,24 @@ def maintenance_cost_mtbf(
 
     Args:
         cost_per_event: Cost incurred each time a maintenance event occurs, in
-            one currency (for example USD).
-        mtbf_years: Mean time between failures in years. A negative or NaN
-            value is not refused, and zero raises ZeroDivisionError
-            (issue #328).
-        years: Period of interest in years.
+            one currency (for example USD), zero or more.
+        mtbf_years: Mean time between failures in years, positive.
+        years: Period of interest in years, zero or more.
 
     Returns:
         Expected total maintenance cost over the specified period, in the
         currency of ``cost_per_event`` (for example USD). Undiscounted.
 
+    Raises:
+        ValueError: If an input is missing, NaN, infinite or outside the
+            range above (issue #328); the message names the argument.
+
     Reference: derived here, expected events = years / MTBF (years / years),
     each at cost_per_event.
     """
+    _checks.require_non_negative("cost_per_event", cost_per_event)
+    _checks.require_positive("mtbf_years", mtbf_years)
+    _checks.require_non_negative("years", years)
     return cost_per_event / mtbf_years * years
 
 
@@ -201,23 +208,25 @@ def effective_transit_days(nominal_days: float, downtime_fraction: float) -> flo
     so the vessel needs 25 % more calendar days to complete the transit.
 
     Args:
-        nominal_days: Planned transit duration in days under ideal conditions.
+        nominal_days: Planned transit duration in days under ideal conditions,
+            zero or more.
         downtime_fraction: Fraction of time lost to weather (0 <= fraction < 1).
 
     Returns:
         Effective transit days after accounting for weather downtime.
 
     Raises:
-        ValueError: If downtime_fraction is outside [0, 1). A NaN fraction
-            or a negative nominal_days is not refused (issue #328).
+        ValueError: If downtime_fraction is outside [0, 1) or nominal_days is
+            negative, or either is NaN, infinite or missing (issue #328); the
+            message names the argument.
 
     Reference: derived here: working days are (1 - downtime_fraction) of
     calendar days, so calendar days = nominal days / (1 - fraction).
     """
-    if downtime_fraction < 0.0 or downtime_fraction >= 1.0:
-        raise ValueError(
-            f"downtime_fraction must be in [0, 1); got {downtime_fraction}"
-        )
+    _checks.require_non_negative("nominal_days", nominal_days)
+    _checks.require_in_range(
+        "downtime_fraction", downtime_fraction, 0.0, 1.0, high_inclusive=False
+    )
     return nominal_days / (1.0 - downtime_fraction)
 
 

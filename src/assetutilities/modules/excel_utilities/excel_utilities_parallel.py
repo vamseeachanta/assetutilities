@@ -18,12 +18,10 @@ from loguru import logger
 from openpyxl import load_workbook
 from xlsxwriter.workbook import Workbook
 
-from assetutilities.calculations.polynomial import Polynomial
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
 
 rfe = ReadFromExcel()
-_polynomial = Polynomial()
 
 
 class ParallelProcessingConfig:

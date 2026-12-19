@@ -19,7 +19,7 @@ class TestRiserViv:
         assert drag_coefficient_smooth_cylinder(Re=1e7) == 0.6
 
     def test_drag_coefficient_smooth_cylinder_invalid_re_raises_error(self):
-        with pytest.raises(ValueError, match="Reynolds number must be positive"):
+        with pytest.raises(ValueError, match="Re must be positive"):
             drag_coefficient_smooth_cylinder(Re=-1e5)
 
     def test_drag_coefficient_bundle_single_riser(self):

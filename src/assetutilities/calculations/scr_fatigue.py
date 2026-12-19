@@ -13,6 +13,7 @@ References:
 import math
 from typing import List, Tuple
 
+from assetutilities.calculations import _checks
 from assetutilities.calculations.sn_curve import SNCurve, sn_cycles_to_failure
 
 # Threshold reduced velocity for VIV onset (Brooks 1987)
@@ -82,8 +83,7 @@ def soil_interaction_fatigue_factor(kc: float) -> float:
     Raises:
         ValueError: If kc is negative.
     """
-    if kc < 0.0:
-        raise ValueError(f"kc must be non-negative; got {kc}")
+    _checks.require_non_negative("kc", kc)
     if kc >= _KC_SOIL_THRESHOLD:
         return 1.0
     fraction = 1.0 - kc / _KC_SOIL_THRESHOLD
@@ -108,7 +108,7 @@ def fatigue_damage_tdz(
 
     Args:
         stress_ranges: Hot-spot stress ranges per bin [Pa or consistent units].
-        cycle_counts: Applied cycle count per bin.
+        cycle_counts: Applied cycle count per bin, zero or more.
         kc_numbers: Keulegan-Carpenter number for each bin (dimensionless).
         a_param: S-N curve intercept constant A, in the stress unit of
             ``stress_ranges`` raised to the power m, times cycles (for
@@ -122,13 +122,16 @@ def fatigue_damage_tdz(
         ValueError: If input lists have different lengths, a stress range is
             not positive, or A or m is not positive (checked by
             :func:`assetutilities.calculations.sn_curve.sn_cycles_to_failure`).
-            A negative cycle count is not refused (issue #320).
+            A negative, NaN, infinite or missing cycle count raises
+            ValueError naming it (issue #320).
     """
     if not (len(stress_ranges) == len(cycle_counts) == len(kc_numbers)):
         raise ValueError(
             "stress_ranges, cycle_counts, and kc_numbers must have the same length; "
             f"got {len(stress_ranges)}, {len(cycle_counts)}, {len(kc_numbers)}"
         )
+    for i, n_i in enumerate(cycle_counts):
+        _checks.require_non_negative(f"cycle_counts[{i}]", n_i)
     damage = 0.0
     for sigma, n_i, kc in zip(stress_ranges, cycle_counts, kc_numbers):
         soil_factor = soil_interaction_fatigue_factor(kc)
