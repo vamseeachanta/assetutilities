@@ -7,7 +7,6 @@ are arbitrary input data, not engineering constants or acceptance limits.
 
 from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from loguru import logger
@@ -395,20 +394,7 @@ def test_unreadable_update_logs_errors_and_preserves_cause(
     ]
 
 
-def test_unavailable_argument_logs_default_fallback(
-    tmp_path, monkeypatch, yaml_diagnostic_records
-):
-    class UnavailableArgument(list):
-        def __getitem__(self, key):
-            if key == 1:
-                raise IndexError("argument unavailable")
-            return super().__getitem__(key)
-
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.setattr(
-        "assetutilities.common.ApplicationManager.sys",
-        SimpleNamespace(argv=UnavailableArgument(["python", "update.yml"]), modules={}),
-    )
+def test_no_input_logs_default_fallback(tmp_path, yaml_diagnostic_records):
     manager = ConfigureApplicationInputs()
     source = tmp_path / "default.yml"
     manager.ApplicationInputFile = str(source)

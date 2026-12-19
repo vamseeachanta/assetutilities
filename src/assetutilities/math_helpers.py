@@ -25,7 +25,10 @@ def linear_interp(
 def table_interp_1d(
     x: float, xs: List[float], ys: List[float]
 ) -> float:
-    """Piecewise-linear interpolation over a sorted table."""
+    """Piecewise-linear interpolation over a sorted table.
+
+    Outside the table the first or last value is returned. NaN gives NaN.
+    """
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     if len(xs) < 2:
@@ -33,6 +36,10 @@ def table_interp_1d(
     for i in range(len(xs) - 1):
         if xs[i + 1] < xs[i]:
             raise ValueError("xs must be sorted in ascending order")
+
+    # NaN fails every comparison below and would come out as the last value.
+    if math.isnan(x):
+        return math.nan
 
     # Clamp to table bounds
     if x <= xs[0]:
@@ -77,7 +84,11 @@ def trapezoidal(xs: List[float], ys: List[float]) -> float:
 
 
 def simpsons(xs: List[float], ys: List[float]) -> float:
-    """Composite Simpson's 1/3 rule for numerical integration."""
+    """Composite Simpson's 1/3 rule for numerical integration.
+
+    The two intervals of each pair must have the same width; the rule is wrong
+    otherwise, so uneven spacing raises ``ValueError``.
+    """
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     n = len(xs)
@@ -86,6 +97,11 @@ def simpsons(xs: List[float], ys: List[float]) -> float:
     total = 0.0
     for i in range(0, n - 2, 2):
         h = (xs[i + 2] - xs[i]) / 2.0
+        if not math.isclose(xs[i + 1] - xs[i], h, rel_tol=1e-6):
+            raise ValueError(
+                f"Simpson's rule needs evenly spaced points, got "
+                f"{xs[i]}, {xs[i + 1]}, {xs[i + 2]}"
+            )
         total += (h / 3.0) * (ys[i] + 4.0 * ys[i + 1] + ys[i + 2])
     return total
 

@@ -44,7 +44,7 @@ class DataValidator:
         """
         try:
             with open(config_path, "r") as f:
-                config = yaml.safe_load(f)
+                config = yaml.safe_load(f) or {}
             logger.info(f"Loaded validation config from {config_path}")
             return config
         except Exception as e:
@@ -175,8 +175,10 @@ class DataValidator:
 
         for field in numeric_fields:
             if field in df.columns:
-                non_numeric = pd.to_numeric(df[field], errors="coerce").isna().sum()
-                if non_numeric > 0 and not df[field].isna().all():
+                # Blank cells are missing data, which is counted on its own.
+                converted = pd.to_numeric(df[field], errors="coerce")
+                non_numeric = (converted.isna() & df[field].notna()).sum()
+                if non_numeric > 0:
                     issues.append(f"{field}: {non_numeric} non-numeric values")
 
         return issues
@@ -299,8 +301,9 @@ class DataValidator:
             type_issues = validation_results["type_issues"]
             issue_counts = {}
             for issue in type_issues:
-                field = issue.split(":")[0]
-                count = int(issue.split(":")[1].split()[0])
+                # The count follows the last colon; a column name may hold one too.
+                field, _, count_text = issue.rpartition(":")
+                count = int(count_text.split()[0])
                 issue_counts[field] = count
 
             fig.add_trace(

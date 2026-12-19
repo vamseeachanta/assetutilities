@@ -52,9 +52,16 @@ result:
   `data_exploration_FST1.csv`), so the real emitted names differ from the registry's CLI-path
   `outputs:` (`input_FST*.csv`). The `save_cfg` cfg-dump `<file_name>.yml` is excluded from the
   emitted-file list and the content hash. `outputs:` degrades to an expected-count cross-check.
-- **`kind: in_memory`** — the payload is `cfg[key]`. **Supported but currently unexercised**:
-  all registry rows are file-writing (`cfg[basename]` holds paths/echoes input, not data), so
-  no row sets `kind: in_memory` yet.
+  Files that a handler writes elsewhere under the embed root are listed too, for example
+  `../combined_doc.dat`.
+- **`kind: in_memory`** — the payload is `cfg[key]`. For workflows that write no file of their
+  own: `file_management` and `yaml_utilities`.
+
+`run_workflow(id)` makes the input paths of the example absolute before the run. The keys that
+hold them are listed in `INPUT_PATHS` in `assetutilities.workflow_api.runner`. A new workflow
+with input files needs an entry there. The wheel contains a copy of the registry and the
+examples (`setup.py`), so ids work in an installed package too. `gitpython` is the exception:
+its example inspects the repository around it.
 
 ## Determinism / provenance fields (disclaimer)
 

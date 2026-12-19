@@ -80,13 +80,15 @@ def explain_function(purpose: Optional[str] = None) -> Callable:
                         )
                     output_text += f"\t- return_{i}: {value}\n"
             else:
+                # The caller gets the result itself; only the report gets LaTeX text.
+                shown = result
                 if isinstance(result, (sympy.Expr, sympy.Symbol)):
-                    result = (
+                    shown = (
                         DocumentDOM.LATEX_DELIM
                         + sympy.latex(result)
                         + DocumentDOM.LATEX_DELIM
                     )
-                output_text += f"\t- return: {result}\n"
+                output_text += f"\t- return: {shown}\n"
 
             dom.add_paragraph(output_text)
 

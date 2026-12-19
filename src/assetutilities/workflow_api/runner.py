@@ -37,15 +37,46 @@ from assetutilities.workflow_api.envelope import (
 )
 
 PACKAGE_NAME = "assetutilities"
+REGISTRY_FILE = "docs/registry/workflows.yaml"
+
+# Where the example of each basename names its input files and folders. "*" stands
+# for every item of a list. Other text is never taken for a path: the zip example,
+# for one, has a folder "csv" and also the file extension "csv".
+INPUT_PATHS: dict[str, tuple[str, ...]] = {
+    "csv_utilities": ("csv_utilities.input_file",),
+    "data_exploration": ("data.groups.*.file_name",),
+    "edit_pdf": ("files.*.io",),
+    "excel_utilities": (
+        "data.groups.*.target.template",
+        "data.groups.*.csvs.*.input.filename",
+    ),
+    "file_edit": ("input.*.input_files.*.*",),
+    "file_management": ("file_management.input_directory",),
+    "gitpython": ("repos.*.io",),
+    "read_pdf": ("files.from_pdf.*.io",),
+    "word_utilities": ("files.file_name",),
+    "yaml_utilities": (
+        "data.groups_key_chain.*.x.*.file_name",
+        "data.groups_key_chain.*.y.*.file_name",
+    ),
+    "zip_utilities": ("file_management.input_directory", "analysis.input_directory"),
+}
 
 
 def _repo_root() -> Path:
+    """Return the folder that holds the registry and the examples.
+
+    This is the checkout, or the copy that the build puts into the wheel.
+    """
     # runner.py -> workflow_api -> assetutilities -> src -> <repo root>
-    return Path(__file__).resolve().parents[3]
+    checkout = Path(__file__).resolve().parents[3]
+    if (checkout / REGISTRY_FILE).is_file():
+        return checkout
+    return Path(__file__).resolve().parent / "_data"
 
 
 def registry_path() -> Path:
-    return _repo_root() / "docs" / "registry" / "workflows.yaml"
+    return _repo_root() / REGISTRY_FILE
 
 
 def load_registry() -> dict:
@@ -64,10 +95,19 @@ def resolve_registry_row(workflow_id: str) -> dict:
 
 
 def lookup_row_for_cfg(cfg: dict) -> dict | None:
+    """Return the registry row for an in-memory ``cfg``, or None.
+
+    A full ``cfg`` runs without the registry: the row only adds the declared
+    result location. Rows can share a basename; one whose result is a key that
+    ``cfg`` does not have is skipped.
+    """
     basename = cfg.get("basename")
-    if not basename:
+    if not basename or not registry_path().is_file():
         return None
     for row in load_registry().get("workflows", []):
+        key = (row.get("result") or {}).get("key")
+        if key is not None and key not in cfg:
+            continue
         if row.get("basename") == basename or row.get("id") == basename:
             return row
     return None
@@ -86,8 +126,8 @@ class ResultLocator:
     injected embed root (the embed-path file_name is cfg-derived, so the actual
     emitted names differ from the registry's documentary ``outputs:`` names).
 
-    ``kind: in_memory`` -- the payload is ``cfg[key]``. Supported but currently
-    unexercised (all registry rows are file-writing).
+    ``kind: in_memory`` -- the payload is ``cfg[key]``, for workflows that write
+    no file of their own.
     """
 
     kind: str = "files"
@@ -111,7 +151,11 @@ class ResultLocator:
 
 
 def extract_result(
-    cfg_base: dict, locator: ResultLocator, root_folder: str
+    cfg_base: dict,
+    locator: ResultLocator,
+    root_folder: str,
+    *,
+    include_root: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """Return ``(payload, warnings)`` for an embed run.
 
@@ -122,6 +166,10 @@ def extract_result(
     that would poison the content hash and make ``reproducible`` spuriously False.
     Each output includes a POSIX ``relative_path`` from ``result_folder`` so
     nested files retain their identity without exposing the temporary root.
+
+    ``include_root`` also returns files that a handler put elsewhere under
+    ``root_folder``, such as ``../combined.dat``. Use it only when ``root_folder``
+    was empty before the run.
     """
     if locator.kind == "in_memory":
         if locator.key not in cfg_base:
@@ -136,36 +184,37 @@ def extract_result(
     results_dir = Path(
         analysis.get("result_folder") or os.path.join(root_folder, "results")
     )
-    resolved_results_dir = results_dir.resolve()
+    folders = [results_dir, *([Path(root_folder)] if include_root else [])]
     # Exclude the save_cfg cfg-dump: its name is exactly <file_name>.yml (same key
     # save_cfg uses at ApplicationManager.save_cfg). Genuine router outputs carry a
     # "_<label>"/"_<column>" suffix, so this never excludes a real output here.
     file_name = analysis.get("file_name", "")
-    cfg_dump = os.path.abspath(os.path.join(results_dir, file_name + ".yml"))
+    cfg_dumps = {
+        os.path.abspath(folder / (file_name + ".yml"))
+        for folder in (results_dir, Path(root_folder) / "results")
+    }
 
     # Visualization outputs live below Plot/, rather than directly in results.
     # Ignore file symlinks and require resolved containment: Windows directory
     # junctions can be traversed even when rglob skips directory symlinks.
-    emitted = sorted(
-        (
-            p
-            for p in results_dir.rglob("*")
-            if p.is_file()
-            and not p.is_symlink()
-            and p.resolve().is_relative_to(resolved_results_dir)
-            and os.path.abspath(p) != cfg_dump
-        ),
-        key=lambda p: p.relative_to(results_dir).as_posix(),
-    )
+    emitted = {
+        Path(os.path.relpath(p, results_dir)).as_posix(): p
+        for folder in folders
+        for p in folder.rglob("*")
+        if p.is_file()
+        and not p.is_symlink()
+        and p.resolve().is_relative_to(folder.resolve())
+        and os.path.abspath(p) not in cfg_dumps
+    }
 
     files, warns = [], []
-    for path in emitted:
+    for relative_path, path in sorted(emitted.items()):
         with open(path, "rb") as fh:
             digest = hashlib.sha256(fh.read()).hexdigest()
         files.append(
             {
                 "basename": os.path.basename(path),
-                "relative_path": Path(path).relative_to(results_dir).as_posix(),
+                "relative_path": relative_path,
                 "sha256": digest,
                 "size": os.path.getsize(path),
             }
@@ -183,10 +232,33 @@ def extract_result(
     return {"kind": "files", "outputs": files}, warns
 
 
+def _example_input(path: str, folder: Path) -> str:
+    """Resolve an input path of an example: beside it, else from the repository root."""
+    for base in (folder, _repo_root()):
+        if (base / path).exists():
+            return str((base / path).resolve())
+    return str((folder / path).resolve())
+
+
+def _resolve_inputs(node: Any, keys: list[str], folder: Path) -> None:
+    """Make the path at ``keys`` below ``node`` absolute, in place."""
+    key, *rest = keys
+    if key == "*":
+        items = list(range(len(node))) if isinstance(node, list) else []
+    else:
+        items = [key] if isinstance(node, dict) and key in node else []
+    for item in items:
+        if rest:
+            _resolve_inputs(node[item], rest, folder)
+        elif isinstance(node[item], str):
+            node[item] = _example_input(node[item], folder)
+
+
 def build_cfg(row: dict, params: dict | None) -> dict:
     """Build the run cfg from a registry row + caller params.
 
-    Bundled plot source paths are resolved relative to the example input.
+    The input files and folders of the example (``INPUT_PATHS``) become absolute,
+    because the run itself happens in a temporary folder.
     Caller ``params`` are merged last, preserving their path values. The
     resolved example paths contribute to ``input_hash``, so the hash can
     vary with the checkout location. Callers can also supply a full config
@@ -198,14 +270,8 @@ def build_cfg(row: dict, params: dict | None) -> dict:
         example_path = resolve_example_path(input_rel)
         with open(example_path, encoding="utf-8") as fh:
             example_cfg = yaml.safe_load(fh) or {}
-        for group in example_cfg.get("data", {}).get("groups_key_chain", []):
-            for axis in ("x", "y"):
-                for source in group.get(axis, []):
-                    path = Path(source["file_name"])
-                    if not path.is_absolute():
-                        source["file_name"] = str(
-                            (example_path.parent / path).resolve()
-                        )
+        for keys in INPUT_PATHS.get(row["basename"], ()):
+            _resolve_inputs(example_cfg, keys.split("."), example_path.parent)
         cfg = update_deep_dictionary(cfg, example_cfg)
     if params:
         cfg = update_deep_dictionary(cfg, copy.deepcopy(params))
@@ -225,7 +291,7 @@ def _run_once(cfg: dict, locator: ResultLocator) -> tuple[dict[str, Any], list[s
             root_folder=root,
             log_to_file=False,
         )
-        payload, warns = extract_result(cfg_base, locator, root)
+        payload, warns = extract_result(cfg_base, locator, root, include_root=True)
         rhash = result_hash(payload)
         return payload, warns, rhash
     finally:

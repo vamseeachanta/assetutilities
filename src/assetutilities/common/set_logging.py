@@ -10,11 +10,11 @@ from loguru import logger
 
 
 def set_logging(cfg: dict[str, Any]) -> dict[str, Any]:
-    log_level = cfg["default"]["log_level"].upper()
+    log_level = ((cfg.get("default") or {}).get("log_level") or "INFO").upper()
     logNumericLevel = getattr(logging, log_level)
 
     if not isinstance(logNumericLevel, int):
-        raise ValueError("Invalid log level: {}".format(cfg["default"]["log_level"]))
+        raise ValueError("Invalid log level: {}".format(log_level))
 
     # Embed/no-file mode: when Analysis.log_to_file is False, log only to stdout
     # and create NO logs/ directory and NO .log file. Default True -> today's

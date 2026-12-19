@@ -121,22 +121,18 @@ jobs:
       - name: Install dependencies
         run: uv sync --group test --python 3.12
 
-      - name: Test workflow triggers
-        run: uv run python -m pytest tests/workflows/test_ci_triggers.py
-
-      - name: Test release tooling
-        run: uv run python -m pytest tests/release
-
-      - name: Test target explanations and selector
+      # Runs before and apart from the selected tests: a broken selector must
+      # not be able to deselect its own tests.
+      - name: Test the gate itself (triggers, release tooling, selector)
         run: >-
-          uv run python -m pytest tests/devtools/test_test_target_explain.py
+          uv run python -m pytest -q
+          tests/workflows/test_ci_triggers.py
+          tests/release
+          tests/devtools/test_test_target_explain.py
           tests/ci/test_select_test_targets.py
 
       - name: Run source hygiene gate
         run: bash scripts/hygiene/check-source-hygiene.sh
-
-      - name: Test tracked-text hygiene
-        run: uv run python -m pytest tests/hygiene
 
       - name: Run repo-structure contract gate
         run: uv run python scripts/maintenance/verify_repo_structure.py
@@ -150,10 +146,10 @@ jobs:
       # The PR runs the smoke set (tests/unit, tests/data_store, tests/hygiene,
       # tests/ci) plus the tests of the modules it touches. A change to shared
       # code (pyproject, uv.lock, conftest, pytest.ini, common/base modules, CI
-      # files) selects the whole tree: it runs in well under a minute with
-      # xdist, so there is no need to guess at importers. Pushes to main and
-      # manual runs also take the whole tree. The nightly run
-      # (nightly-full.yml) adds the slow LibreOffice PDF tests.
+      # files) selects the whole tree: it runs in about a minute with xdist, so
+      # there is no need to guess at importers. Pushes to main and manual runs
+      # also take the whole tree. The nightly run (nightly-full.yml) adds the
+      # slow LibreOffice PDF tests and the benchmark timings.
       - name: Select tests for the changed files
         id: select
         shell: bash
@@ -181,5 +177,9 @@ jobs:
           while read -r node; do
             deselect+=(--deselect "$node")
           done < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' scripts/ci/quarantine.txt)
+          # "-n auto" counts physical cores and so leaves half of the runner's
+          # processors idle; "-n logical" uses them all. Benchmarks check their
+          # result here and are timed in the nightly run.
           # shellcheck disable=SC2086 # TARGETS is a space-separated list
-          uv run --with pytest-xdist pytest $TARGETS -n auto --tb=short "${deselect[@]}"
+          uv run python -m pytest $TARGETS -q -n logical --tb=short \
+            --benchmark-disable --durations=15 "${deselect[@]}"

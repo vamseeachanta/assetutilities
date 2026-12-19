@@ -178,14 +178,17 @@ def normalized_records(records: list, raw_sheet: str) -> list:
             for record in records]
 
 
-def extract_report_fixture(path: Path) -> dict:
+def extract_report_fixture(path: Path, extracted: Optional[dict] = None) -> dict:
     """Extract full report inputs and formulas for comparisons in memory only.
 
     Sheet context is anonymized. Filename text is reduced to the two exact
     four-character fields the formulas read. Assert reconstruction against
     every source formula. These response rows must not be written to fixtures.
+    Pass ``extracted``, the result of :func:`extract_workbook`, to save a second
+    read of the workbook.
     """
-    extracted = extract_workbook(path)
+    if extracted is None:
+        extracted = extract_workbook(path)
     xml_sheets = [states for states in xml_formula_caches(path) if states]
     payload = {"schema_version": 2, "raw_columns": ["B", "F", *"IJKLMNOPQRSTUVWX"],
                "raw_rows": [2, 57], "reports": []}

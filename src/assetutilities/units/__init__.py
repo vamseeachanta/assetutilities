@@ -8,6 +8,7 @@ TrackedQuantity for unit-aware values with full provenance history, and
 CalculationAuditLog for aggregating audit trails across calculations.
 """
 
+from assetutilities.units.computation import unit_checked
 from assetutilities.units.exceptions import UnitMismatchError
 from assetutilities.units.policy import UnitSystemPolicy
 from assetutilities.units.quantity import ProvenanceEntry, TrackedQuantity
@@ -21,12 +22,5 @@ __all__ = [
     "CalculationAuditLog",
     "UnitMismatchError",
     "UnitSystemPolicy",
+    "unit_checked",
 ]
-
-# Lazy import for computation module (Phase 2)
-try:
-    from assetutilities.units.computation import unit_checked  # noqa: F401
-
-    __all__.append("unit_checked")
-except ImportError:
-    pass

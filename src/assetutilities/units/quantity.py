@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass, field
+import operator
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from numbers import Number
 from typing import Any, Optional
 
 import numpy as np
@@ -46,7 +47,16 @@ class ProvenanceEntry:
 
 
 class TrackedQuantity:
-    """A pint.Quantity wrapper that records provenance for every operation."""
+    """A pint.Quantity wrapper that records provenance for every operation.
+
+    Arithmetic returns a new quantity with one more step in its history.
+    Comparisons convert units and leave the history out, so 1 m equals 100 cm.
+    Array quantities compare element by element, as NumPy arrays do.
+    """
+
+    # A NumPy array on the left of an operator hands over to this class, instead
+    # of calling it for each element.
+    __array_priority__ = 1000
 
     def __init__(
         self,
@@ -87,14 +97,17 @@ class TrackedQuantity:
         """Human-readable dimensionality string (e.g. '[length]', '[mass] / [time] ** 2')."""
         return str(self._quantity.dimensionality)
 
+    def _unit_quantity(self, unit: str) -> Any:
+        """One *unit*, from the registry this quantity was created with."""
+        return self._quantity._REGISTRY.Quantity(1, unit)
+
     def is_compatible(self, other: Any) -> bool:
         """Check if this quantity is dimensionally compatible with *other*.
 
         *other* can be a TrackedQuantity or a unit string (e.g. ``"ft"``).
         """
         if isinstance(other, str):
-            ureg = get_registry()
-            other_qty = ureg.Quantity(1, other)
+            other_qty = self._unit_quantity(other)
         elif isinstance(other, TrackedQuantity):
             other_qty = other._quantity
         else:
@@ -107,7 +120,6 @@ class TrackedQuantity:
         *expected* can be a dimensionality string (e.g. ``"[length]"``) or a
         unit string (e.g. ``"ft"``).
         """
-        ureg = get_registry()
         # Try as a dimensionality string first (contains '[')
         if "[" in expected:
             actual = str(self._quantity.dimensionality)
@@ -118,7 +130,7 @@ class TrackedQuantity:
                 )
         else:
             # Treat as a unit string
-            ref_qty = ureg.Quantity(1, expected)
+            ref_qty = self._unit_quantity(expected)
             if not self._quantity.is_compatible_with(ref_qty):
                 actual = str(self._quantity.dimensionality)
                 expected_dim = str(ref_qty.dimensionality)
@@ -190,6 +202,30 @@ class TrackedQuantity:
             return other._quantity
         return other
 
+    @staticmethod
+    def _is_operand(other: Any) -> bool:
+        """Tell whether *other* is a number, an array or a quantity."""
+        return isinstance(
+            other, (TrackedQuantity, pint.Quantity, Number, np.ndarray, list, tuple)
+        )
+
+    def _mismatch(
+        self, other: Any, operation: str, error: Exception, reflected: bool = False
+    ) -> Exception:
+        """Build the error for operands whose dimensions do not fit together."""
+        from assetutilities.units.exceptions import UnitMismatchError
+
+        is_quantity = isinstance(other, (TrackedQuantity, pint.Quantity))
+        left, right = self.units, other.units if is_quantity else other
+        if reflected:
+            left, right = right, left
+        return UnitMismatchError.from_dimensions(
+            operation=operation,
+            left_unit=left,
+            right_unit=right,
+            original_error=error,
+        )
+
     def _arithmetic_op(
         self, other: Any, operation: str, op_func: Any
     ) -> TrackedQuantity:
@@ -197,20 +233,20 @@ class TrackedQuantity:
         try:
             result_qty = op_func(self._quantity, self._other_qty(other))
         except pint.errors.DimensionalityError as e:
-            from assetutilities.units.exceptions import UnitMismatchError
-
-            other_units = (
-                other.units if isinstance(other, TrackedQuantity) else other
-            )
-            raise UnitMismatchError.from_dimensions(
-                operation=operation,
-                left_unit=self.units,
-                right_unit=other_units,
-                original_error=e,
-            ) from e
+            raise self._mismatch(other, operation, e) from e
         return self._from_pint(
             result_qty, operation, self._provenance, self._other_prov(other)
         )
+
+    def _reflected_op(self, other: Any, operation: str, op_func: Any) -> Any:
+        """Execute ``other <op> self`` for a number, array or pint quantity."""
+        if not self._is_operand(other):
+            return NotImplemented
+        try:
+            result_qty = op_func(other, self._quantity)
+        except pint.errors.DimensionalityError as e:
+            raise self._mismatch(other, operation, e, reflected=True) from e
+        return self._from_pint(result_qty, operation, self._provenance, [])
 
     def __add__(self, other: Any) -> TrackedQuantity:
         return self._arithmetic_op(
@@ -238,6 +274,69 @@ class TrackedQuantity:
             self._other_prov(other),
         )
 
+    def __radd__(self, other: Any) -> TrackedQuantity:
+        return self._reflected_op(other, "add", operator.add)
+
+    def __rsub__(self, other: Any) -> TrackedQuantity:
+        return self._reflected_op(other, "subtract", operator.sub)
+
+    def __rmul__(self, other: Any) -> TrackedQuantity:
+        return self._reflected_op(other, "multiply", operator.mul)
+
+    def __rtruediv__(self, other: Any) -> TrackedQuantity:
+        return self._reflected_op(other, "divide", operator.truediv)
+
+    def __pow__(self, exponent: Any) -> TrackedQuantity:
+        return self._arithmetic_op(exponent, "power", operator.pow)
+
+    def __neg__(self) -> TrackedQuantity:
+        return self._from_pint(-self._quantity, "negate", self._provenance, [])
+
+    def __abs__(self) -> TrackedQuantity:
+        return self._from_pint(abs(self._quantity), "absolute", self._provenance, [])
+
+    # --- Comparison ---
+
+    def __eq__(self, other: Any) -> Any:
+        """Compare the value with its unit. Different dimensions are not equal."""
+        if not self._is_operand(other):
+            return NotImplemented
+        return self._quantity == self._other_qty(other)
+
+    def __ne__(self, other: Any) -> Any:
+        if not self._is_operand(other):
+            return NotImplemented
+        return self._quantity != self._other_qty(other)
+
+    # Unit conversion rounds, so equal values in different units cannot promise
+    # equal hashes. ``hash()`` raises TypeError instead.
+    __hash__ = None  # type: ignore[assignment]
+
+    def _order_op(self, other: Any, op_func: Any) -> Any:
+        if not self._is_operand(other):
+            return NotImplemented
+        try:
+            return op_func(self._quantity, self._other_qty(other))
+        except pint.errors.DimensionalityError as e:
+            raise self._mismatch(other, "compare", e) from e
+        except ValueError as e:
+            # pint refuses a plain number next to a value with a unit.
+            if isinstance(other, Number):
+                raise self._mismatch(other, "compare", e) from e
+            raise
+
+    def __lt__(self, other: Any) -> Any:
+        return self._order_op(other, operator.lt)
+
+    def __le__(self, other: Any) -> Any:
+        return self._order_op(other, operator.le)
+
+    def __gt__(self, other: Any) -> Any:
+        return self._order_op(other, operator.gt)
+
+    def __ge__(self, other: Any) -> Any:
+        return self._order_op(other, operator.ge)
+
     # --- Serialization ---
 
     def to_dict(self) -> dict[str, Any]:
@@ -259,3 +358,10 @@ class TrackedQuantity:
             ProvenanceEntry.from_dict(p) for p in data.get("provenance", [])
         ]
         return tq
+
+
+# A pint quantity on the left of an operator hands over to TrackedQuantity.
+# Otherwise pint takes the tracked quantity for a plain number and loses its unit.
+pint.compat.upcast_type_map[
+    f"{TrackedQuantity.__module__}.{TrackedQuantity.__qualname__}"
+] = TrackedQuantity

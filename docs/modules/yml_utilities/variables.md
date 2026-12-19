@@ -30,6 +30,9 @@ Multi-document inputs are combined before substitution. Anchors are scoped to
 their YAML document, not shared across files.
 Configuration and update files are read as UTF-8; a leading byte-order mark is
 accepted.
+An update file that is missing, is not valid YAML or holds no keys raises
+`ValueError` with its name. An update file that is empty or has only comments
+changes nothing. An empty configuration file gives an empty dictionary.
 
 This default changes existing callers of these shared loaders immediately:
 expressions such as `$10^{{3}}$` are rendered, and Jinja `{# ... #}` comments are

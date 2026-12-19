@@ -222,7 +222,7 @@ def test_run_yaml_to_plot_returns_actual_artifact_metadata(tmp_path, monkeypatch
     logs_before = (REPO_ROOT / "logs").exists()
     log_contents_before = _snapshot(REPO_ROOT / "logs")
 
-    def capture(cfg, locator, root):
+    def capture(cfg, locator, root, **options):
         roots.append(Path(root))
         paths = list(Path(root).rglob("*.html"))
         assert len(paths) == 1
@@ -237,7 +237,7 @@ def test_run_yaml_to_plot_returns_actual_artifact_metadata(tmp_path, monkeypatch
                 "size": len(content),
             }
         )
-        return original(cfg, locator, root)
+        return original(cfg, locator, root, **options)
 
     monkeypatch.setattr(runner_mod, "extract_result", capture)
     env = run_workflow("yaml_to_plot", params=params, verify_reproducible=True)
@@ -318,3 +318,14 @@ def test_reproducible_computed_true_on_double_run():
     env = run_workflow("data_exploration", verify_reproducible=True)
     assert env.status == "ok", env.warnings
     assert env.determinism["reproducible"] is True
+
+
+def test_full_cfg_runs_without_the_registry_file(tmp_path, monkeypatch):
+    """An in-memory cfg must not need the registry file."""
+    row = runner_mod.resolve_registry_row("data_exploration")
+    cfg = runner_mod.build_cfg(row, None)
+    monkeypatch.setattr(runner_mod, "_repo_root", lambda: tmp_path)
+    envelope = runner_mod.run_workflow(cfg=cfg)
+    assert envelope.status == "ok", envelope.warnings
+    assert envelope.result["outputs"]
+    assert runner_mod.run_workflow("data_exploration").status == "error"

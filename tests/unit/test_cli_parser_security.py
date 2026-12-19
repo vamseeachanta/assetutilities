@@ -1,8 +1,6 @@
 # ABOUTME: Security regression tests for cli_parser legacy-dict parsing (issue #80).
 # ABOUTME: Verifies ast.literal_eval safely parses valid dict literals and rejects code injection.
 
-import sys
-
 import pytest
 
 # Importing assetutilities.common triggers its package __init__, which pulls in
@@ -27,58 +25,41 @@ def real_config(tmp_path):
     return str(p)
 
 
-def _set_argv(monkeypatch, inputfile, arg2):
-    # argv[0] must look like pytest so parse_hybrid_arguments takes the
-    # is_pytest branch (uses the provided inputfile and still parses argv[2]
-    # as the legacy config dict) instead of raising "2 input files".
-    monkeypatch.setattr(sys, "argv", ["/usr/bin/pytest", inputfile, arg2])
-
-
 class TestLegacyDictParsingIsSafe:
-    def test_valid_dict_literal_parses(self, monkeypatch, real_config):
-        _set_argv(monkeypatch, real_config, "{'key': 'value', 'n': 3}")
-        _inputfile, cfg = parse_hybrid_arguments(inputfile=real_config)
+    def test_valid_dict_literal_parses(self, real_config):
+        argument = "{'key': 'value', 'n': 3}"
+        _inputfile, cfg = parse_hybrid_arguments(argv=[real_config, argument])
         assert cfg == {"key": "value", "n": 3}
 
-    def test_nested_literal_parses(self, monkeypatch, real_config):
-        _set_argv(monkeypatch, real_config, "{'a': [1, 2], 'b': {'c': True}}")
-        _inputfile, cfg = parse_hybrid_arguments(inputfile=real_config)
+    def test_nested_literal_parses(self, real_config):
+        argument = "{'a': [1, 2], 'b': {'c': True}}"
+        _inputfile, cfg = parse_hybrid_arguments(argv=[real_config, argument])
         assert cfg == {"a": [1, 2], "b": {"c": True}}
 
-    def test_malicious_import_is_rejected(self, monkeypatch, real_config):
+    def test_malicious_import_is_rejected(self, real_config):
         # eval() would execute this; ast.literal_eval must refuse it. The dict
         # parse happens before the file-existence check, so this raises
         # ValueError regardless of the input file.
-        _set_argv(monkeypatch, real_config, "{'x': __import__('os').system('echo pwned')}")
+        argument = "{'x': __import__('os').system('echo pwned')}"
         with pytest.raises(ValueError):
-            parse_hybrid_arguments(inputfile=real_config)
+            parse_hybrid_arguments(argv=[real_config, argument])
 
-    def test_function_call_payload_is_rejected(self, monkeypatch, real_config):
-        _set_argv(monkeypatch, real_config, "{'x': open('/etc/passwd').read()}")
+    def test_function_call_payload_is_rejected(self, real_config):
+        argument = "{'x': open('/etc/passwd').read()}"
         with pytest.raises(ValueError):
-            parse_hybrid_arguments(inputfile=real_config)
+            parse_hybrid_arguments(argv=[real_config, argument])
 
-    def test_non_dict_literal_is_rejected(self, monkeypatch, real_config):
+    def test_non_dict_literal_is_rejected(self, real_config):
         # A bare set literal is valid Python but not a config dict.
-        _set_argv(monkeypatch, real_config, "{1, 2, 3}")
+        argument = "{1, 2, 3}"
         with pytest.raises(ValueError):
-            parse_hybrid_arguments(inputfile=real_config)
+            parse_hybrid_arguments(argv=[real_config, argument])
 
 
 @pytest.mark.parametrize("name", ["input.yml", "input.YAML"])
-def test_word_pytest_in_the_config_path_does_not_hide_the_file(
-    monkeypatch, tmp_path, name
-):
+def test_word_pytest_in_the_config_path_does_not_hide_the_file(tmp_path, name):
     """Such a path used to count as a pytest run, so the file was ignored."""
     config = tmp_path / "pytest-demo" / name
     config.parent.mkdir()
     config.write_text("a: 1")
-    monkeypatch.setattr(sys, "argv", ["/app/assetutilities", str(config)])
-    assert parse_hybrid_arguments()[0] == str(config)
-
-
-def test_pytest_runner_with_a_config_file_still_counts_as_pytest(
-    monkeypatch, real_config
-):
-    monkeypatch.setattr(sys, "argv", ["/usr/bin/pytest", real_config])
-    assert parse_hybrid_arguments()[0] is None
+    assert parse_hybrid_arguments(argv=[str(config)])[0] == str(config)

@@ -27,7 +27,6 @@ PDF page manipulation and extraction:
 - `process_cfg_files(cfg)` - Process multiple PDF files from config
 
 ### Additional Modules
-- `fillable_pdf.py` - Handle fillable PDF forms (fill fields, extract data)
 - `pdf_comments.py` - Add, read, and manipulate PDF annotations
 - `pdf_reports.py` - Generate PDF reports from data
 
@@ -58,13 +57,11 @@ pdf:
 ### Common Workflows
 1. **Table Extraction**: PDF → tabula/camelot → DataFrame → CSV/Excel
 2. **Page Extraction**: Multi-page PDF → Extract range → New PDF
-3. **Form Processing**: Fillable PDF → Fill fields → Save completed form
-4. **Report Generation**: DataFrame → Generate styled PDF report
+3. **Report Generation**: DataFrame → Generate styled PDF report
 
 ## Module Location
 - Read: `src/assetutilities/modules/pdf_utilities/read_pdf.py`
 - Edit: `src/assetutilities/modules/pdf_utilities/edit_pdf.py`
-- Forms: `src/assetutilities/modules/pdf_utilities/fillable_pdf.py`
 - Comments: `src/assetutilities/modules/pdf_utilities/pdf_comments.py`
 - Reports: `src/assetutilities/modules/pdf_utilities/pdf_reports.py`
 

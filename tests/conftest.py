@@ -50,15 +50,8 @@ def _extend_sys_path() -> None:
 _extend_sys_path()
 
 
-WINDOWS_ONLY_SEGMENTS = {
-    "excel_utilities",
-    "word_utilities",
-    "file_edit",
-    "file_management",
-    "visualization",
-    "yaml_utlities",
-    "zip_utilities",
-}
+# Exporting a range as a picture needs Microsoft Excel.
+WINDOWS_ONLY_SEGMENTS = {"excel_utilities"}
 
 ORCAFLEX_SENTINELS = ("orcaflex", "orca_flex", "orcawave")
 

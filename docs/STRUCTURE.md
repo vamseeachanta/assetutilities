@@ -2,27 +2,8 @@
 
 | Path | Purpose | Owner | Rules |
 | --- | --- | --- | --- |
-| .agent-os/ | Defines Agent OS commands, project context and instructions for planning and executing repository work. |  |  |
-| .agent-os/agent_learning/ | Sets thresholds for recognizing task patterns and supplies the agent learning report template. |  |  |
-| .agent-os/agent_os/ | Contains Python commands for managing and creating module agents. |  |  |
-| .agent-os/agent_os/commands/ | Implements agent management and module-agent creation commands and retains a dated copy of the creation command. |  |  |
-| .agent-os/cli/ | Provides the Agent OS command-line entry point, interactive prompts and progress display. |  |  |
-| .agent-os/commands/ | Implements commands for specification writing, task execution, Git operations, test automation and environment setup. |  |  |
-| .agent-os/context/ | Records domain knowledge, project patterns and team conventions in YAML for agent context. |  |  |
-| .agent-os/docs/ | Indexes Agent OS slash commands and their subcommands in a reference table. |  |  |
-| .agent-os/instructions/ | Gives step-by-step procedures for product planning, specification writing and task execution. |  |  |
-| .agent-os/integration/ | Connects specification generation with context optimization, prompt revision and workflow updates. |  |  |
-| .agent-os/modules/ | Implements agent assignment, learning, task progress tracking and prompt refinement. |  |  |
-| .agent-os/product/ | Records the product mission, roadmap, technology stack and design decisions. |  |  |
-| .agent-os/progress/ | Provides a template for reporting session status, task counts and execution metrics. |  |  |
-| .agent-os/resources/ | Catalogs agent definitions and external templates for AI-assisted development. |  |  |
-| .agent-os/standards/ | Sets out coding conventions, development practices and technology choices for Agent OS work. |  |  |
-| .agent-os/sub-agents/ | Defines the responsibilities of deployment, development and testing agents. |  |  |
-| .agent-os/templates/ | Provides templates for repository agent instructions and trunk-based Git configuration. |  |  |
 | .claude/ | Holds repository instructions, settings, hooks and skill guides for Claude. |  |  |
-| .claude/helpers/ | Provides setup and checkpoint scripts for Claude, GitHub and MCP integration. |  |  |
 | .claude/hooks/ | Contains scripts for pre-task readiness checks and recording corrections. |  |  |
-| .claude/memory/ | Records session context specific to the assetutilities repository. |  |  |
 | .claude/skills/ | Indexes skill guides for tabular data, PDF processing and visualization. |  |  |
 | .claude/skills/data-management/ | Explains how to load, filter and transform tabular data using YAML configuration. |  |  |
 | .claude/skills/pdf-utilities/ | Explains how to extract tables, edit pages and work with forms and comments in PDFs. |  |  |
@@ -32,8 +13,6 @@
 | .git-commands/ | Implements Git repository management commands and their slash-command interface. |  |  |
 | .github/ | Configures dependency updates and repository automation on GitHub. |  |  |
 | .github/workflows/ | Defines GitHub Actions jobs for tests, source hygiene, documentation, PDF integration and releases. |  |  |
-| .planning/ | Stores planning approval records indexed by issue number. |  |  |
-| .planning/plan-approved/ | Records plan approval timestamps for individual issues. |  |  |
 | .vscode/ | Configures editor settings, debugging and suggested extensions for Visual Studio Code. |  |  |
 | config/ | Holds shell environment settings, repository layout rules, quality baselines and a data validation template. |  |  |
 | config/quality/ | Records the Bandit security scan and Python source hygiene baselines. |  |  |
@@ -166,8 +145,6 @@
 | scripts/bash/poetry/ | Creates standard and developer environments with Poetry. |  |  |
 | scripts/bat/ | Provides Windows batch files for daily Git updates, commits and pushes. |  |  |
 | scripts/ci/ | Maps changed paths to pytest targets for continuous integration and records quarantined tests. |  |  |
-| scripts/cli/ | Contains Agent OS and slash-command launchers and Bash completion definitions. |  |  |
-| scripts/context/ | Checks agent context files, analyzes usage patterns and schedules routine context checks. |  |  |
 | scripts/dev/ | Provides developer commands for setting up a uv environment and executing planned tasks. |  |  |
 | scripts/diagnostics/ | Explains which pytest targets continuous integration selects for a given set of changed paths. |  |  |
 | scripts/enforcement/ | Checks staged files for unresolved Git conflict markers. |  |  |
@@ -180,8 +157,6 @@
 | scripts/release/ | Builds Python distributions and validates release artifacts. |  |  |
 | scripts/reporting/ | Builds the developer tools HTML report and its change data from public API calls. |  |  |
 | scripts/reports/ | Builds calculation and constants reference reports using HTML templates and stylesheets. |  |  |
-| scripts/review/ | Holds review findings for repository changes. |  |  |
-| scripts/review/results/ | Preserves the combined review findings for the repository structure plan. |  |  |
 | scripts/tools/ | Provides a command-line tool for managing the web resources used by module agents. |  |  |
 | slash_commands/ | Implements a slash command for trunk-based Git development and branch cleanup. |  |  |
 | src/ | Contains the assetutilities Python package and separate Agent OS workflow modules. |  |  |
@@ -195,7 +170,6 @@
 | src/assetutilities/devtools/ | Provides repository maintenance commands for modernizing dependencies, organizing directories and distributing commands. |  |  |
 | src/assetutilities/line_dynamics_report/ | Reproduces workbook formulas for line bending reports and layback summaries in Python. |  |  |
 | src/assetutilities/modules/ | Groups workflow implementations for tabular data, spreadsheets, PDF documents, YAML, Git and ZIP archives. |  |  |
-| src/assetutilities/tests/ | Contains package-side tests for engineering calculations such as pipeline, riser and wellhead fatigue analyses. |  |  |
 | src/assetutilities/units/ | Parses engineering quantities, applies unit policies and formats calculated values for output. |  |  |
 | src/assetutilities/workflow_api/ | Defines how workflows accept inputs, run, record results and publish artifacts. |  |  |
 | src/modules/ | Holds Agent OS extensions for specification creation, cross-repository integration and web resource processing. |  |  |

@@ -71,6 +71,10 @@ workflows:
     input: examples/workflows/yaml_utilities/input.yml
     outputs:
       - examples/workflows/yaml_utilities/results/input.yml
+    result:
+      # The resolved placeholders; the only file is the saved configuration.
+      kind: in_memory
+      key: placeholder_tests
     test: uv run python -m assetutilities examples/workflows/yaml_utilities/input.yml
     runtime: fast
 
@@ -79,6 +83,10 @@ workflows:
     input: examples/workflows/file_management/input.yml
     outputs:
       - examples/workflows/file_management/results/input.yml
+    result:
+      # The files found; the only file written is the saved configuration.
+      kind: in_memory
+      key: file_management
     test: uv run python -m assetutilities examples/workflows/file_management/input.yml
     runtime: fast
 

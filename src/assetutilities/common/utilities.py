@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -13,16 +14,11 @@ from assetutilities.common.data import SaveData
 save_data = SaveData()
 
 
-def get_valid_file_name(file_name: str) -> None:
-    pass
-
-
 def get_module_path(module: Optional[str] = None) -> str:
+    """Return the directory of a package, or the source file of a plain module."""
     # The deprecated `imp` module was removed in Python 3.12; use importlib
     # (review 2026-05-23). `imp.find_module` returned the package directory for
     # packages and the source file for plain modules; reproduce that here.
-    import importlib.util
-
     if module is None:
         module_path = __name__
         module = module_path.split(".")[0]
@@ -38,86 +34,50 @@ def get_module_path(module: Optional[str] = None) -> str:
     raise ImportError(f"Could not resolve path for module '{module}'")
 
 
-# Determine if file is valid
+def _find_path(
+    path: Any,
+    analysis_root_folder: Optional[str],
+    exists: Callable[[Any], bool],
+    kind: str,
+) -> tuple[bool, Any]:
+    """Look up a path that may be relative to the analysis root.
+
+    A relative path is tried in ``analysis_root_folder`` first, so that paths in
+    a configuration win over the current directory. Returns whether it was found,
+    and the path: resolved when found, as given when not.
+    """
+    in_root = None
+    if analysis_root_folder is not None and not os.path.isabs(path):
+        in_root = os.path.join(analysis_root_folder, path)
+        if exists(in_root):
+            return True, in_root
+
+    if exists(path):
+        return True, os.path.abspath(path)
+
+    if in_root is None:
+        logger.error(f"{kind} not found: {path}")
+    else:
+        in_cwd = os.path.join(os.getcwd(), path)
+        logger.error(
+            f"{kind} not found: {path} "
+            f"(checked analysis_root: {in_root} and cwd: {in_cwd})"
+        )
+    return False, path
+
+
 def is_dir_valid_func(
     dir: Any, analysis_root_folder: Optional[str] = None
 ) -> tuple[bool, Any]:
-    dir_is_valid = True
-    
-    # MODIFIED: Always check analysis_root_folder FIRST when provided
-    # This ensures config-relative paths take priority over CWD-relative paths
-    if analysis_root_folder is not None and not os.path.isabs(dir):
-        # For relative paths, try analysis_root_folder first
-        file_name_analysis_root = os.path.join(analysis_root_folder, dir)
-        if os.path.isdir(file_name_analysis_root):
-            dir = file_name_analysis_root
-            return dir_is_valid, dir
-    
-    # Check if directory exists as-is (absolute path or relative to CWD)
-    if os.path.isdir(dir):
-        # Convert to absolute path for consistency
-        dir = os.path.abspath(dir)
-    else:
-        # Directory doesn't exist as-is, try other locations
-        if analysis_root_folder is not None and os.path.isabs(dir):
-            # Absolute path that doesn't exist - no fallback
-            dir_is_valid = False
-            logger.error(f"Directory not found: {dir}")
-        else:
-            # Try CWD for relative paths
-            file_name_cwd = os.path.join(os.getcwd(), dir)
-            if os.path.isdir(file_name_cwd):
-                dir = file_name_cwd
-            else:
-                dir_is_valid = False
-                if analysis_root_folder is not None:
-                    file_name_analysis_root = os.path.join(analysis_root_folder, dir)
-                    logger.error(f"Directory not found: {dir} (checked analysis_root: {file_name_analysis_root} and cwd: {file_name_cwd})")
-                else:
-                    logger.error(f"Directory not found: {dir}")
-
-    return dir_is_valid, dir
+    """Return ``(found, directory)``; see :func:`_find_path` for the order."""
+    return _find_path(dir, analysis_root_folder, os.path.isdir, "Directory")
 
 
-# Determine if file is valid
 def is_file_valid_func(
     file_name: Any, analysis_root_folder: Optional[str] = None
 ) -> tuple[bool, Any]:
-    file_is_valid = True
-    
-    # MODIFIED: Always check analysis_root_folder FIRST when provided
-    # This ensures config-relative paths take priority over CWD-relative paths
-    if analysis_root_folder is not None and not os.path.isabs(file_name):
-        # For relative paths, try analysis_root_folder first
-        file_name_analysis_root = os.path.join(analysis_root_folder, file_name)
-        if os.path.isfile(file_name_analysis_root):
-            file_name = file_name_analysis_root
-            return file_is_valid, file_name
-    
-    # Check if file exists as-is (absolute path or relative to CWD)
-    if os.path.isfile(file_name):
-        # Convert to absolute path for consistency
-        file_name = os.path.abspath(file_name)
-    else:
-        # File doesn't exist as-is, try other locations
-        if analysis_root_folder is not None and os.path.isabs(file_name):
-            # Absolute path that doesn't exist - no fallback
-            file_is_valid = False
-            logger.error(f"File not found: {file_name}")
-        else:
-            # Try CWD for relative paths
-            file_name_cwd = os.path.join(os.getcwd(), file_name)
-            if os.path.isfile(file_name_cwd):
-                file_name = file_name_cwd
-            else:
-                file_is_valid = False
-                if analysis_root_folder is not None:
-                    file_name_analysis_root = os.path.join(analysis_root_folder, file_name)
-                    logger.error(f"File not found: {file_name} (checked analysis_root: {file_name_analysis_root} and cwd: {file_name_cwd})")
-                else:
-                    logger.error(f"File not found: {file_name}")
-
-    return file_is_valid, file_name
+    """Return ``(found, file)``; see :func:`_find_path` for the order."""
+    return _find_path(file_name, analysis_root_folder, os.path.isfile, "File")
 
 
 def _library_directory(library_name: str) -> Path:
@@ -171,6 +131,7 @@ def get_repository_filepath(cfg: dict[str, Any]) -> tuple[bool, str]:
 
 
 def add_cwd_to_filename(file_name: str, cwd: Optional[str] = None) -> str:
+    """Join a relative file name to ``cwd`` (default: the current directory)."""
     if cwd is None:
         cwd = os.getcwd()
     if not file_name.startswith(os.path.sep):
@@ -180,7 +141,7 @@ def add_cwd_to_filename(file_name: str, cwd: Optional[str] = None) -> str:
 
 
 def get_common_name_from_2_filenames(filename1: str, filename2: str) -> str:
-    # get file root directory
+    """Return the first stem plus the part of the second stem that differs."""
     stem1 = Path(filename1).stem
     stem2 = Path(filename2).stem
     commonprefix = os.path.commonprefix([stem1, stem2])
@@ -192,7 +153,8 @@ def get_common_name_from_2_filenames(filename1: str, filename2: str) -> str:
 def get_colors(
     set: str = "single", n: int = 15
 ) -> Union[list[str], dict[str, list[str]]]:
-    """
+    """Return ``n``-dependent hex colours: one list, or three shades per colour.
+
     https://help.tableau.com/current/pro/desktop/en-us/formatting_create_custom_colors.htm
     """
 
@@ -285,6 +247,7 @@ def get_colors(
 
 
 def save_application_cfg(cfg_base: Any) -> None:
+    """Write the configuration as YAML into its result folder."""
     output_dir = cfg_base.Analysis["result_folder"]
 
     filename = cfg_base.Analysis["file_name"]
