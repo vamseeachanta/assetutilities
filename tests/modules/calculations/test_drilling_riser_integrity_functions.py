@@ -1,5 +1,5 @@
-# ABOUTME: Tests for deep water drilling riser integrity calculations per AMJIG
-# ABOUTME: Rev 1/2 (1998-2000) and rpt001-3 (1997) guidelines.
+# ABOUTME: Tests for deep water drilling riser integrity calculations:
+# ABOUTME: behaviour, hand-checked values and refusal of non-physical inputs.
 
 import math
 import pytest
@@ -285,3 +285,102 @@ class TestAnnualFatigueDamage:
         expected = 2000 / 20000 + 800 / 8000 + 400 / 2000
         result = annual_fatigue_damage(sea_states)
         assert result == pytest.approx(expected, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Hand-checked values: the arithmetic is worked in the comment, not in code
+# ---------------------------------------------------------------------------
+class TestHandChecks:
+    def test_effective_tension_turns_to_compression(self):
+        # 100 kN at the top; 2 kN/m over 60 m weighs 120 kN: 100 - 120 = -20 kN
+        assert riser_effective_tension(100e3, 2e3, 60.0) == pytest.approx(-20e3)
+
+    def test_collapse_pressure(self):
+        # t/D = 0.05, cubed = 1.25e-4; 2 * 207 GPa * 1.25e-4 = 51.75 MPa; / 0.91 = 56.868 MPa
+        p_c = riser_collapse_pressure(E=207e9, t=0.025, D=0.5, nu=0.3)
+        assert p_c == pytest.approx(56.868e6, rel=1e-5)
+
+    def test_top_tension_suspended_with_stack(self):
+        # 2 kN/m * 1000 m = 2000 kN, plus 1500 kN of stack = 3500 kN; * 1.2 = 4200 kN
+        assert minimum_top_tension(2e3, 1000.0, 1.5e6, 1.2) == pytest.approx(4.2e6)
+
+    def test_top_tension_without_stack(self):
+        # The wellhead carries the stack: 2000 kN * 1.2 = 2400 kN
+        assert minimum_top_tension(2e3, 1000.0, 0.0, 1.2) == pytest.approx(2.4e6)
+
+    def test_tensile_utilization(self):
+        # 0.02 m2 * 450 MPa = 9 MN; 4.5 / 9 = 0.5
+        assert tensile_utilization(4.5e6, 0.02, 450e6) == pytest.approx(0.5)
+
+    def test_bending_moment(self):
+        # 1.5 MN * 0.2 m = 0.3 MN m
+        assert bending_moment_from_offset(1.5e6, 0.2) == pytest.approx(0.3e6)
+
+    def test_combined_utilization(self):
+        # 2 / 8 + 0.3 / 1.2 = 0.25 + 0.25
+        assert combined_loading_utilization(2e6, 8e6, 0.3e6, 1.2e6) == pytest.approx(0.5)
+
+    def test_annual_damage(self):
+        # 1e5 / 1e7 + 2e4 / 1e6 = 0.01 + 0.02; the third range is below the fatigue limit
+        sea_states = [
+            {"n_cycles": 1e5, "N_f": 1e7},
+            {"n_cycles": 2e4, "N_f": 1e6},
+            {"n_cycles": 3e6, "N_f": math.inf},
+        ]
+        assert annual_fatigue_damage(sea_states) == pytest.approx(0.03)
+
+
+# ---------------------------------------------------------------------------
+# Refusal of non-physical inputs
+# ---------------------------------------------------------------------------
+VALID = {
+    riser_effective_tension: dict(t_top=1e6, w_sub=1e3, z=10.0),
+    riser_collapse_pressure: dict(E=207e9, t=0.02, D=0.5, nu=0.3),
+    minimum_top_tension: dict(w_sub=1e3, L=100.0, bop_weight=1e5, safety_factor=1.1),
+    tensile_utilization: dict(t_eff=1e6, a_steel=0.02, f_y=450e6),
+    bending_moment_from_offset: dict(t_eff=1e6, delta=0.1),
+    combined_loading_utilization: dict(t_eff=1e6, t_allow=2e6, M=1e5, M_allow=1e6),
+}
+ZERO_REFUSED = {"E", "t", "D", "a_steel", "f_y", "t_allow", "M_allow", "safety_factor"}
+
+
+class TestRefusals:
+    @pytest.mark.parametrize("bad", [-1.0, math.nan, math.inf])
+    @pytest.mark.parametrize(
+        ("func", "name"), [(f, name) for f, kwargs in VALID.items() for name in kwargs]
+    )
+    def test_negative_or_non_finite_input(self, func, name, bad):
+        with pytest.raises(ValueError, match=rf"^{name} must be"):
+            func(**{**VALID[func], name: bad})
+
+    @pytest.mark.parametrize(
+        ("func", "name"), [(f, name) for f, kwargs in VALID.items() for name in kwargs]
+    )
+    def test_zero_input(self, func, name):
+        kwargs = {**VALID[func], name: 0.0}
+        if name in ZERO_REFUSED:
+            with pytest.raises(ValueError, match=rf"^{name} must be"):
+                func(**kwargs)
+        else:
+            assert math.isfinite(func(**kwargs))
+
+    def test_wall_not_below_radius(self):
+        with pytest.raises(ValueError, match="^t must be below D / 2"):
+            riser_collapse_pressure(E=207e9, t=0.25, D=0.5, nu=0.3)
+
+    def test_poisson_ratio_above_half(self):
+        with pytest.raises(ValueError, match="^nu must be between 0 and 0.5"):
+            riser_collapse_pressure(E=207e9, t=0.02, D=0.5, nu=0.51)
+
+    def test_safety_factor_below_one(self):
+        with pytest.raises(ValueError, match="^safety_factor must be"):
+            minimum_top_tension(1e3, 100.0, 1e5, 0.99)
+
+    @pytest.mark.parametrize(
+        ("key", "bad"),
+        [("n_cycles", -1.0), ("n_cycles", math.nan), ("N_f", 0.0), ("N_f", -1.0), ("N_f", math.nan)],
+    )
+    def test_sea_state_is_named(self, key, bad):
+        good = {"n_cycles": 1e3, "N_f": 1e6}
+        with pytest.raises(ValueError, match=rf"^sea_states\[1\]\['{key}'\]"):
+            annual_fatigue_damage([good, {**good, key: bad}])

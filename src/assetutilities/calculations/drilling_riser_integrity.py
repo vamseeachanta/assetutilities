@@ -1,7 +1,32 @@
-# ABOUTME: Deep water drilling riser integrity calculations per AMJIG Rev 1/2
-# ABOUTME: (1998-2000) and rpt001-3 Part 1 Inspection (Nov 1997) guidelines.
+# ABOUTME: Deep water drilling riser integrity calculations: tension, collapse, utilization, damage.
+# ABOUTME: Each function states its units, valid range and the reference it implements.
+"""Screening formulas for a deep water drilling riser.
 
-from typing import Sequence, Dict
+Units are the caller's, and must be consistent: SI (N, m, Pa) throughout, or lbf with one
+length unit. Inputs outside the stated range raise ``ValueError`` naming the argument.
+
+References:
+
+- [ABS] ABS, Guidance Notes on Drilling Riser Analysis, July 2017. Public; its equations
+  (3.1) to (3.3) are quoted there from API RP 16Q, 2nd edition, April 2017.
+- [WT] Windenburg and Trilling, "Collapse by Instability of Thin Cylindrical Shells under
+  External Pressure", US Experimental Model Basin Report 385, 1934, equation [A] (Bresse, Bryan).
+- [C203] DNV-RP-C203, Fatigue Design of Offshore Steel Structures: Palmgren-Miner sum.
+
+This module was first written against the Atlantic Margin Joint Industry Group (AMJIG) deep water
+drilling riser integrity guidelines (1998 to 2000). That document is not public, and no formula
+here has been traced to one of its clauses.
+"""
+
+import math
+from typing import Dict, Sequence
+
+
+def _check(name: str, value: float, *, positive: bool = False) -> None:
+    """Refuse a non-finite or negative value, and zero when ``positive``."""
+    if not math.isfinite(value) or value < 0 or (positive and value == 0):
+        kind = "positive" if positive else "non-negative"
+        raise ValueError(f"{name} must be a finite, {kind} number, got {value}")
 
 
 def riser_effective_tension(t_top: float, w_sub: float, z: float) -> float:
@@ -9,39 +34,61 @@ def riser_effective_tension(t_top: float, w_sub: float, z: float) -> float:
 
     T_eff(z) = T_top - w_sub * z
 
-    The effective tension accounts for the submerged weight of riser pipe,
-    mud, and contents above the cross-section of interest.
+    A negative result is effective compression: the top tension does not carry the riser
+    above that depth.
 
     Args:
-        t_top: Effective tension at the top of the riser (N or lbf).
-        w_sub: Submerged weight per unit length of the riser (N/m or lbf/ft).
-        z: Depth below the riser top at which tension is evaluated (m or ft).
+        t_top: Effective tension at the top of the riser (N or lbf), >= 0.
+        w_sub: Submerged weight per unit length, contents included (N/m or lbf/ft), >= 0.
+        z: Depth below the riser top at which tension is evaluated (m or ft), >= 0.
 
     Returns:
-        Effective tension at depth z.
+        Effective tension at depth z (N or lbf).
+
+    Raises:
+        ValueError: If an input is negative or not finite.
+
+    Reference: vertical equilibrium of a uniform riser; [ABS] 5/5.5 step iv counts the same
+    weights (riser, contents, buoyancy, auxiliary lines).
     """
+    _check("t_top", t_top)
+    _check("w_sub", w_sub)
+    _check("z", z)
     return t_top - w_sub * z
 
 
 def riser_collapse_pressure(E: float, t: float, D: float, nu: float) -> float:
-    """Return the critical riser collapse pressure (Timoshenko thin-shell formula).
+    """Return the elastic collapse pressure of a long, thin, round pipe.
 
     P_c = 2 * E * (t / D)^3 / (1 - nu^2)
 
-    This is the elastic (Timoshenko) critical external pressure for a thin
-    cylindrical shell and is applicable for deep-water risers where the
-    D/t ratio is large.
+    Valid for a thin, geometrically perfect pipe that buckles before it yields. It ignores
+    yield and ovality, so for a thick pipe it overstates the collapse pressure; check yield
+    collapse separately.
 
     Args:
-        E: Young's modulus of the pipe material (Pa or psi).
-        t: Wall thickness of the riser pipe (m or in).
-        D: Outer diameter of the riser pipe (m or in).
-        nu: Poisson's ratio of the pipe material (dimensionless).
+        E: Young's modulus of the pipe material (Pa or psi), > 0.
+        t: Wall thickness (m or in), > 0 and below D / 2.
+        D: Pipe diameter (m or in), > 0. The reference uses the diameter to the middle of
+            the wall; the outside diameter gives a slightly lower (safe) pressure.
+        nu: Poisson's ratio of the pipe material (dimensionless), 0 to 0.5.
 
     Returns:
-        Critical collapse pressure in the same pressure units as E.
+        Critical external pressure in the units of E.
+
+    Raises:
+        ValueError: If an input is outside its range.
+
+    Reference: [WT] equation [A].
     """
-    return 2.0 * E * (t / D) ** 3 / (1.0 - nu ** 2)
+    _check("E", E, positive=True)
+    _check("t", t, positive=True)
+    _check("D", D, positive=True)
+    if t >= D / 2.0:
+        raise ValueError(f"t must be below D / 2 = {D / 2.0}, got {t}")
+    if not 0.0 <= nu <= 0.5:
+        raise ValueError(f"nu must be between 0 and 0.5, got {nu}")
+    return 2.0 * E * (t / D) ** 3 / (1.0 - nu**2)
 
 
 def minimum_top_tension(
@@ -50,61 +97,93 @@ def minimum_top_tension(
     bop_weight: float,
     safety_factor: float,
 ) -> float:
-    """Return the required minimum top tension for the riser system.
+    """Return the static top tension that carries a suspended riser and its stack.
 
-    T_min = (w_sub * L + BOP_weight) * safety_factor
+    T_min = (w_sub * L + bop_weight) * safety_factor
 
-    The minimum top tension must support the full submerged weight of the
-    riser string plus the BOP stack, with an additional safety margin.
+    Load case: the riser hangs free with ``bop_weight`` on its lower end. [ABS] 6/3 gives two
+    such cases: the riser carries the LMRP alone after a disconnect, or the BOP stack while it
+    is run or retrieved. Pass the submerged weight of what actually hangs.
+
+    Connected riser: the BOP stack sits on the wellhead, so ``bop_weight`` is 0. This function
+    is then still not the code minimum. [ABS] equations (3.1) and (3.2), from API RP 16Q, add
+    the mud column, weight and buoyancy tolerances, tensioner efficiency and the loss of a
+    tensioner, all of which are left out here.
 
     Args:
-        w_sub: Submerged weight per unit length of the riser (N/m or lbf/ft).
-        L: Total riser length from surface to mudline (m or ft).
-        bop_weight: Submerged weight of the BOP stack (N or lbf).
-        safety_factor: Dimensionless safety factor applied to the total load
-            (typically 1.10 to 1.25 per AMJIG guidelines).
+        w_sub: Submerged weight per unit length of the riser (N/m or lbf/ft), >= 0.
+        L: Suspended riser length (m or ft), >= 0.
+        bop_weight: Submerged weight hanging below the riser (N or lbf), >= 0.
+        safety_factor: Factor on the total static load (dimensionless), >= 1. The caller
+            takes it from the governing standard; dynamic hang-off load is not included.
 
     Returns:
-        Required minimum top tension.
+        Static top tension (N or lbf).
+
+    Raises:
+        ValueError: If an input is outside its range.
+
+    Reference: vertical equilibrium; load cases from [ABS] 6/3. No published source was found
+    for the factored sum itself.
     """
+    _check("w_sub", w_sub)
+    _check("L", L)
+    _check("bop_weight", bop_weight)
+    if not math.isfinite(safety_factor) or safety_factor < 1.0:
+        raise ValueError(f"safety_factor must be a finite number >= 1, got {safety_factor}")
     return (w_sub * L + bop_weight) * safety_factor
 
 
 def tensile_utilization(t_eff: float, a_steel: float, f_y: float) -> float:
-    """Return the riser joint tensile utilization ratio.
+    """Return the riser joint tensile utilization ratio against yield.
 
     U_t = T_eff / (A_steel * F_y)
 
-    A utilization of 1.0 indicates the pipe is at its axial yield capacity.
-    Values less than 1.0 are required for structural acceptability.
+    1.0 is axial yield of the pipe body. The allowable fraction of yield comes from the
+    governing standard and is not applied here.
 
     Args:
-        t_eff: Effective tension in the riser at the cross-section of interest
-            (N or lbf).
-        a_steel: Cross-sectional area of the steel pipe wall (m^2 or in^2).
-        f_y: Specified minimum yield strength of the pipe material (Pa or psi).
+        t_eff: Tension at the section of interest (N or lbf), >= 0. Compression is refused:
+            a negative ratio would read as acceptable.
+        a_steel: Cross-sectional area of the steel pipe wall (m^2 or in^2), > 0.
+        f_y: Specified minimum yield strength (Pa or psi), > 0.
 
     Returns:
         Dimensionless tensile utilization ratio.
+
+    Raises:
+        ValueError: If an input is outside its range.
+
+    Reference: definition of mean axial stress over yield strength.
     """
+    _check("t_eff", t_eff)
+    _check("a_steel", a_steel, positive=True)
+    _check("f_y", f_y, positive=True)
     return t_eff / (a_steel * f_y)
 
 
 def bending_moment_from_offset(t_eff: float, delta: float) -> float:
-    """Return the bending moment at a critical riser section due to lateral offset.
+    """Return the moment of the tension about a section offset from its line of action.
 
-    M = T_eff * delta  (small-angle approximation)
+    M = T_eff * delta
 
-    This simplification is valid when the lateral offset delta is small
-    relative to the riser length (i.e., the angle of inclination is small).
+    Valid for a small offset compared with the riser length. Bending stiffness and lateral
+    load along the riser are ignored.
 
     Args:
-        t_eff: Effective tension in the riser at the critical section (N or lbf).
-        delta: Lateral offset of the riser at the critical section (m or ft).
+        t_eff: Effective tension at the section (N or lbf), >= 0.
+        delta: Size of the lateral offset (m or ft), >= 0.
 
     Returns:
-        Bending moment at the critical section (N·m or lbf·ft).
+        Bending moment at the section (N*m or lbf*ft).
+
+    Raises:
+        ValueError: If an input is negative or not finite.
+
+    Reference: statics (force times lever arm).
     """
+    _check("t_eff", t_eff)
+    _check("delta", delta)
     return t_eff * delta
 
 
@@ -114,42 +193,63 @@ def combined_loading_utilization(
     M: float,
     M_allow: float,
 ) -> float:
-    """Return the combined tension-bending utilization per AMJIG interaction formula.
+    """Return the combined tension and bending utilization as a linear sum.
 
     U_combined = T_eff / T_allow + M / M_allow
 
-    The riser joint is structurally acceptable when U_combined < 1.0.
+    The section is acceptable when the sum is at most 1.0. Hoop stress from pressure is not
+    included.
 
     Args:
-        t_eff: Applied effective tension (N or lbf).
-        t_allow: Allowable tension capacity (N or lbf).
-        M: Applied bending moment at the critical section (N·m or lbf·ft).
-        M_allow: Allowable bending moment capacity (N·m or lbf·ft).
+        t_eff: Applied tension (N or lbf), >= 0.
+        t_allow: Allowable tension (N or lbf), > 0.
+        M: Size of the applied bending moment (N*m or lbf*ft), >= 0. A negative moment is
+            refused because it would reduce the sum.
+        M_allow: Allowable bending moment (N*m or lbf*ft), > 0.
 
     Returns:
-        Dimensionless combined utilization ratio. Values < 1.0 are acceptable.
+        Dimensionless combined utilization ratio.
+
+    Raises:
+        ValueError: If an input is outside its range.
+
+    Reference: superposition of axial and bending stress in a linear elastic section.
     """
+    _check("t_eff", t_eff)
+    _check("t_allow", t_allow, positive=True)
+    _check("M", M)
+    _check("M_allow", M_allow, positive=True)
     return t_eff / t_allow + M / M_allow
 
 
 def annual_fatigue_damage(
     sea_states: Sequence[Dict[str, float]],
 ) -> float:
-    """Return the Palmgren-Miner annual fatigue damage accumulated across all sea states.
+    """Return the Palmgren-Miner annual fatigue damage over all sea states.
 
-    D_annual = sum(n_cycles_i / N_f_i)  for each sea state i
+    D_annual = sum(n_cycles_i / N_f_i)
 
-    Per AMJIG guidelines, the annual fatigue life is acceptable when
-    D_annual < 1 / design_fatigue_factor (typically DFF = 3 to 10).
+    The design fatigue factor is not applied: compare D_annual * design life with
+    1 / design fatigue factor from the governing standard.
 
     Args:
         sea_states: Sequence of dicts, each containing:
-            - ``n_cycles``: Number of stress cycles in the sea state per year.
-            - ``N_f``: Fatigue life (number of cycles to failure) at the
-              governing stress range for that sea state, from an S-N curve.
+            - ``n_cycles``: Stress cycles in the sea state per year (cycles/year), >= 0.
+            - ``N_f``: Cycles to failure at the governing stress range, from an S-N curve
+              (cycles), > 0. Infinity is accepted for a range below the fatigue limit.
 
     Returns:
-        Dimensionless annual fatigue damage fraction (Palmgren-Miner sum).
-        A value of 1.0 represents exhaustion of the full fatigue life.
+        Annual fatigue damage (fraction of life per year); 0.0 for an empty sequence.
+
+    Raises:
+        ValueError: If a value is outside its range; the message gives the sea state index.
+
+    Reference: [C203], linear cumulative damage (Palmgren-Miner).
     """
-    return sum(ss["n_cycles"] / ss["N_f"] for ss in sea_states)
+    damage = 0.0
+    for i, ss in enumerate(sea_states):
+        _check(f"sea_states[{i}]['n_cycles']", ss["n_cycles"])
+        if not ss["N_f"] > 0:
+            raise ValueError(f"sea_states[{i}]['N_f'] must be positive, got {ss['N_f']}")
+        damage += ss["n_cycles"] / ss["N_f"]
+    return damage
