@@ -79,8 +79,6 @@ These repository-specific skills complement the global skills in `~/.claude/skil
 
 ## Related Documentation
 
-- [assetutilities Product Mission](../../.agent-os/product/mission.md)
-- [assetutilities Tech Stack](../../.agent-os/product/tech-stack.md)
 - [Visualization Module](../../src/assetutilities/common/visualizations.py)
 - [PDF Utilities Module](../../src/assetutilities/modules/pdf_utilities/)
 - [Data Management Module](../../src/assetutilities/common/data_management.py)
