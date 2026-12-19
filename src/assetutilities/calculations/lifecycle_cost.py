@@ -1,7 +1,24 @@
 # ABOUTME: Life cycle costing calculations per BS15663 Part 2 (2001) and
 # ABOUTME: marine transportation cost modelling per O&G Marine Transportations 0030-4.
 
+import math
 from typing import Sequence
+
+
+def _check_rate(discount_rate: float) -> None:
+    """Refuse a rate at which the factor 1 + r is zero, negative or undefined."""
+    if not (math.isfinite(discount_rate) and discount_rate > -1.0):
+        raise ValueError(
+            f"discount_rate must be a finite number above -1; got {discount_rate}"
+        )
+
+
+def _check_stream(name: str, values: Sequence[float]) -> None:
+    """Refuse an empty or non-finite yearly stream."""
+    if len(values) == 0:
+        raise ValueError(f"{name} must hold at least one value")
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError(f"{name} must hold finite numbers only")
 
 
 def net_present_value(costs: Sequence[float], discount_rate: float) -> float:
@@ -13,12 +30,18 @@ def net_present_value(costs: Sequence[float], discount_rate: float) -> float:
     NPV = sum(C_t / (1 + r)^t)  for t = 0, 1, ..., len(costs) - 1
 
     Args:
-        costs: Sequence of costs by year (year-0 first).
-        discount_rate: Annual discount rate as a decimal (e.g. 0.08 for 8%).
+        costs: Sequence of costs by year (year-0 first), at least one.
+        discount_rate: Annual discount rate as a decimal (e.g. 0.08 for 8%),
+            above -1.
 
     Returns:
         Net present value of the cost stream.
+
+    Raises:
+        ValueError: If costs is empty or not finite, or discount_rate <= -1.
     """
+    _check_stream("costs", costs)
+    _check_rate(discount_rate)
     r = discount_rate
     return sum(c / (1.0 + r) ** t for t, c in enumerate(costs))
 
@@ -35,33 +58,58 @@ def levelized_cost(
     Args:
         costs: Sequence of costs by year.
         outputs: Sequence of output quantities by year (same length as costs).
-        discount_rate: Annual discount rate as a decimal.
+        discount_rate: Annual discount rate as a decimal, above -1.
 
     Returns:
         Levelized cost per unit of output.
+
+    Raises:
+        ValueError: If a stream is empty or not finite, the lengths differ,
+            discount_rate <= -1, or the discounted output is zero.
     """
+    _check_stream("costs", costs)
+    _check_stream("outputs", outputs)
+    if len(outputs) != len(costs):
+        raise ValueError(
+            f"outputs must have the same length as costs; got {len(outputs)} "
+            f"and {len(costs)}"
+        )
+    _check_rate(discount_rate)
     r = discount_rate
     disc_costs = sum(c / (1.0 + r) ** t for t, c in enumerate(costs))
     disc_output = sum(q / (1.0 + r) ** t for t, q in enumerate(outputs))
+    if disc_output == 0.0:
+        raise ValueError("outputs must not discount to a total of zero")
     return disc_costs / disc_output
 
 
 def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) -> float:
     """Return the Annual Equivalent Cost (AEC) also known as the Capital Recovery Factor.
 
-    AEC = NPV * r / (1 - (1 + r)^(-n))
+    AEC = NPV * r / (1 - (1 + r)^(-n)), and NPV / n at r = 0 (its limit).
 
     Args:
         npv: Net present value of all life cycle costs.
-        discount_rate: Annual discount rate as a decimal.
-        life_years: Asset service life in whole years.
+        discount_rate: Annual discount rate as a decimal, above -1.
+        life_years: Asset service life in whole years, at least 1.
 
     Returns:
         Uniform annual cost equivalent to the given NPV over the asset life.
+
+    Raises:
+        ValueError: If npv is not finite, discount_rate <= -1 or life_years < 1.
     """
+    if not math.isfinite(npv):
+        raise ValueError(f"npv must be a finite number; got {npv}")
+    _check_rate(discount_rate)
+    if not life_years >= 1:
+        raise ValueError(f"life_years must be at least 1; got {life_years}")
     r = discount_rate
     n = life_years
-    return npv * r / (1.0 - (1.0 + r) ** (-n))
+    if r == 0.0:
+        return npv / n
+    # expm1/log1p keep the factor accurate as r approaches zero.
+    return npv * r / -math.expm1(-n * math.log1p(r))
 
 
 def maintenance_cost_mtbf(
