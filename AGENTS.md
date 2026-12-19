@@ -1,40 +1,55 @@
 ---
 purpose: Shared engineering utilities — project config, unit conversions, calculations, CLI tools
-entry_points: [src/assetutilities/engine.py, src/assetutilities/calculation.py, src/assetutilities/cli/]
-test_command: uv run python -m pytest tests
+entry_points: [src/assetutilities/engine.py, src/assetutilities/calculations/, src/assetutilities/units/, src/assetutilities/cli/]
+test_command: "bash scripts/ci/fast_check.sh"
 depends_on: []
 maturity: stable
 ---
 # assetutilities
 
+## Objective
+
+Provide the shared, tested building blocks of the engineering repos: unit conversion, seawater and material
+constants, offshore calculations (casing, riser, VIV, fatigue, life-cycle cost) and YAML-driven file workflows.
+It serves the engineers and agents who build on digitalmodel and worldenergydata, and anyone who imports it from PyPI.
+Its calculations reach users as MCP tools on aceengineer.com and through the analyses of the repos that import it.
+Every calculation states its units, its valid range and the reference it implements.
+
+## How to pick work
+
+1. Take the highest-priority open issue labelled `agent-ready` (`priority:high`, then medium, then low)
+   that no open PR and no `pump/*` or `desk/*` branch references. Issues labelled `mcp-candidate` count too.
+2. One issue per PR. Say `Closes #N` only when every acceptance item is met; otherwise `Refs #N`.
+3. Write the test first; run the tests of the modules you touch (the fast check below).
+4. Never merge, never force-push, never close an owner-decision issue. Stop and comment on the issue
+   if the work needs credentials, paid data, a new install or an owner decision.
+
 Standing rules: the 10 rules in fleet-ops `harness/AGENTS.md`. This file adds only what is specific to this repo.
+
+## Fast check (run before every PR)
+
+```bash
+bash scripts/ci/fast_check.sh
+```
+
+It runs the smoke set plus the tests of the modules you touched (same markers, 60 s timeout and quarantine
+as CI, Python 3.12), then the source-hygiene and repo-structure checks. About 1 minute; under 3 minutes.
+The full suite runs every night on main (`nightly-full.yml`). A test over 5 s on the GitHub runner gets
+`@pytest.mark.slow` and runs only nightly; never skip or weaken a check to save time.
 
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `src/assetutilities/` | The library: `engine.py`, `calculation.py`, `calculations/`, `units/`, `base_configs/`, `common/`, `devtools/` |
+| `src/assetutilities/` | The library: `engine.py`, `calculation.py`, `calculations/`, `units/`, `constants/`, `base_configs/`, `common/`, `devtools/` |
 | `tests/` | Tests; `tests/unit`, `tests/data_store`, `tests/hygiene` and `tests/ci` form the smoke set |
 | `docs/` | Module docs |
 
-Where each module lives and which tests and docs go with it: `docs/README.md`, `docs/maps/assetutilities-operator-map.md`, `docs/registry/module-routing.yaml` and `MODULE_STRUCTURE.md`.
-
-## PR check
-
-Python 3.12. A PR runs the smoke set plus the tests of the touched modules (2 to 3 minutes; `.github/workflows/tests.yml`).
-Run the same selection locally before pushing:
-
-```bash
-git diff --name-only origin/main...HEAD | python3 scripts/ci/select_test_targets.py --files-from -
-uv run --group test python -m pytest <xdist_targets printed above> -q -n logical --benchmark-disable \
-  --timeout=60 -m "not slow and not live_data and not pdf_integration"
-bash scripts/hygiene/check-source-hygiene.sh
-uv run python scripts/maintenance/verify_repo_structure.py
-```
-
-The full suite runs every night on main (`nightly-full.yml`). A test over 5 s on the GitHub runner gets `@pytest.mark.slow` and runs only nightly; never skip or weaken a check to save time.
+Where each module lives and which tests and docs go with it: `docs/README.md`, `docs/maps/assetutilities-operator-map.md`,
+`docs/registry/module-routing.yaml` and `MODULE_STRUCTURE.md`.
 
 ## Repo rules
 
 - This repo is public. Publish only synthetic examples and public references.
+- A calculation changes only with a test case traced to its cited reference.
 - New top-level paths must be listed in `config/repo_structure.yml`.
