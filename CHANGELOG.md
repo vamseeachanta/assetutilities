@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Seawater viscosity: Sharqawy et al. (2010) salinity correction; `seawater_properties` MCP adapter
+
+- `seawater_dynamic_viscosity` now applies the Sharqawy, Lienhard and Zubair (2010) Eq. (22)
+  salinity correction. The former factor `1 + 0.001270 S` returned 1.1883e-3 Pa s at 15 degC and
+  35 g/kg, which is the ITTC 7.5-02-01-03 kinematic viscosity number read as a dynamic viscosity.
+- Effect: seawater dynamic and kinematic viscosity rise by 2.7 % at 15 degC, 35 g/kg; kinematic
+  viscosity there is 1.1890e-6 m2/s against the ITTC table value 1.1883e-6 m2/s (+0.06 %).
+  Fresh-water values change by less than 0.01 % (pure-water coefficients at full precision).
+- New `constants.seawater_mcp.mcp_tool(payload)`: density, dynamic and kinematic viscosity from
+  temperature (0 to 40 degC) and salinity (0 to 42 g/kg); out-of-range input is refused with the
+  field name. Fixture `tests/fixtures/mcp/seawater_properties.json` (#285).
+
 ### Casing collapse: API 5C3 factor equations; `casing_rating` MCP adapter
 
 - `collapse_pressure_rating` now takes the collapse factors A, B, C, F, G and the D/t regime

@@ -1,0 +1,80 @@
+{
+  "tool": "seawater_properties",
+  "function": "assetutilities.constants.seawater.seawater_density, seawater_dynamic_viscosity, seawater_kinematic_viscosity",
+  "comparator": "published-table and closed-form",
+  "comparator_note": "Case 1 is the ITTC 7.5-02-01-03 table point quoted in issue #285. Cases 2 to 4 are the published equations written out in the fixture generator, not output of the code under test; they guard the port, not the physics.",
+  "cases": [
+    {
+      "name": "ittc_table_15C_35gkg",
+      "basis": "ITTC 7.5-02-01-03 (2011) seawater table at 15 degC and 35 g/kg, as quoted in issues #285 and #275: density 1025.9 kg/m3, kinematic viscosity 1.1883e-6 m2/s. Tolerance: 0.1 kg/m3 for density (one-decimal table value) and 1.5 % for viscosity (stated accuracy of Sharqawy et al. 2010, Eq. 22).",
+      "input": {
+        "temperature_c": 15,
+        "salinity_g_per_kg": 35
+      },
+      "expected": {
+        "density_kg_m3": 1025.9,
+        "kinematic_viscosity_m2_s": 1.1883e-06
+      },
+      "tolerance": {
+        "abs": {
+          "density_kg_m3": 0.1
+        },
+        "rel": {
+          "kinematic_viscosity_m2_s": 0.015
+        },
+        "basis": "published table precision and correlation accuracy"
+      }
+    },
+    {
+      "name": "fresh_0C",
+      "basis": "Closed form at 0 degC, 0 g/kg: EOS-80 one-atmosphere density (UNESCO Technical Paper 44) and Sharqawy et al. (2010) Eq. (22) viscosity, evaluated from the published coefficients; kinematic = dynamic / density.",
+      "input": {
+        "temperature_c": 0,
+        "salinity_g_per_kg": 0
+      },
+      "expected": {
+        "density_kg_m3": 999.842594,
+        "dynamic_viscosity_pa_s": 0.0017914194628024284,
+        "kinematic_viscosity_m2_s": 1.7917014873667489e-06
+      },
+      "tolerance": {
+        "rel": 1e-09,
+        "basis": "closed-form arithmetic in double precision"
+      }
+    },
+    {
+      "name": "ocean_25C_35gkg",
+      "basis": "Closed form at 25 degC, 35 g/kg: EOS-80 one-atmosphere density (UNESCO Technical Paper 44) and Sharqawy et al. (2010) Eq. (22) viscosity, evaluated from the published coefficients; kinematic = dynamic / density.",
+      "input": {
+        "temperature_c": 25,
+        "salinity_g_per_kg": 35
+      },
+      "expected": {
+        "density_kg_m3": 1023.3430584772268,
+        "dynamic_viscosity_pa_s": 0.0009588109917717724,
+        "kinematic_viscosity_m2_s": 9.36939947781069e-07
+      },
+      "tolerance": {
+        "rel": 1e-09,
+        "basis": "closed-form arithmetic in double precision"
+      }
+    },
+    {
+      "name": "range_corner_40C_42gkg",
+      "basis": "Closed form at 40 degC, 42 g/kg: EOS-80 one-atmosphere density (UNESCO Technical Paper 44) and Sharqawy et al. (2010) Eq. (22) viscosity, evaluated from the published coefficients; kinematic = dynamic / density.",
+      "input": {
+        "temperature_c": 40,
+        "salinity_g_per_kg": 42
+      },
+      "expected": {
+        "density_kg_m3": 1023.1642102957007,
+        "dynamic_viscosity_pa_s": 0.0007193693924572936,
+        "kinematic_viscosity_m2_s": 7.030830293109954e-07
+      },
+      "tolerance": {
+        "rel": 1e-09,
+        "basis": "closed-form arithmetic in double precision"
+      }
+    }
+  ]
+}
