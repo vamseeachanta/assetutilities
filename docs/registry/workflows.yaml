@@ -6,9 +6,7 @@
 # dispatches on cfg["basename"], and writes results next to the input.
 #
 # SCHEMA: schema_version 2 is the documented ADDITIVE SUPERSET defined by
-# workspace-hub#3295 (canonical schema-of-record:
-# workspace-hub/docs/standards/WORKFLOW_REGISTRY_SCHEMA.md; assetutilities
-# companion: docs/registry/SCHEMA.md). It carries the base field set + the
+# workspace-hub#3295 and recorded in docs/registry/SCHEMA.md. It carries the base field set + the
 # REQUIRED top-level `invocation:` key + the optional workflow versioning triple
 # (version/status/latest) + the RESERVED structured slots
 # request_schema/response_schema/result. `invocation` MUST embed the literal

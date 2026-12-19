@@ -136,8 +136,7 @@ python_version = "3.9"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-# Legacy type debt is tracked outside this repo-local config. workspace-hub
-# check-all treats any mypy error as a pre-push failure, so keep discovery
+# Legacy type debt is tracked outside this repo-local config. Keep discovery
 # running while suppressing the existing baseline until a ratchet is wired.
 ignore_errors = true
 # Hyphenated module dirs are not valid Python package names — mypy aborts (exit 2)
