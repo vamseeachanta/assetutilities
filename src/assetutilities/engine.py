@@ -53,8 +53,8 @@ def engine(
     if cfg is None:
         inputfile, cfg_argv_dict = app_manager.validate_arguments_run_methods(inputfile)
         cfg = wwyaml.ymlInput(inputfile, updateYml=None)
-        if cfg is None:
-            raise ValueError(f"cfg is None: no configuration found in {inputfile}")
+        if not cfg:
+            raise ValueError(f"no configuration found in {inputfile}")
         cfg = AttributeDict(cfg)
 
     if "basename" in cfg:
