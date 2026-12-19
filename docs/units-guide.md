@@ -47,6 +47,12 @@ energy = ureg.Quantity(1, "BOE")
 print(energy.to("MMBTU"))  # 5.8 MMBTU
 ```
 
+The gas units (`MCF`, `SCF`, `MMCF`, `BCF`, `TCF`) are energy equivalents, not volumes, so they do not
+convert to `m**3`. They use 1,036 Btu per cubic foot (US EIA, Monthly Energy Review, September 2026,
+Table A4, 2025 preliminary; gross heat content). The factor is
+`assetutilities.units.registry.GAS_HEAT_CONTENT_BTU_PER_CF`. For gas of a known heat content, multiply
+the volume by that heat content instead.
+
 ### TrackedQuantity
 
 Wraps `pint.Quantity` with provenance tracking. Every creation, conversion, and arithmetic operation is recorded.

@@ -52,8 +52,8 @@ class TestUnitConversions:
         ureg = get_registry()
         q = ureg.Quantity(1, "MCF")
         converted = q.to("BOE")
-        # 1 MCF = 1.028e6 BTU, 1 BOE = 5.8e6 BTU => ~0.17724 BOE
-        assert converted.magnitude == pytest.approx(0.17724, rel=1e-2)
+        # 1 MCF = 1.036e6 BTU, 1 BOE = 5.8e6 BTU => 0.178621 BOE
+        assert converted.magnitude == pytest.approx(1.036 / 5.8, rel=1e-9)
 
     def test_ksi_to_psi_conversion(self):
         ureg = get_registry()
@@ -78,3 +78,41 @@ class TestStandardUnits:
         s = ureg.Quantity(1, "second")
         with pytest.raises(pint.errors.DimensionalityError):
             m + s
+
+
+class TestPublishedEnergyFactors:
+    """Custom energy units against their published values (#277)."""
+
+    @pytest.mark.parametrize(
+        ("unit", "target", "expected"),
+        [
+            ("BOE", "MMBTU", 5.8),  # 26 U.S.C. 45K(d)(5)
+            ("MCF", "MMBTU", 1.036),  # EIA MER September 2026, Table A4, 2025
+            ("SCF", "BTU", 1036.0),  # same table and year
+            ("MCF", "SCF", 1000.0),
+            ("MMCF", "MCF", 1e3),
+            ("BCF", "MCF", 1e6),
+            ("TCF", "MCF", 1e9),
+            ("therm", "BTU", 1e5),  # EIA, Units and calculators explained
+        ],
+    )
+    def test_exact_factor(self, unit, target, expected):
+        q = get_registry().Quantity(1, unit).to(target)
+        assert q.magnitude == pytest.approx(expected, rel=1e-9)
+
+    def test_toe_matches_eurostat(self):
+        # Eurostat: 41.868 GJ; the coded 3.968e7 Btu is rounded
+        q = get_registry().Quantity(1, "TOE").to("GJ")
+        assert q.magnitude == pytest.approx(41.868, rel=1e-4)
+
+    def test_ksi_to_mpa(self):
+        q = get_registry().Quantity(1, "ksi").to("MPa")
+        assert q.magnitude == pytest.approx(6.894757, rel=1e-6)
+
+    @pytest.mark.parametrize(
+        "unit",
+        ["BOE", "MCF", "SCF", "MMCF", "BCF", "TCF", "MMBTU", "therm", "TOE"],
+    )
+    def test_round_trip(self, unit):
+        q = get_registry().Quantity(3.7, unit)
+        assert q.to("GJ").to(unit).magnitude == pytest.approx(3.7, rel=1e-12)
