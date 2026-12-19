@@ -12,7 +12,8 @@ from assetutilities.calculations.riser_dynamics import (
 class TestRiserDynamics:
     def test_tow_out_catenary_tension_happy_path(self):
         result = tow_out_catenary_tension(submerged_weight=1000.0, water_depth=100.0, angle_from_horizontal_deg=45.0)
-        assert result == pytest.approx(100000.0)
+        # catenary: 1000 N/m * 100 m * cos45 / (1 - cos45) = 241 421.36 N (#326)
+        assert result == pytest.approx(241421.356, rel=1e-8)
 
     def test_tow_out_catenary_tension_vertical_angle_returns_zero(self):
         result = tow_out_catenary_tension(submerged_weight=1000.0, water_depth=100.0, angle_from_horizontal_deg=90.0)
@@ -62,10 +63,7 @@ class TestRiserDynamics:
         with pytest.raises(ValueError, match="ovality must be non-negative"):
             smith_residual_collapse_factor(ovality=-0.1)
 
-    def test_crossflow_psd_amplitude_happy_path(self):
-        result = crossflow_psd_amplitude(lift_coefficient=0.5, fluid_density=1025.0, diameter=0.5, current_velocity=1.0, total_mass_per_unit_length=500.0, natural_frequency=0.5)
-        assert result > 0.0
-
-    def test_crossflow_psd_amplitude_invalid_frequency_raises_error(self):
-        with pytest.raises(ValueError, match="natural_frequency must be positive"):
-            crossflow_psd_amplitude(lift_coefficient=0.5, fluid_density=1025.0, diameter=0.5, current_velocity=1.0, total_mass_per_unit_length=500.0, natural_frequency=0.0)
+    def test_crossflow_psd_amplitude_is_refused(self):
+        # the former expression is in m/s, not m, and has no source (#318)
+        with pytest.raises(NotImplementedError, match="#318"):
+            crossflow_psd_amplitude(lift_coefficient=0.5, fluid_density=1025.0, diameter=0.5, current_velocity=1.0, total_mass_per_unit_length=500.0, natural_frequency=0.5)

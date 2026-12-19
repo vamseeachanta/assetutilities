@@ -14,6 +14,7 @@ Implements formulae from:
 Consistent SI units throughout: Pa, N, m, kg, s, Hz.
 """
 import math
+import numbers
 from typing import Sequence
 
 from assetutilities.calculations.sn_curve import (
@@ -61,6 +62,16 @@ def _require_non_negative(name: str, value: float) -> None:
     """Raise ValueError naming the argument when it is negative or NaN."""
     if not value >= 0.0:
         raise ValueError(f"{name} must be zero or positive, got {value}")
+
+
+def _is_positive_finite(value: object) -> bool:
+    """True for a real, finite number above zero (bool and None are not)."""
+    return (
+        isinstance(value, numbers.Real)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0.0
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -425,7 +436,7 @@ def effective_tension(
 
 
 # ---------------------------------------------------------------------------
-# Riser natural frequency — pinned-pinned beam (Shear7 model)
+# Riser natural frequency — pinned-pinned Euler-Bernoulli beam
 # ---------------------------------------------------------------------------
 
 def riser_natural_frequency(
@@ -436,35 +447,41 @@ def riser_natural_frequency(
 ) -> float:
     """Natural frequency of mode n for a pinned-pinned uniform beam (riser).
 
-    Shear7 / Euler-Bernoulli beam equation for pinned-pinned boundary conditions:
-        f_n = (n / (2 * L)) * sqrt(EI / m)
+    Euler-Bernoulli beam, pinned at both ends, no axial tension:
 
-    Units warning (issue #317): with EI in N·m² and m in kg/m, sqrt(EI / m)
-    is in m²/s and the expression below is in m/s, not Hz. The pinned-pinned
-    Euler-Bernoulli beam is f_n = (pi / 2) * (n / L)^2 * sqrt(EI / m). Do not
-    use this result as a frequency until the issue is resolved.
+        f_n = (pi / 2) * (n / L)**2 * sqrt(EI / m)
 
-    This is the pure bending natural frequency; for real risers the effective
-    tension modifies this (see also Vandiver 1993). The formula is consistent
-    with the Shear7 model input for mode shapes.
+    Reference: derived here. The free-vibration equation
+    EI d4w/dx4 + m d2w/dt2 = 0 with the pinned-pinned mode
+    w = sin(n pi x / L) sin(omega t) gives EI (n pi / L)**4 = m omega**2,
+    so omega_n = (n pi / L)**2 sqrt(EI / m) and f_n = omega_n / (2 pi).
+
+    Units: sqrt(EI / m) = sqrt(N m^2 / (kg/m)) = sqrt(m^4 / s^2) = m^2/s;
+    (1/m)^2 * m^2/s = 1/s = Hz.
+
+    Before #317 this function returned (n / (2 L)) sqrt(EI / m), which is in
+    m/s, not Hz (the taut-string form with EI in place of a tension). The
+    frequency now scales with n**2 and 1/L**2. Effective tension, which
+    raises the frequency of a real riser, is not included.
 
     Args:
-        n: Mode number (positive integer, 1 = fundamental).
-        L: Riser length [m]. Must be positive.
-        EI: Bending stiffness [N.m^2].
-        m: Mass per unit length [kg/m]. Must be positive.
+        n: Mode number (dimensionless, whole number >= 1, 1 = fundamental).
+        L: Span between the pinned ends [m]. Positive and finite.
+        EI: Bending stiffness [N·m²]. Positive and finite.
+        m: Mass per unit length [kg/m], including contents and added mass
+            if the caller wants them. Positive and finite.
 
     Returns:
         Natural frequency f_n [Hz].
 
     Raises:
-        ValueError: If n < 1 or L <= 0 or m <= 0.
+        ValueError: If n is not a whole number >= 1, or L, EI or m is not
+            positive and finite (the message names the argument).
     """
-    if n < 1:
-        raise ValueError(f"Mode number n must be >= 1, got {n}")
-    if L <= 0.0:
-        raise ValueError(f"Riser length L must be positive, got {L}")
-    if m <= 0.0:
-        raise ValueError(f"Mass per unit length m must be positive, got {m}")
+    if not (_is_positive_finite(n) and n >= 1 and n == int(n)):
+        raise ValueError(f"Mode number n must be >= 1 and a whole number, got {n!r}")
+    for name, value in (("L", L), ("EI", EI), ("m", m)):
+        if not _is_positive_finite(value):
+            raise ValueError(f"{name} must be positive and finite, got {value!r}")
 
-    return float((n / (2.0 * L)) * math.sqrt(EI / m))
+    return float((math.pi / 2.0) * (n / L) ** 2 * math.sqrt(EI / m))
