@@ -211,16 +211,11 @@ def test_default_no_injection_uses_cwd(tmp_path):
     os.makedirs(scratch_cwd)
     os.chdir(scratch_cwd)
 
-    # The default config_flag=True in-memory path discards the caller cfg and
-    # loads the packaged base_config (today's behavior), which carries
-    # repo-relative csv paths unresolvable from this scratch cwd -> dispatch
-    # raises. Folder + log creation happens in configure() BEFORE dispatch, so
-    # we assert today's output-location contract regardless of dispatch outcome.
-    try:
-        engine(cfg=_embed_cfg())
-    except Exception:
-        pass
+    result = engine(cfg=_embed_cfg())
 
+    # The caller's values are used, not only the packaged base_config (#258).
+    assert result[SENTINEL_KEY] == SENTINEL_VALUE
+    assert glob.glob(os.path.join(scratch_cwd, "results", "*.csv"))
     assert os.path.isdir(os.path.join(scratch_cwd, "logs"))
     assert glob.glob(os.path.join(scratch_cwd, "logs", "*.log"))
     assert os.path.isdir(os.path.join(scratch_cwd, "results"))

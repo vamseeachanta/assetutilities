@@ -95,54 +95,43 @@ def parse_cli_arguments(args: Optional[List[str]] = None) -> Dict[str, Any]:
     return cli_dict
 
 
-def parse_hybrid_arguments(inputfile: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+def parse_hybrid_arguments(
+    inputfile: Optional[str] = None, argv: Optional[List[str]] = None
+) -> Tuple[Optional[str], Dict[str, Any]]:
     """
     Parse arguments supporting both legacy and modern formats.
-    
-    Legacy format: python -m module config.yml "{'key': 'value'}"
-    Modern format: python -m module config.yml --key value --key2 subkey=value
-    
+
+    Legacy format: config.yml "{'key': 'value'}"
+    Modern format: config.yml --key value --key2 subkey=value
+
     Args:
-        inputfile: Optional input file path
-        
+        inputfile: Optional input file path, for a call from Python code
+        argv: Arguments after the program name. Default: none when ``inputfile``
+            is given, because the command line then belongs to the calling
+            program; otherwise the command line of the process.
+
     Returns:
         Tuple of (inputfile, config_dict)
     """
     import os
-    
-    # Detect if running under pytest. A configuration file is no evidence of that,
-    # even when its path contains the word.
-    is_pytest = any(
-        "pytest" in arg
-        for position, arg in enumerate(sys.argv[0:2])
-        if position == 0 or not arg.lower().endswith((".yml", ".yaml"))
-    )
-    
-    # Handle input file
-    if len(sys.argv) > 1:
-        if inputfile is not None:
-            # If running under pytest, skip sys.argv processing since inputfile is provided
-            if is_pytest:
-                pass  # Use the provided inputfile, ignore sys.argv
-            else:
-                raise Exception(
-                    "2 Input files provided via arguments & function. "
-                    "Please provide only 1 file ... FAIL"
-                )
-        elif not is_pytest:
-            # Only use sys.argv[1] when NOT running under pytest
-            # Check if first argument is a file
-            if os.path.isfile(sys.argv[1]):
-                inputfile = sys.argv[1]
-            elif not sys.argv[1].startswith('--'):
-                raise FileNotFoundError(f"Input file {sys.argv[1]} not found ... FAIL")
-    
+
+    if argv is None:
+        argv = sys.argv[1:] if inputfile is None else []
+
+    if argv and inputfile is not None:
+        raise Exception(
+            "2 Input files provided via arguments & function. "
+            "Please provide only 1 file ... FAIL"
+        )
+    if argv and not argv[0].startswith("--"):
+        inputfile = argv[0]
+
     # Parse configuration arguments
     cfg_argv_dict = {}
     
-    if len(sys.argv) > 2:
+    if len(argv) > 1:
         # Check if using old dictionary format
-        arg2 = sys.argv[2]
+        arg2 = argv[1]
         if arg2.strip().startswith("{") and arg2.strip().endswith("}"):
             # Legacy format: parse as Python dictionary literal.
             # ast.literal_eval safely evaluates only Python literal structures
@@ -159,7 +148,7 @@ def parse_hybrid_arguments(inputfile: Optional[str] = None) -> Tuple[str, Dict[s
                 )
         else:
             # Modern format: parse CLI arguments
-            cfg_argv_dict = parse_cli_arguments(sys.argv[2:])
+            cfg_argv_dict = parse_cli_arguments(argv[1:])
     
     # Validate input file exists
     if inputfile and not os.path.isfile(inputfile):

@@ -35,6 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as LaTeX text.
 - `DataValidator`: blank cells count as missing data only, not as non-numeric values too. An
   empty configuration file gives the defaults.
+- `engine()` never reads the command line of the program that calls it. Before, a script with
+  its own arguments failed or ran the file named there. `python -m assetutilities` passes its
+  arguments to `engine(inputfile, overrides=...)` (#258).
+- `engine("input.yml")` and `engine(cfg={...})` use the values they are given. Before, outside
+  pytest, both ran on the packaged defaults and took only `basename` from the input (#258).
+- `python -m assetutilities` without an input file prints how to use it (#258).
 - `create-module-agent --config FILE` reads the file. Before, every file was refused with a
   warning and its settings were ignored.
 - Removed `modules/pdf_utilities/fillable_pdf.py`. It needs a package that is not a
