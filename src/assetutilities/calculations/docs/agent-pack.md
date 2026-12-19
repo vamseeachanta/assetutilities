@@ -17,7 +17,7 @@ The registry records engineering calculations with stability `active`; this is a
 
 | Area | Implemented scope and limits | Evidence |
 |---|---|---|
-| Riser VIV | Smooth-cylinder and bundle drag, shedding frequency, reduced velocity, lock-in, response ratio, fatigue sum, pressure-corrected tension and a frequency expression; the frequency expression has the dimensional defect D2 below. | [src/assetutilities/calculations/riser_viv.py:L41-L360] |
+| Riser VIV | Smooth-cylinder and bundle drag, shedding frequency, reduced velocity, lock-in, response ratio, fatigue sum, pressure-corrected tension and a frequency expression; the frequency expression has the dimensional defect D2 below. `riser_viv_mcp.mcp_tool` is the JSON adapter for the `riser_viv_screen` MCP tool (shedding frequency, reduced velocity, lock-in; amplitude not evaluated, #287). | [src/assetutilities/calculations/riser_viv.py:L41-L360] |
 | Riser dynamics | Tow-out approximation, damping, correlation correction, piecewise drag, constant added mass, residual-collapse reduction and a response expression with the dimensional defect D2. | [src/assetutilities/calculations/riser_dynamics.py:L7-L233] |
 | Riser arrays | Equivalent diameter, load factor, clipped shielding factor and strict spacing comparison. | [src/assetutilities/calculations/riser_array.py:L7-L107] |
 | Drilling riser | Weight/tension arithmetic, pressure frequency adjustment, drag reduction, suppression damage, submerged weight, lock-in velocity, mud pressure and response power law. | [src/assetutilities/calculations/drilling_riser.py:L31-L328] |
