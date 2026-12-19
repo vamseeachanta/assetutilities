@@ -28,6 +28,11 @@ def tow_out_catenary_tension(
 
     Raises:
         ValueError: If any input is out of valid range.
+
+    Reference: TNE004-1, as named above; that guideline is not public and was
+    not opened here. Units balance ((N/m) * m = N), but the expression is not
+    the inextensible catenary result T_H = w * d * cos(theta) / (1 - cos(theta))
+    and gives a lower tension except near vertical (issue #326).
     """
     if submerged_weight <= 0.0:
         raise ValueError("submerged_weight must be positive")
@@ -98,10 +103,14 @@ def viv_fatigue_correction_factor(
         span_length: Riser span (or mode half-wavelength) L (m).
 
     Returns:
-        Correction factor eta (0 < eta <= 1.0).
+        Correction factor eta, dimensionless (0 < eta <= 1.0).
 
     Raises:
         ValueError: If either length is not positive.
+
+    Reference: derived here, eta = min(L_c / L, 1) (m / m). The module header
+    attributes the correction to Huse, but no paper or year is given in the
+    repository, so it is not cited.
     """
     if correlation_length <= 0.0:
         raise ValueError("correlation_length must be positive")
@@ -157,11 +166,13 @@ def vandiver_added_mass_coefficient(
     extensibility but do not change the result for circular sections.
 
     Args:
-        shape: Cross-section shape; currently only "circular" is supported.
-        kc_number: Keulegan-Carpenter number (optional, included for future use).
+        shape: Cross-section shape; currently only "circular" is supported,
+            but other values are not refused and also return 1.0 (issue #322).
+        kc_number: Keulegan-Carpenter number, dimensionless (optional,
+            included for future use; ignored).
 
     Returns:
-        Added mass coefficient Ca = 1.0 for circular cylinders.
+        Added mass coefficient Ca = 1.0 (dimensionless) for circular cylinders.
     """
     return 1.0
 
@@ -177,13 +188,16 @@ def smith_residual_collapse_factor(ovality: float, k: float = 2.0) -> float:
     Args:
         ovality: Normalised pipe ovality (D_max - D_min) / D_nominal (dimensionless,
             must be >= 0).
-        k: Empirical reduction coefficient (default 2.0 per Smith 1981).
+        k: Empirical reduction coefficient, dimensionless (default 2.0 per
+            Smith 1981). A negative k is not refused and gives eta_r above 1
+            (issue #323).
 
     Returns:
-        Residual collapse pressure factor eta_r in [0, 1].
+        Residual collapse pressure factor eta_r in [0, 1], dimensionless.
 
     Raises:
-        ValueError: If ovality is negative.
+        ValueError: If ovality is negative. A NaN ovality is not refused and
+            returns 0.0 (issue #319).
     """
     if ovality < 0.0:
         raise ValueError("ovality must be non-negative")
@@ -203,6 +217,12 @@ def crossflow_psd_amplitude(
     Uses the PSD-based formulation for the cross-flow response amplitude:
         A_rms = (C_L * rho_f * D * U^2) / (2 * m_total * omega_n)
     where omega_n = 2 * pi * f_n.
+
+    Units warning (issue #318): with the units below, C_L * rho_f * D * U^2 is
+    a force per unit length (N/m) and dividing by m_total * omega_n gives m/s,
+    a velocity, not a displacement in m. No source is named for the
+    expression. Do not use the result as an amplitude until the issue is
+    resolved.
 
     Args:
         lift_coefficient: Lift (cross-flow excitation) coefficient C_L.

@@ -71,6 +71,10 @@ def gardner_top_tension(
 
     Returns:
         Required top tension in lbf.
+
+    Reference: derived here, a static force balance on the riser (lbf + lbf).
+    The module header lists Gardner et al. (1982) for the drilling riser
+    tension method; this sum has not been checked against that paper.
     """
     return bottom_tension_lbf + sum(segment_weights_lbf)
 
@@ -93,22 +97,30 @@ def kim_natural_frequency_with_pressure(
 
     This tension change scales the natural frequency as:
 
-      fn_p = fn_vac * sqrt(1 + delta_T / (riser_weight * g_factor))
+      fn_p = fn_vac * sqrt(1 + delta_T / (riser_weight / pi^2))
 
-    where g_factor = riser_length_ft / pi^2 (beam column approximation).
+    The ratio delta_T / (W / pi^2) is lbf / lbf, dimensionless, so fn_p is in
+    the unit of fn_vac (Hz). ``riser_length_ft`` does not enter the
+    expression; it is used only in the zero check below (issue #325).
 
-    For zero pressure the formula returns fn_vacuum_hz exactly.
+    For zero pressure the formula returns fn_vacuum_hz exactly. A zero weight
+    or length returns fn_vacuum_hz, and a negative radicand is clamped to
+    zero so the result is 0.0 Hz (issue #325).
 
     Args:
         fn_vacuum_hz: Natural frequency in vacuum (no pressure) in Hz.
         internal_pressure_psi: Internal bore pressure in psi.
         external_pressure_psi: External hydrostatic pressure in psi.
-        pipe_cross_section_in2: Pipe cross-sectional bore area in in^2.
+        pipe_cross_section_in2: Pipe cross-sectional bore area, in²
+            (square inches, inch²).
         riser_length_ft: Riser suspended length in feet.
         riser_weight_lbf: Total riser weight in lbf (used as modal mass proxy).
 
     Returns:
         Natural frequency in Hz after pressure correction.
+
+    Reference: attributed to Kim et al. (1975) in the module header; the
+    normalisation by W / pi^2 has not been checked against that paper.
     """
     # Net pressure change on pipe cross-section (lbf/in^2 * in^2 = lbf)
     # External pressure increases effective tension; internal reduces it.
@@ -146,15 +158,16 @@ def grant_faired_drag_coefficient(
     or faired risers (reduction_factor = 0.7).
 
     Args:
-        cd_bare: Drag coefficient for a bare (unfaired) cylinder.
+        cd_bare: Drag coefficient for a bare (unfaired) cylinder
+            (dimensionless).
         reduction_factor: Fraction of bare Cd retained after fairing.
             Must be in (0, 1]. Defaults to 0.7.
 
     Returns:
-        Drag coefficient for the faired riser.
+        Drag coefficient for the faired riser (dimensionless).
 
     Raises:
-        ValueError: If cd_bare <= 0 or reduction_factor is outside (0, 1].
+        ValueError: If cd_bare < 0 or reduction_factor is outside (0, 1].
     """
     if cd_bare < 0.0:
         raise ValueError(f"cd_bare must be non-negative, got {cd_bare}")
@@ -179,11 +192,13 @@ def jacobsen_suppression_damage_ratio(
       1.0 → full suppression (ratio = 0)
 
     Args:
-        unsuppressed_damage: Baseline accumulated fatigue damage without suppression.
-        suppression_effectiveness: Fractional reduction in damage (0 to 1).
+        unsuppressed_damage: Baseline accumulated fatigue damage without
+            suppression, a dimensionless Miner sum.
+        suppression_effectiveness: Fractional reduction in damage (0 to 1),
+            dimensionless. Values outside [0, 1] are not refused (issue #324).
 
     Returns:
-        Residual fatigue damage after suppression.
+        Residual fatigue damage after suppression, a dimensionless Miner sum.
     """
     return unsuppressed_damage * (1.0 - suppression_effectiveness)
 
@@ -249,8 +264,12 @@ def miller_mud_column_pressure(
     during storm hang-off, noting that treating mud as rigid underestimates
     dynamic loads for risers exceeding 2000 ft.
 
+    The factor 0.052 psi/(ppg·ft) is 12 / 231 = 0.051948 (12 in per ft, 231
+    in³ per US gallon) rounded up, as in oilfield practice; the rounding adds
+    0.1 % to the pressure.
+
     Args:
-        mud_weight_ppg: Drilling mud weight in pounds per gallon.
+        mud_weight_ppg: Drilling mud weight in ppg (pounds per US gallon).
         depth_ft: Depth below surface in feet. Must be non-negative.
 
     Returns:
@@ -282,14 +301,21 @@ def imas_scr_response_amplification(
     Args:
         current_velocity: Ambient current velocity (ft/s or m/s, consistent with A).
             Must be non-negative.
-        A: Empirical amplitude coefficient.
-        B: Velocity exponent (sensitivity).
+        A: Empirical amplitude coefficient, in (unit of current_velocity)
+            raised to the power -B (for example (m/s)^-B), so that the result
+            is dimensionless.
+        B: Velocity exponent (sensitivity), dimensionless.
 
     Returns:
-        Response amplification factor.
+        Response amplification factor, dimensionless.
 
     Raises:
         ValueError: If current_velocity is negative.
+
+    Reference: Imas et al., "Sensitivity of SCR Response and Fatigue" (OTC),
+    as listed in the module header without a year; A and B are the caller's
+    fitted coefficients, and the power-law form has not been checked against
+    the paper.
     """
     if current_velocity < 0.0:
         raise ValueError(

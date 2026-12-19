@@ -34,6 +34,10 @@ def tendon_effective_tension(
 
     Raises:
         ValueError: If the resulting effective tension would be non-positive.
+
+    Reference: derived here, an axial force balance T_eff = T_pretension -
+    delta_T_hull (N - N = N). The module header lists the TLP papers this
+    module was written from; none is traced to this line.
     """
     t_eff = t_pretension - delta_t_hull
     if t_eff <= 0.0:
@@ -66,6 +70,10 @@ def riser_tensioner_stroke(
 
     Raises:
         ValueError: If length is non-positive.
+
+    Reference: derived here from the geometry: the distance from the
+    wellhead to the displaced tensioner, sqrt((L + dv)^2 + dh^2), minus the
+    nominal length L, all in m.
     """
     if length <= 0.0:
         raise ValueError(f"length must be positive; got {length}")
@@ -101,6 +109,12 @@ def wellhead_fatigue_accumulation(
         ValueError: If stress_ranges and annual_cycles have different lengths,
             a stress range is not positive, or A or m is not positive
             (checked by :func:`assetutilities.calculations.sn_curve.sn_cycles_to_failure`).
+            Negative cycles or service years are not refused (issue #320).
+
+    Reference: derived here, the linear Palmgren-Miner sum with n_i = annual
+    cycles * years and N_fi from the one-slope S-N curve of
+    :mod:`assetutilities.calculations.sn_curve`. The intercept A is in the
+    stress unit of ``stress_ranges`` raised to m, times cycles.
     """
     if len(stress_ranges) != len(annual_cycles):
         raise ValueError(
@@ -138,6 +152,9 @@ def riser_interference_check(
 
     Raises:
         ValueError: If any outer diameter is non-positive.
+
+    Reference: derived here from the geometry of two parallel circles: the
+    clear gap is the centre distance minus both radii, in m.
     """
     if tensioned_riser_od <= 0.0 or drilling_riser_od <= 0.0:
         raise ValueError(
@@ -169,6 +186,10 @@ def critical_damping_ratio(
 
     Raises:
         ValueError: If K or M are non-positive.
+
+    Reference: derived here, the damping ratio of a linear single-degree-of-
+    freedom oscillator, zeta = C / C_cr with C_cr = 2 * sqrt(K * M);
+    (N·s/m) / sqrt(N/m * kg) is dimensionless.
     """
     if K <= 0.0:
         raise ValueError(f"K must be positive; got {K}")
@@ -200,6 +221,9 @@ def platform_set_down(
 
     Raises:
         ValueError: If length is non-positive or delta_horiz >= length.
+
+    Reference: derived here from the geometry of a rigid tendon of length L
+    pivoting about its anchor: delta_z = L * (1 - cos(arcsin(dh / L))), in m.
     """
     if length <= 0.0:
         raise ValueError(f"length must be positive; got {length}")
