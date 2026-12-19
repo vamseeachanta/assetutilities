@@ -1,4 +1,9 @@
+import os
+
 import PyPDF2
+from loguru import logger
+
+from assetutilities.common.path_resolver import PathResolver
 
 
 class EditPDF:
@@ -23,8 +28,6 @@ class EditPDF:
         file_name = cfg["files"][file_index]["io"]
         pages_groups = cfg["files"][file_index]["pages"]
 
-        import os
-
         file_path = os.path.join(os.getcwd(), file_name)
         pdf_reader = PyPDF2.PdfReader(file_path)
 
@@ -36,9 +39,14 @@ class EditPDF:
                 if page_num in page_range:
                     pdf_writer.add_page(page)
 
-            with open(f"{file_name}_page_{pages[0]}-{pages[1]}.pdf", "wb") as out:
+            output = PathResolver.resolve_beside_input(
+                file_name,
+                f"{os.path.basename(file_name)}_page_{pages[0]}-{pages[1]}.pdf",
+                cfg,
+            )
+            with open(output, "wb") as out:
                 pdf_writer.write(out)
 
-            print(f"Created: {file_name}_page_{pages[0]}-{pages[1]}.pdf")
+            logger.info(f"Created: {output}")
 
         # TODO Add results to cfg for tests

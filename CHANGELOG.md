@@ -28,8 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `table_interp_1d` returns NaN for NaN. Before, it returned the last table value.
 - `TrackedQuantity.is_compatible` and `check_dimensions` read a unit name with the registry
   of the quantity. Before, a unit defined only in a custom registry was unknown.
-- `run_workflow(cfg=...)` works without the workflow registry file, which is not part of the
-  wheel. Before, every run in an installed package returned an error.
+- `run_workflow(cfg=...)` works without the workflow registry file. Before, every run in an
+  installed package returned an error.
+- `run_workflow(id)` works for all 15 registered workflows, from any folder. Before, ten of them
+  failed. Nothing is written outside the temporary folder. It works in an installed package too,
+  except `gitpython`, whose example inspects the repository around it (#256).
+- `engine(embed=True)` accepts a configuration without a `default` block. Word, PDF, Excel and
+  report outputs go under the given root folder (#256).
 - `ymlInput(default, update)` raises `ValueError` with the file name when the update file is
   missing or invalid. Before, it returned the plain defaults. An empty default file gives
   `{}` instead of `None` (#257).

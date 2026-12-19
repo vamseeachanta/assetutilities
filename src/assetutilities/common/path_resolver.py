@@ -110,6 +110,21 @@ class PathResolver:
         return PathResolver.resolve_path(output_dir, cfg)
     
     @staticmethod
+    def resolve_beside_input(
+        input_file: Union[str, Path], file_name: str, cfg: MutableMapping[str, Any]
+    ) -> str:
+        """
+        Resolve an output that belongs beside its input file.
+
+        An embedded run (``engine(embed=True)``) writes only under its root folder,
+        so there the output goes to the result folder.
+        """
+        analysis_cfg = cfg.get("Analysis") or {}
+        if analysis_cfg.get("embed"):
+            return os.path.join(analysis_cfg["result_folder"], file_name)
+        return os.path.join(os.path.dirname(str(input_file)), file_name)
+
+    @staticmethod
     def ensure_config_tracking(
         cfg: MutableMapping[str, Any], config_file_path: Optional[str] = None
     ) -> MutableMapping[str, Any]:
