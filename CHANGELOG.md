@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Gas energy units: MCF and SCF move to EIA's current heat content (+0.8 %)
+
+- **Results change.** `MCF`, `SCF`, `MMCF`, `BCF` and `TCF` now use 1,036 Btu per cubic foot, in
+  place of 1,028. Gas volumes converted to energy or BOE rise by 0.78 %; energy converted to gas
+  volume falls by 0.77 %. 1 MCF is now 1.036 MMBTU and 0.17862 BOE (was 1.028 and 0.17724).
+  Conversions between gas units, and between units that are not gas, are unchanged (#277).
+- Source: US EIA, Monthly Energy Review, September 2026, Table A4, 2025 (preliminary), dry
+  production and total consumption. The former 1,028 is the table's value for 2006.
+- To reproduce earlier results, convert from the volume with an explicit 1,028 Btu/cf.
+- The source of every custom energy unit is recorded in `units/registry.py`, with a test of each
+  published factor and a round trip.
+
 ### Life-cycle cost: invalid inputs are refused
 
 - `net_present_value`, `levelized_cost` and `annual_equivalent_cost` raise `ValueError` naming the

@@ -64,11 +64,11 @@ No coordinate frame, origin, phase or physical sign convention is attached by qu
 
 ## 3. Method and governing standards
 
-`get_registry` lazily creates one Pint registry under a thread lock and adds custom energy definitions; conversion is delegated to `Quantity.to`, rather than a module-local numerical solver. [src/assetutilities/units/registry.py:L30-L43] [src/assetutilities/units/domains/energy.py:L82-L85] [src/assetutilities/units/domains/metocean.py:L74-L77]
+`get_registry` lazily creates one Pint registry under a thread lock and adds custom energy definitions; conversion is delegated to `Quantity.to`, rather than a module-local numerical solver. [src/assetutilities/units/registry.py:L55-L68] [src/assetutilities/units/domains/energy.py:L82-L85] [src/assetutilities/units/domains/metocean.py:L74-L77]
 
-UNVERIFIED: the physical applicability and published provenance of the custom BOE, MCF, SCF and TOE energy factors are not established by the source comments; gas-named quantities are defined as energy equivalents, not geometric gas volumes; issue pending (3). [src/assetutilities/units/registry.py:L12-L24]
+Each custom energy factor carries its published source in the registry; the gas units use 1,036 Btu per cubic foot from the US EIA Monthly Energy Review, September 2026, Table A4, 2025 preliminary (#277). Gas-named quantities are energy equivalents at that average heat content, not geometric gas volumes. [src/assetutilities/units/registry.py:L12-L49]
 
-UNVERIFIED: the standards edition and clause basis of Pint's inherited definitions, and a calculation `Citation` sidecar for custom definitions, are not established by this module; no standards qualification is claimed; issue pending (3). [src/assetutilities/units/registry.py:L12-L43]
+UNVERIFIED: the standards edition and clause basis of Pint's inherited definitions, and a calculation `Citation` sidecar for custom definitions, are not established by this module; no standards qualification is claimed; issue pending (3). [src/assetutilities/units/registry.py:L12-L68]
 
 Arithmetic addition/subtraction catches Pint dimensionality errors and wraps them as `UnitMismatchError`; multiplication/division directly use Pint and merge provenance. [src/assetutilities/units/quantity.py:L193-L239]
 
@@ -107,9 +107,9 @@ Checks below define acceptance for future changes; a known defect probe is expli
 | G0 | Applicable | U02: adding 1 Pa and 1 m produces exactly 1 `UnitMismatchError`, 0 numeric results (count) | `tests/unit/test_quantity.py::TestTrackedQuantityArithmetic::test_add_incompatible_raises`; [tests/unit/test_quantity.py:L52-L56] |
 | G0 | Applicable | U03: `UnitSystemPolicy("SI").enforce(1000 mm,"length")` yields 1 m within 1e-6 m | `tests/unit/test_policy.py::TestPolicyEnforce::test_enforce_auto_convert_converts`; [tests/unit/test_policy.py:L57-L62] |
 | G0 | Applicable | U04: strict policy rejects 1000 mm with exactly 1 exception (count), including when auto conversion is true; defect probe currently returns 1 m instead | Evaluate `UnitSystemPolicy("SI", strict=True).enforce(TrackedQuantity(1000,"mm"),"length")`; [src/assetutilities/units/policy.py:L20-L25] [src/assetutilities/units/policy.py:L78-L87] |
-| G0 | Applicable | U10: `get_registry` custom definitions require published source, edition and applicability metadata; 0 unresolved definitions (count); current source gap remains open | Inspect definitions and resolve their source metadata; [src/assetutilities/units/registry.py:L12-L24] |
+| G0 | Applicable | U10: `get_registry` custom definitions require published source, edition and applicability metadata; 0 unresolved definitions (count); sources recorded for all 9 custom definitions (#277) | Inspect definitions and their source comments; [src/assetutilities/units/registry.py:L12-L49] |
 | G1 | Applicable | U05: import/execute all 17 direct-import test files and 7 routing tests; 0 failed test nodes (count) | Test inventory in section 10; [tests/docs/test_assetutilities_routing_contract.py:L49-L121] |
-| G2 | Applicable; unmet | U06: an independent hand or published-factor check is required; 0 validated examples (count). V1 has round-trip error ≤1e-8 m at 100 m and exactly 3 provenance entries, but does not check an absolute conversion factor | V1 consistency evidence only; [tests/unit/test_integration.py:L53-L64]; issue pending (3) |
+| G2 | Applicable; unmet | U06: an independent hand or published-factor check is required; custom energy factors are checked against published values [tests/unit/test_registry.py:L83-L118], gate review outstanding. V1 has round-trip error ≤1e-8 m at 100 m and exactly 3 provenance entries, but does not check an absolute conversion factor | V1 consistency evidence only; [tests/unit/test_integration.py:L53-L64]; issue pending (3) |
 | G3 | NOT_APPLICABLE | No dynamics calculation in this conversion path | [src/assetutilities/units/quantity.py:L130-L147] [src/assetutilities/units/domains/metocean.py:L74-L77] |
 | G4 | NOT_APPLICABLE | No diffraction input, mesh or hydrostatics calculation in this conversion path | [src/assetutilities/units/quantity.py:L130-L147] [src/assetutilities/units/domains/energy.py:L82-L85] |
 | G5 | Applicable | U07: `format_quantity` with explicit template on 12.3456 m contains 12.35 with 2 decimal places (digits) | R3 node; [tests/unit/test_format_templates.py:L50-L59] |
@@ -128,7 +128,7 @@ G5 requires retaining node outcomes and the code pin with audit evidence; a pass
 | Unknown fields and nonnumeric values remain raw | Parser returns before validation; U01 covers known fields only; callers shall reject untracked required inputs | Contract limitation, not a recorded incident | [src/assetutilities/units/input_parser.py:L95-L116] |
 | Unknown policy quantity type passes validation | Missing policy rule returns true and enforcement returns original quantity | Contract limitation, not a recorded incident | [src/assetutilities/units/policy.py:L54-L56] [src/assetutilities/units/policy.py:L74-L76] |
 | Raw decorator inputs bypass unit checks | Only tracked quantities are converted; U05 exercises backward compatibility, not physical validity of raw inputs | Contract limitation, not a recorded incident | [src/assetutilities/units/computation.py:L51-L76] [tests/unit/test_computation.py:L22-L31] |
-| Custom gas/energy aliases mistaken for volumetric or universal commodity factors | Definitions express energy equivalents; U06 cannot validate these absolute factors | issue pending (3); 2026-10-15; no published-factor detection check exists | [src/assetutilities/units/registry.py:L15-L24] |
+| Custom gas/energy aliases mistaken for volumetric or universal commodity factors | Definitions express energy equivalents; U06 cannot validate these absolute factors | Published factors are tested since 2026-12-19 (#277); a volume read as energy is still not detected | [src/assetutilities/units/registry.py:L27-L49] [tests/unit/test_registry.py:L83-L118] |
 | Pressure template selection may fall back | Template matching is substring matching on dimensionality then unit text, not a quantity-type registry | Use explicit templates; no reported incident | [src/assetutilities/units/output_formatter.py:L53-L73] |
 
 ## 7. Lessons log
@@ -136,7 +136,8 @@ G5 requires retaining node outcomes and the code pin with audit evidence; a pass
 | Date | Change reference | Lesson | Evidence | Pack change | Shared-log entry |
 | --- | --- | --- | --- | --- | --- |
 | 2026-10-15 | Pack revision 0 | A substring assertion does not establish requested decimal precision | [tests/unit/test_output_formatter.py:L38-L40] [src/assetutilities/units/output_formatter.py:L102-L111] | U09 and precision pitfall added | issue pending (1) |
-| 2026-10-15 | Pack revision 0 | Round-trip success does not establish commodity factor provenance | [tests/unit/test_integration.py:L53-L64] [src/assetutilities/units/registry.py:L15-L24] | Validation class and factor gap separated | issue pending (3) |
+| 2026-10-15 | Pack revision 0 | Round-trip success does not establish commodity factor provenance | [tests/unit/test_integration.py:L53-L64] [src/assetutilities/units/registry.py:L27-L49] | Validation class and factor gap separated | issue pending (3) |
+| 2026-12-19 | #277 | A published factor that is revised each year needs its table and basis year beside the value | [src/assetutilities/units/registry.py:L12-L17] | Gas heat content moved from 1,028 to 1,036 Btu per cubic foot | none |
 
 ## 8. Ownership
 
@@ -192,7 +193,7 @@ Module documentation found and read: `docs/units-guide.md`, `docs/README.md`, `d
 | `tests/unit/test_output_formatter.py` | 9 | [tests/unit/test_output_formatter.py:L1-L84] |
 | `tests/unit/test_policy.py` | 15 | [tests/unit/test_policy.py:L1-L100] |
 | `tests/unit/test_quantity.py` | 15 | [tests/unit/test_quantity.py:L1-L96] |
-| `tests/unit/test_registry.py` | 11 | [tests/unit/test_registry.py:L1-L80] |
+| `tests/unit/test_registry.py` | 30 | [tests/unit/test_registry.py:L1-L118] |
 | `tests/unit/test_traceability.py` | 6 | [tests/unit/test_traceability.py:L1-L57] |
 | `tests/unit/test_traceability_extended.py` | 7 | [tests/unit/test_traceability_extended.py:L1-L112] |
 | `tests/unit/test_visualization.py` | 10 | [tests/unit/test_visualization.py:L1-L173] |
@@ -208,7 +209,7 @@ Command form for both completed runs: `uv run --no-project --with 'pytest>=7.4,<
 | --- | --- | --- | --- |
 | Direct precision ignored and weak substring regression | Add exact-output coverage and reconcile public precision semantics | Module maintainer | issue pending (1); section 6 |
 | Strict/automatic policy combinations contradict documented controls | Cover all four switch combinations and reconcile enforcement semantics | Module maintainer | issue pending (2); section 6 |
-| No validated example; unsourced custom factors and inherited definition basis | V1 is a consistency check, leaving G2 unmet and validated examples at 0. Resolve both section-3 UNVERIFIED claims; document published source/edition, factor applicability, and citation sidecar decision; add independent absolute benchmarks | Module maintainer | issue pending (3); [src/assetutilities/units/registry.py:L12-L43] |
+| Inherited definition basis and citation sidecar | Custom factors are sourced and tested against published values (#277). Resolve the remaining section-3 UNVERIFIED claim on Pint's inherited definitions and the citation sidecar decision | Module maintainer | issue pending (3); [src/assetutilities/units/registry.py:L12-L68] |
 | Appointed deputy and independent clearance | Resolve section-8 UNVERIFIED claim and replace pending issue references after issue creation | Calculations quality manager | issue pending (4) |
 | Repository routing baseline | The operator map, registry and module structure omit the tracked workflow API domain; the three existing contract assertions fail unchanged at BASE | Module maintainer | issue pending (5); [tests/docs/test_assetutilities_routing_contract.py:L83-L103] [src/assetutilities/workflow_api/__init__.py:L9-L22] |
 | AQG source and provisional assignments | UNVERIFIED: supply a reachable source for AQG r0, sections 9–11, before accepting its gate and ownership assignments | Calculations quality manager | issue pending (6); section 5 |
