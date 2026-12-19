@@ -26,12 +26,13 @@ Run the same selection locally before pushing:
 
 ```bash
 git diff --name-only origin/main...HEAD | python3 scripts/ci/select_test_targets.py --files-from -
-uv run --group test python -m pytest <xdist_targets printed above> -q -n logical --benchmark-disable
+uv run --group test python -m pytest <xdist_targets printed above> -q -n logical --benchmark-disable \
+  --timeout=60 -m "not slow and not live_data and not pdf_integration"
 bash scripts/hygiene/check-source-hygiene.sh
 uv run python scripts/maintenance/verify_repo_structure.py
 ```
 
-The full suite runs every night on main (`nightly-full.yml`). A slow test moves to the nightly run; never skip or weaken a check to save time.
+The full suite runs every night on main (`nightly-full.yml`). A test over 5 s on the GitHub runner gets `@pytest.mark.slow` and runs only nightly; never skip or weaken a check to save time.
 
 ## Repo rules
 

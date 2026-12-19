@@ -180,6 +180,11 @@ jobs:
           # "-n auto" counts physical cores and so leaves half of the runner's
           # processors idle; "-n logical" uses them all. Benchmarks check their
           # result here and are timed in the nightly run.
+          # Tests marked slow (over 5 s on this runner) run nightly instead.
+          # -m replaces the pytest.ini filter, so it repeats live_data and
+          # pdf_integration. --timeout stops a hung test after 60 s.
           # shellcheck disable=SC2086 # TARGETS is a space-separated list
           uv run python -m pytest $TARGETS -q -n logical --tb=short \
-            --benchmark-disable --durations=15 "${deselect[@]}"
+            --benchmark-disable --durations=15 --timeout=60 \
+            -m "not slow and not live_data and not pdf_integration" \
+            "${deselect[@]}"

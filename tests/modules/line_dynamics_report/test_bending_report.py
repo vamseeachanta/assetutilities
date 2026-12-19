@@ -116,6 +116,7 @@ def source_workbook():
     return extract_workbook(SOURCE)
 
 
+@pytest.mark.slow  # source_workbook takes 4 to 7 s on the GitHub runner
 def test_full_source_reports_match_shared_pattern_and_formula_results(source_workbook):
     # Extraction proves all full normalized formula sets equal the stored pattern,
     # including array refs, and validates each shared constant and helper blank.
@@ -142,6 +143,7 @@ def test_full_source_reports_match_shared_pattern_and_formula_results(source_wor
     assert all(set(sheet.values()) == {"empty_v"} for sheet in states)
 
 
+@pytest.mark.slow  # source_workbook takes 4 to 7 s on the GitHub runner
 def test_original_inputs_match_source_formula_results(source_workbook):
     compared = 0
     for sheet, source in source_workbook.items():
