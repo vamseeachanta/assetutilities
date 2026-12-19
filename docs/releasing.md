@@ -39,8 +39,17 @@ tagged. The minor bump also covers the units template-matching change listed in
      `src/assetutilities/devtools/__init__.py`, the `- assetutilities v<version>` line
      in the `src/assetutilities/__main__.py` docstring, and the root `assetutilities`
      entry in `uv.lock`;
-   - moves the `CHANGELOG.md` entries under `[Unreleased]` into a new
-     `## [<version>]` section.
+   - folds the changelog fragments and the entries under `[Unreleased]` into a new
+     `## [<version>]` section, committed with the bump:
+
+     ```bash
+     python scripts/release/changelog_fragments.py fold --version <version> --date YYYY-MM-DD
+     ```
+
+     Pull requests add their entries as files in `changelog.d/`, not in `CHANGELOG.md`
+     (`changelog.d/README.md`). The command moves the fragments, sorted by file name, and
+     every entry under `[Unreleased]` into `## [<version>] - YYYY-MM-DD`, and deletes the
+     folded files. `--dry-run` prints the result without changing a file.
 2. **Merge** it with CI green.
 3. **Tag the merge commit** (a maintainer with push rights does this):
 
