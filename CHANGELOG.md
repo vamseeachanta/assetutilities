@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Units
+
+- `TrackedQuantity`: `2 * q`, `2 / q`, `-q`, `abs(q)`, `q ** 2`, `sum([...])` and the order
+  comparisons work. New values add a step to the history. Before, all of them raised
+  `TypeError` (#259).
+- `TrackedQuantity`: `==` compares the value with its unit, so 1 m equals 100 cm. Before, it
+  was true only for the same object. The class no longer has a hash, so it cannot be a
+  dictionary key (#259).
+- A pint quantity on the left of a `TrackedQuantity` gives a `TrackedQuantity` (#259).
+
 ### Shared modules
 
 - `simpsons` raises `ValueError` for unevenly spaced points. Before, it returned a wrong
