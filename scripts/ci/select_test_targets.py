@@ -103,16 +103,12 @@ CONTRACT_ROUTES = {
 }
 
 # Additive routes for suites outside tests/modules/<module>.
-CONTRACT_PREFIX_ROUTES = {
-    "src/assetutilities/agent_os/integration/": "tests/agent_os/integration",
-    "tests/agent_os/integration/": "tests/agent_os/integration",
-}
+CONTRACT_PREFIX_ROUTES: dict[str, str] = {}
 
 # Source whose tests are not (only) in tests/modules/<module>. A key ending in
 # "/" covers a folder; any other key is one file. These add to the module home.
 # audit_sources() fails when a source folder reaches no test at all.
 SOURCE_ROUTES = {
-    "src/assetutilities/agent_os/": ("tests/agent_os",),
     "src/assetutilities/cli/": ("tests/unit",),
     "src/assetutilities/data_inventory.py": ("tests/unit",),
     "src/assetutilities/modules/pdf_utilities/": (
@@ -125,7 +121,6 @@ SOURCE_ROUTES = {
         "tests/workflow_api",
         "tests/workflows",
     ),
-    "src/modules/web-contextualization/": ("tests/unit",),
 }
 
 # Source that is known to reach no test, with the reason.

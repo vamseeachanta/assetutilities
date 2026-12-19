@@ -83,7 +83,7 @@ keep the standard module, each with its reason, and fails when another file impo
 - `logging_setup.py` and `set_logging.py` pass messages on to standard logging.
 - The Scrapy spider, because Scrapy logs through the standard module.
 - Plots, only to set the levels of Matplotlib and Pillow.
-- The command line tools in `agent_os` and `devtools`, which print plain messages.
+- The command line tools in `devtools`, which print plain messages.
 
 loguru fills `{}` and leaves `%s` as it is, so convert the placeholders too. In tests,
 `caplog` sees the messages of both systems (see `tests/conftest.py`).

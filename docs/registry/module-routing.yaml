@@ -13,12 +13,6 @@ canonical_surfaces:
   registry: docs/registry/module-routing.yaml
   hygiene_gate: scripts/hygiene/check-source-hygiene.sh
 modules:
-  - name: agent_os
-    source_path: src/assetutilities/agent_os/
-    tests_path: tests/bash-setup/
-    docs_path: docs/modules/agent-os/
-    domain: agent command orchestration
-    stability: active
   - name: base_configs
     source_path: src/assetutilities/base_configs/
     tests_path: tests/modules/

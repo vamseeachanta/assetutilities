@@ -279,57 +279,6 @@ def test_data_store_is_collected_for_contract_and_full_changes(changed):
     assert "tests/data_store" in targets
 
 
-@pytest.mark.parametrize(
-    "changed",
-    [
-        ["src/assetutilities/agent_os/integration/workflow_refresh.py"],
-        ["tests/agent_os/integration/test_workflow_engineering_value.py"],
-        ["tests/agent_os/integration/test_enhanced_specs_integration.py"],
-        [
-            "src/assetutilities/agent_os/integration/workflow_refresh.py",
-            "tests/agent_os/integration/test_workflow_engineering_value.py",
-        ],
-    ],
-)
-def test_learning_record_changes_select_integration_tests(changed):
-    """Source and test changes must run the retained-value assertions once."""
-    result = select(changed, REPO_ROOT)
-    assert result["scope"] == "modules"
-    assert result["xdist"].count("tests/agent_os/integration") == 1
-    if "src/assetutilities/agent_os/integration/workflow_refresh.py" in changed:
-        assert "tests/modules/agent_os" in result["xdist"]
-
-    matrix = to_matrix(changed, REPO_ROOT)
-    assert matrix["scope"] == "modules"
-    assert "_always" in _names(matrix)
-    assert [
-        shard
-        for shard in matrix["include"]
-        if shard["targets"] == "tests/agent_os/integration"
-    ] == [
-        {
-            "name": "agent_os-integration",
-            "targets": "tests/agent_os/integration",
-            "mode": "xdist",
-        }
-    ]
-    if "src/assetutilities/agent_os/integration/workflow_refresh.py" in changed:
-        assert "modules-agent_os" in _names(matrix)
-
-
-@pytest.mark.parametrize(
-    "changed",
-    [
-        "src/assetutilities/agent_os/integration_extra/example.py",
-        "tests/agent_os/integration_extra/test_example.py",
-    ],
-)
-def test_integration_route_does_not_match_sibling_prefixes(changed):
-    """A similarly named sibling must not acquire the integration shard."""
-    assert "tests/agent_os/integration" not in select([changed], REPO_ROOT)["xdist"]
-    assert "agent_os-integration" not in _names(to_matrix([changed], REPO_ROOT))
-
-
 def test_selector_test_changes_run_selector_guards():
     """Editing the routing regressions must run the guard suite in the always shard."""
     changed = ["tests/ci/test_select_test_targets.py"]
@@ -368,7 +317,6 @@ def test_privacy_guard_is_always_selected(changed):
     [
         ("src/assetutilities/cli/email_cleanup.py", set()),
         ("src/assetutilities/data_inventory.py", set()),
-        ("src/modules/web-contextualization/resource_fetcher.py", set()),
         (
             "src/assetutilities/modules/pdf_utilities/read_pdf.py",
             {"tests/modules/edit_pdf", "tests/modules/read_pdf"},
@@ -381,10 +329,6 @@ def test_privacy_guard_is_always_selected(changed):
                 "tests/workflow_api",
                 "tests/workflows",
             },
-        ),
-        (
-            "src/assetutilities/agent_os/cli/main.py",
-            {"tests/agent_os", "tests/modules/agent_os"},
         ),
     ],
 )

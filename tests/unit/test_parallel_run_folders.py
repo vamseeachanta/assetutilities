@@ -3,12 +3,10 @@
 
 import logging
 import os
-from datetime import datetime
 from pathlib import Path
 
 import assetutilities
 import pytest
-from assetutilities.agent_os.commands.context.embedding import ContextCache
 from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
 from assetutilities.common.set_logging import set_logging
 from loguru import logger
@@ -61,17 +59,6 @@ def test_logging_setup_accepts_a_log_folder_made_by_another_run(
     }
     set_logging(cfg)
     assert (tmp_path / "logs" / "run.log").is_file()
-
-
-@pytest.mark.parametrize("clock_offset_seconds", [-1, 0, 1])
-def test_a_zero_maximum_age_never_accepts_the_cache(tmp_path, clock_offset_seconds):
-    # The file time can be ahead of datetime.now(), because their clocks tick apart.
-    cache = ContextCache(tmp_path)
-    cache.save_cache_data({"version": "1.0.0"})
-    stamp = datetime.now().timestamp() + clock_offset_seconds
-    os.utime(cache.cache_file, (stamp, stamp))
-    assert cache.is_valid(max_age_hours=24)
-    assert not cache.is_valid(max_age_hours=0)
 
 
 def test_no_module_is_hidden_by_a_package_of_the_same_name():
