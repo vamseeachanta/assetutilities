@@ -62,6 +62,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   temperature (0 to 40 degC) and salinity (0 to 42 g/kg); out-of-range input is refused with the
   field name. Fixture `tests/fixtures/mcp/seawater_properties.json` (#285).
 
+### `unit_convert` MCP adapter
+
+- New `units.unit_convert_mcp.mcp_tool(payload)`: converts a value between two unit strings and
+  returns the canonical unit names with the definition and published source of each custom unit
+  (BOE, MCF, SCF, MMCF, BCF, TCF, MMBTU, therm, TOE). Registry factors are unchanged (#286).
+- `bbl` is the 42 US gallon oil barrel here (31.5 gallons in pint). `MBTU`, `MBOE`, `MSCF` and
+  `Mbbl` are refused as ambiguous, and so is `Hz` to `rad/s`. Fixture
+  `tests/fixtures/mcp/unit_convert.json`.
+
 ### Casing collapse: API 5C3 factor equations; `casing_rating` MCP adapter
 
 - `collapse_pressure_rating` now takes the collapse factors A, B, C, F, G and the D/t regime
