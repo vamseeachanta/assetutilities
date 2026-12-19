@@ -52,6 +52,11 @@ def get_steel_grade(
 
     Returns:
         SteelGrade frozen dataclass, or None if ``name`` is not in the table.
+        Its strengths are in Pa (``smys_pa``, ``smus_pa``).
+
+    Reference: none of its own; the function only looks a record up. Each
+    record's ``reference`` field names the source of its strengths, which the
+    caller supplies with the table.
     """
     if table is None:
         from assetutilities.constants import _legacy_steel_grades as legacy
