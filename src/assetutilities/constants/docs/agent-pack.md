@@ -33,7 +33,7 @@ The indicative environment constants carry site-specific comments and are not a 
 | Force conversion scalar | N, kN, lbf, kip | Required; arithmetic only | [src/assetutilities/constants/conversions.py:L88-L115] |
 | Mass conversion scalar | kg, lb, tonne, short ton | Required; arithmetic only | [src/assetutilities/constants/conversions.py:L130-L157] |
 | Temperature conversion scalar | °C, °F, K | Required; arithmetic only, no absolute-zero guard | [src/assetutilities/constants/conversions.py:L165-L182] |
-| `depth_to_pressure_kpa`: `depth_m` | m | Required; no negative-depth guard | [src/assetutilities/constants/conversions.py:L189-L196] |
+| `depth_to_pressure_kpa`: `depth_m` | m | Required; negative, NaN or infinite depth raises `ValueError` (#333) | [src/assetutilities/constants/conversions.py:L189-L196] |
 | `get_steel_grade`: `name` | dimensionless string | Required, exact dictionary key; no default | [src/assetutilities/constants/materials.py:L140-L149] |
 | `CasingGrade` constructor | name, MPa, MPa, group string | All four fields required; no validation method | [src/assetutilities/constants/casing_grades.py:L6-L20] |
 | `SteelGrade` constructor | name, Pa, optional Pa, reference string | All four fields required; ultimate strength may be `None` | [src/assetutilities/constants/materials.py:L10-L24] |

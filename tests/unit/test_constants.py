@@ -392,10 +392,10 @@ class TestExactPsiFactor:
 
 
 class TestDepthToPressureGuard:
-    @pytest.mark.parametrize("bad", [-100.0, -1e-9, float("nan"), float("inf"), None, "10"])
-    def test_bad_depth_raises_naming_depth_m(self, bad):
-        with pytest.raises(ValueError, match="depth_m"):
-            depth_to_pressure_kpa(bad)
+    def test_bad_depth_raises_naming_depth_m(self):
+        for bad in (-100.0, -1e-9, float("nan"), float("inf"), None, "10"):
+            with pytest.raises(ValueError, match="depth_m"):
+                depth_to_pressure_kpa(bad)
 
     def test_valid_results_unchanged(self):
         assert depth_to_pressure_kpa(0.0) == 0.0
