@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Engine: every advertised basename is checked for a reachable runner
+
+- `tests/unit/test_engine_registry_reachability.py` imports the handler each registered runner
+  names in `run()` and checks the method it calls; a missing module, class or method fails the test
+  with the basename (#279). All 17 registered basenames pass on `main`.
+
 ### Life-cycle cost: invalid inputs are refused
 
 - `net_present_value`, `levelized_cost` and `annual_equivalent_cost` raise `ValueError` naming the
