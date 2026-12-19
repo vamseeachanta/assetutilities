@@ -70,6 +70,19 @@ def pytest_ignore_collect(path, config):  # type: ignore[override]
     return False
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Run each benchmark once unless timings are asked for.
+
+    Calibrating and timing a benchmark took about 8 s per test in a plain run.
+    ``--benchmark-only`` (the nightly benchmark step) or ``--benchmark-enable``
+    still time them; a plain run checks their assertions once.
+    """
+    if config.pluginmanager.hasplugin("benchmark") and not (
+        config.getoption("benchmark_only") or config.getoption("benchmark_enable")
+    ):
+        config.option.benchmark_disable = True
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:  # noqa: D401
     """Skip Windows-specific and OrcaFlex-dependent tests on incompatible hosts."""
 
