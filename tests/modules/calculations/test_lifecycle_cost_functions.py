@@ -47,9 +47,9 @@ class TestNetPresentValue:
         npv_high = net_present_value(costs, discount_rate=0.15)
         assert npv_high < npv_low
 
-    def test_empty_cost_list_returns_zero(self):
-        result = net_present_value([], discount_rate=0.10)
-        assert result == pytest.approx(0.0)
+    def test_empty_cost_list_is_refused(self):
+        with pytest.raises(ValueError, match="^costs"):
+            net_present_value([], discount_rate=0.10)
 
     def test_five_year_uniform_cost_spot_check(self):
         # 1000 per year for 5 years at 8%

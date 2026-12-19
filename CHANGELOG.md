@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Life-cycle cost: invalid inputs are refused
+
+- `net_present_value`, `levelized_cost` and `annual_equivalent_cost` raise `ValueError` naming the
+  argument for an empty or non-finite stream, streams of different length, a discount rate of -1 or
+  below, a zero discounted output and a life below one year (#273).
+- Behaviour changes: an empty cost list gave 0 and is now refused; a zero discounted output raised
+  `ZeroDivisionError` and now raises `ValueError`; `annual_equivalent_cost` at a zero rate raised
+  `ZeroDivisionError` and now returns `npv / life_years`, the limit of the formula.
+
 ### `riser_viv_screen` MCP adapter
 
 - New `calculations.riser_viv_mcp.mcp_tool(payload)`: Strouhal shedding frequency, reduced
