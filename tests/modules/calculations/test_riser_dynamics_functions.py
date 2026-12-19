@@ -18,40 +18,24 @@ from assetutilities.calculations.riser_dynamics import (
 
 
 class TestTowOutCatenaryTension:
-    """Tests for catenary horizontal tension during riser tow-out.
+    """Horizontal tension of a catenary hanging from a vessel (#326).
 
-    Formula: T_H = w * L_h where L_h is derived from catenary geometry.
-    Equivalently for a catenary: T_H = w / (1 - cos(theta)) * sin(theta)
-    or in the standard form: T_H = w * s / tan(theta) ... but the canonical
-    catenary horizontal tension for a given submerged weight per unit length
-    w (N/m) and lay angle theta (rad) at the touchdown is:
-        T_H = w * R  where R is the radius of curvature at TDP
-    The simplest direct formulation used here:
-        T_H = w * L_suspended * cos(theta)
-    The task specification gives: T_H = catenary horizontal force for given
-    submerged weight (w N/m) and angle (theta degrees from vertical).
-    Standard catenary: T_H = T * sin(theta) and T_V = T * cos(theta),
-    with T_V = w * L (arc length component).
-    For a free-hanging catenary hanging from a vessel:
-        Angle from horizontal at top = alpha  (degrees)
-        T_H = T * cos(alpha)
-        T_V = T * sin(alpha) = w * L_vert / sin(alpha)  [for simple case]
-    The simplest engineering approximation used in tow-out:
-        T_H = submerged_weight_per_unit_length * water_depth / tan(angle_from_horizontal)
-    where angle_from_horizontal (degrees) is the riser angle at the vessel connection.
+    Inextensible catenary touching down tangentially on the seabed, depth d
+    below the hang-off, angle theta from horizontal at the hang-off:
+
+        d = (T_H / w) * (1 / cos(theta) - 1)
+        T_H = w * d * cos(theta) / (1 - cos(theta))
     """
 
     def test_vertical_hang_gives_zero_horizontal_tension(self):
-        # At 90 degrees from horizontal (vertical hang), no horizontal component
         T_H = tow_out_catenary_tension(
             submerged_weight=500.0,
             water_depth=100.0,
             angle_from_horizontal_deg=90.0,
         )
-        assert T_H == pytest.approx(0.0, abs=1.0)
+        assert T_H == 0.0
 
     def test_shallow_angle_gives_large_horizontal_tension(self):
-        # At 10 degrees from horizontal the catenary is nearly horizontal
         T_H_shallow = tow_out_catenary_tension(
             submerged_weight=500.0,
             water_depth=100.0,
@@ -64,49 +48,75 @@ class TestTowOutCatenaryTension:
         )
         assert T_H_shallow > T_H_steep
 
-    def test_known_value_at_45_degrees(self):
-        # T_H = w * d / tan(45) = w * d
-        w, d = 300.0, 200.0
+    def test_hand_calculation_at_60_degrees(self):
+        # cos 60 = 0.5, so cos / (1 - cos) = 1 and T_H = w * d = 300 * 200 = 60 000 N
         T_H = tow_out_catenary_tension(
-            submerged_weight=w,
-            water_depth=d,
+            submerged_weight=300.0,
+            water_depth=200.0,
+            angle_from_horizontal_deg=60.0,
+        )
+        assert T_H == pytest.approx(60_000.0, rel=1e-12)
+
+    def test_hand_calculation_at_45_degrees(self):
+        # cos 45 / (1 - cos 45) = 1 / (sqrt(2) - 1) = 1 + sqrt(2) = 2.4142136
+        # T_H = 1000 N/m * 100 m * 2.4142136 = 241 421.36 N
+        T_H = tow_out_catenary_tension(
+            submerged_weight=1000.0,
+            water_depth=100.0,
             angle_from_horizontal_deg=45.0,
         )
-        assert T_H == pytest.approx(w * d, rel=1e-6)
+        assert T_H == pytest.approx(241_421.356, rel=1e-8)
 
-    def test_known_value_at_30_degrees(self):
-        # T_H = w * d / tan(30) = w * d * sqrt(3)
-        w, d = 400.0, 150.0
+    def test_hand_calculation_at_30_degrees(self):
+        # cos 30 / (1 - cos 30) = sqrt(3) / (2 - sqrt(3)) = 3 + 2 sqrt(3) = 6.4641016
+        # T_H = 1000 N/m * 1000 m * 6.4641016 = 6.4641016e6 N
+        # (w * d / tan 30 = 1.732e6 N before #326)
         T_H = tow_out_catenary_tension(
-            submerged_weight=w,
-            water_depth=d,
+            submerged_weight=1000.0,
+            water_depth=1000.0,
             angle_from_horizontal_deg=30.0,
         )
-        expected = w * d / math.tan(math.radians(30.0))
-        assert T_H == pytest.approx(expected, rel=1e-6)
+        assert T_H == pytest.approx(6.4641016e6, rel=1e-7)
 
-    def test_raises_on_non_positive_weight(self):
+    @pytest.mark.parametrize("angle", [15.0, 30.0, 45.0, 72.5, 89.0])
+    def test_result_is_a_catenary_with_the_given_depth_and_angle(self, angle):
+        """Rebuild the catenary from T_H and check the depth and top angle."""
+        w, d = 850.0, 1200.0
+        T_H = tow_out_catenary_tension(
+            submerged_weight=w, water_depth=d, angle_from_horizontal_deg=angle
+        )
+        a = T_H / w                                   # catenary parameter, m
+        x_top = a * math.asinh(math.tan(math.radians(angle)))
+        assert a * (math.cosh(x_top / a) - 1.0) == pytest.approx(d, rel=1e-9)
+        # vertical tension at the top is the weight of the suspended length
+        s = a * math.sinh(x_top / a)
+        assert w * s / T_H == pytest.approx(math.tan(math.radians(angle)), rel=1e-9)
+
+    @pytest.mark.parametrize("bad", [0.0, -500.0, float("nan"), float("inf"), None])
+    def test_raises_on_bad_weight(self, bad):
         with pytest.raises(ValueError, match="submerged_weight must be positive"):
             tow_out_catenary_tension(
-                submerged_weight=0.0,
+                submerged_weight=bad,
                 water_depth=100.0,
                 angle_from_horizontal_deg=45.0,
             )
 
-    def test_raises_on_non_positive_depth(self):
+    @pytest.mark.parametrize("bad", [0.0, -100.0, float("nan"), float("inf"), None])
+    def test_raises_on_bad_depth(self, bad):
         with pytest.raises(ValueError, match="water_depth must be positive"):
             tow_out_catenary_tension(
                 submerged_weight=500.0,
-                water_depth=0.0,
+                water_depth=bad,
                 angle_from_horizontal_deg=45.0,
             )
 
-    def test_raises_on_angle_out_of_range(self):
+    @pytest.mark.parametrize("bad", [0.0, -10.0, 90.5, float("nan"), float("inf"), None])
+    def test_raises_on_angle_out_of_range(self, bad):
         with pytest.raises(ValueError, match="angle_from_horizontal_deg must be"):
             tow_out_catenary_tension(
                 submerged_weight=500.0,
                 water_depth=100.0,
-                angle_from_horizontal_deg=0.0,
+                angle_from_horizontal_deg=bad,
             )
 
 
@@ -340,89 +350,30 @@ class TestSmithResidualCollapseFactor:
 
 
 class TestCrossflowPsdAmplitude:
-    """Tests for cross-flow response amplitude via power spectral density.
+    """The former expression is a velocity, not a displacement (#318).
 
-    The PSD-based cross-flow amplitude A_rms is:
-        A_rms = C_L * rho * D * U^2 / (2 * m_total * omega_n)
-    where m_total = m + Ca * rho_f * pi * D^2 / 4  (total mass including added)
-    and omega_n = 2 * pi * f_n.
-
-    Simplified form:
-        A_rms = (C_L * rho_f * D * U^2) / (2 * m_total * 2 * pi * f_n)
+    C_L * rho * D * U^2 / (2 * m_total * omega_n) has units
+    kg/m^3 * m * m^2/s^2 / (kg/m * 1/s) = m/s. No source establishes the
+    intended formula, so the function refuses every call.
     """
 
-    def test_result_is_positive(self):
-        amp = crossflow_psd_amplitude(
-            lift_coefficient=0.3,
-            fluid_density=1025.0,
-            diameter=0.5,
-            current_velocity=1.5,
-            total_mass_per_unit_length=250.0,
-            natural_frequency=0.4,
+    def test_former_expression_is_a_velocity(self):
+        pint = pytest.importorskip("pint")
+        ureg = pint.UnitRegistry()
+        value = (
+            0.4 * (1025.0 * ureg.kg / ureg.m**3) * (0.5 * ureg.m)
+            * (1.0 * ureg.m / ureg.s) ** 2
+            / (2.0 * (300.0 * ureg.kg / ureg.m) * (2.0 * math.pi * 0.5 / ureg.s))
         )
-        assert amp > 0.0
+        assert value.dimensionality == ureg.Quantity(1.0, "m/s").dimensionality
 
-    def test_higher_velocity_gives_larger_amplitude(self):
-        kwargs = dict(
-            lift_coefficient=0.3,
-            fluid_density=1025.0,
-            diameter=0.5,
-            total_mass_per_unit_length=250.0,
-            natural_frequency=0.4,
-        )
-        amp_low = crossflow_psd_amplitude(current_velocity=0.5, **kwargs)
-        amp_high = crossflow_psd_amplitude(current_velocity=2.0, **kwargs)
-        assert amp_high > amp_low
-
-    def test_higher_frequency_gives_smaller_amplitude(self):
-        kwargs = dict(
-            lift_coefficient=0.3,
-            fluid_density=1025.0,
-            diameter=0.5,
-            current_velocity=1.5,
-            total_mass_per_unit_length=250.0,
-        )
-        amp_low_fn = crossflow_psd_amplitude(natural_frequency=0.2, **kwargs)
-        amp_high_fn = crossflow_psd_amplitude(natural_frequency=2.0, **kwargs)
-        assert amp_low_fn > amp_high_fn
-
-    def test_formula_value(self):
-        C_L = 0.4
-        rho = 1025.0
-        D = 0.5
-        U = 1.0
-        m = 300.0
-        f_n = 0.5
-        omega_n = 2.0 * math.pi * f_n
-        expected = (C_L * rho * D * U**2) / (2.0 * m * omega_n)
-        result = crossflow_psd_amplitude(
-            lift_coefficient=C_L,
-            fluid_density=rho,
-            diameter=D,
-            current_velocity=U,
-            total_mass_per_unit_length=m,
-            natural_frequency=f_n,
-        )
-        assert result == pytest.approx(expected, rel=1e-9)
-
-    def test_raises_on_non_positive_mass(self):
-        with pytest.raises(ValueError, match="total_mass_per_unit_length must be positive"):
+    def test_refuses_with_a_message_naming_the_issue(self):
+        with pytest.raises(NotImplementedError, match="#318"):
             crossflow_psd_amplitude(
-                lift_coefficient=0.3,
+                lift_coefficient=0.4,
                 fluid_density=1025.0,
                 diameter=0.5,
-                current_velocity=1.5,
-                total_mass_per_unit_length=0.0,
-                natural_frequency=0.4,
-            )
-
-    def test_raises_on_non_positive_frequency(self):
-        with pytest.raises(ValueError, match="natural_frequency must be positive"):
-            crossflow_psd_amplitude(
-                lift_coefficient=0.3,
-                fluid_density=1025.0,
-                diameter=0.5,
-                current_velocity=1.5,
-                total_mass_per_unit_length=250.0,
-                natural_frequency=0.0,
+                current_velocity=1.0,
+                total_mass_per_unit_length=300.0,
+                natural_frequency=0.5,
             )

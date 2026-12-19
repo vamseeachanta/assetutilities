@@ -358,8 +358,8 @@ class TestEffectiveTension:
 
 
 # ---------------------------------------------------------------------------
-# Riser natural frequency — pinned-pinned beam
-# f_n = (n / (2 * L)) * sqrt(EI / m)
+# Riser natural frequency — pinned-pinned Euler-Bernoulli beam (#317)
+# f_n = (pi / 2) * (n / L)**2 * sqrt(EI / m)
 # ---------------------------------------------------------------------------
 
 class TestRiserNaturalFrequency:
@@ -367,35 +367,69 @@ class TestRiserNaturalFrequency:
         f = riser_natural_frequency(n=1, L=500.0, EI=1e8, m=200.0)
         assert f > 0
 
-    def test_mode_2_double_mode_1(self):
-        """For pinned-pinned: f_n scales linearly with mode number."""
+    def test_mode_2_is_four_times_mode_1(self):
+        """Pinned-pinned beam: f_n scales with n**2 (a taut string scales with n)."""
         f1 = riser_natural_frequency(n=1, L=500.0, EI=1e8, m=200.0)
         f2 = riser_natural_frequency(n=2, L=500.0, EI=1e8, m=200.0)
-        assert f2 == pytest.approx(2.0 * f1, rel=1e-6)
+        assert f2 == pytest.approx(4.0 * f1, rel=1e-12)
 
-    def test_longer_riser_lower_frequency(self):
+    def test_frequency_scales_with_inverse_length_squared(self):
         f_short = riser_natural_frequency(n=1, L=200.0, EI=1e8, m=200.0)
         f_long = riser_natural_frequency(n=1, L=500.0, EI=1e8, m=200.0)
-        assert f_long < f_short
+        assert f_short / f_long == pytest.approx((500.0 / 200.0) ** 2, rel=1e-12)
 
     def test_stiffer_riser_higher_frequency(self):
         f_soft = riser_natural_frequency(n=1, L=500.0, EI=1e7, m=200.0)
         f_stiff = riser_natural_frequency(n=1, L=500.0, EI=1e9, m=200.0)
-        assert f_stiff > f_soft
+        assert f_stiff == pytest.approx(10.0 * f_soft, rel=1e-12)
 
-    def test_known_value(self):
+    def test_hand_calculation(self):
         """
-        n=1, L=500 m, EI=1e8 N.m^2, m=200 kg/m
-        f_1 = (1/(2*500)) * sqrt(1e8/200) = 0.001 * 707.107 = 0.707107 Hz
+        n = 1, L = 100 m, EI = 1e8 N m^2, m = 200 kg/m.
+        sqrt(EI / m) = sqrt(5e5) = 707.10678 m^2/s
+        (n / L)^2    = 1e-4 1/m^2
+        f_1 = 1.5707963 * 1e-4 * 707.10678 = 0.1110721 Hz
+        (the expression before #317 gave 3.5355, in m/s)
         """
-        f = riser_natural_frequency(n=1, L=500.0, EI=1e8, m=200.0)
-        expected = (1 / (2 * 500.0)) * math.sqrt(1e8 / 200.0)
-        assert f == pytest.approx(expected, rel=1e-6)
+        f = riser_natural_frequency(n=1, L=100.0, EI=1e8, m=200.0)
+        assert f == pytest.approx(0.1110721, rel=1e-6)
+
+    def test_satisfies_the_beam_equation(self):
+        """omega_n**2 * m == EI * (n pi / L)**4 for the pinned-pinned mode."""
+        n, L, EI, m = 3, 250.0, 4.2e8, 310.0
+        omega = 2.0 * math.pi * riser_natural_frequency(n=n, L=L, EI=EI, m=m)
+        assert omega**2 * m == pytest.approx(EI * (n * math.pi / L) ** 4, rel=1e-12)
+
+    def test_units_balance_to_hertz(self):
+        pint = pytest.importorskip("pint")
+        ureg = pint.UnitRegistry()
+        L = 100.0 * ureg.m
+        EI = 1e8 * ureg.N * ureg.m**2
+        m = 200.0 * ureg.kg / ureg.m
+        f = (math.pi / 2.0) * (1 / L) ** 2 * ((EI / m) ** 0.5)
+        assert f.to(ureg.Hz).magnitude == pytest.approx(
+            riser_natural_frequency(n=1, L=100.0, EI=1e8, m=200.0), rel=1e-12
+        )
+
+    def test_whole_float_mode_number_accepted(self):
+        assert riser_natural_frequency(n=2.0, L=100.0, EI=1e8, m=200.0) == (
+            riser_natural_frequency(n=2, L=100.0, EI=1e8, m=200.0)
+        )
 
     def test_invalid_mode_raises(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Mode number n"):
             riser_natural_frequency(n=0, L=500.0, EI=1e8, m=200.0)
+        with pytest.raises(ValueError, match="Mode number n"):
+            riser_natural_frequency(n=1.5, L=500.0, EI=1e8, m=200.0)
 
     def test_invalid_length_raises(self):
         with pytest.raises(ValueError):
             riser_natural_frequency(n=1, L=0.0, EI=1e8, m=200.0)
+
+    @pytest.mark.parametrize("field", ["L", "EI", "m"])
+    @pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf"), None])
+    def test_bad_input_names_the_field(self, field, bad):
+        kwargs = dict(n=1, L=100.0, EI=1e8, m=200.0)
+        kwargs[field] = bad
+        with pytest.raises(ValueError, match=rf"^{field} must be positive and finite"):
+            riser_natural_frequency(**kwargs)

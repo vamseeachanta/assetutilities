@@ -79,7 +79,8 @@ class TestRiserViv:
 
     def test_riser_natural_frequency_happy_path(self):
         result = riser_natural_frequency(n=1, L=100.0, EI=1e8, m=200.0)
-        assert result > 0.0
+        # (pi / 2) * (1 / 100 m)^2 * sqrt(1e8 N m^2 / 200 kg/m) = 0.1110721 Hz (#317)
+        assert result == pytest.approx(0.1110721, rel=1e-6)
 
     def test_riser_natural_frequency_invalid_mode_raises_error(self):
         with pytest.raises(ValueError, match="Mode number n must be >= 1"):
