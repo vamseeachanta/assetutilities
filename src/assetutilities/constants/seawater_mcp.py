@@ -133,6 +133,15 @@ def mcp_tool(payload: dict) -> dict:
     """Return surface density and viscosity of seawater as JSON.
 
     Raises :class:`ToolInputError` naming the field when the payload is refused.
+
+    The payload and result are JSON objects, not numbers: every input field
+    carries its unit in its name and in :data:`INPUT_SCHEMA` (temperature in
+    degC, salinity in g/kg), and the result states the unit of each output
+    (kg/m3, Pa s, m2/s).
+
+    Reference: the method section of this module's docstring (UNESCO 1980
+    EOS-80 density, Fofonoff and Millard (1983); Sharqawy, Lienhard and
+    Zubair (2010) Eq. (22) viscosity).
     """
     inputs = _validate(payload)
     t = inputs["temperature_c"]

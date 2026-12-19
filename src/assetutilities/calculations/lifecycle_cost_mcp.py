@@ -213,6 +213,15 @@ def mcp_tool(payload: dict) -> dict:
     """Return the NPV, levelised cost and annual equivalent cost of a cost stream.
 
     Raises :class:`ToolInputError` naming the field when the payload is refused.
+
+    The payload and result are JSON objects, not numbers: :data:`INPUT_SCHEMA`
+    states the unit of every input (costs in currency per year, outputs in
+    units of output per year, discount rate as a fraction per year, life in
+    years), and the result states the unit of each output.
+
+    Reference: standard discounted cash flow as set out in the method section
+    of this module's docstring; the module header names ISO 15663-2:2001,
+    whose clause text has not been checked.
     """
     inputs = _validate(payload)
     costs = inputs["costs"]

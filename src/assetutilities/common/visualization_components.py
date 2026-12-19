@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import copy
+
+# Standard logging: kept only to set the levels of Matplotlib and Pillow, which
+# log through the standard module. This module's own messages use loguru.
 import logging
 from typing import Any
 
