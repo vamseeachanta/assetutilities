@@ -9,8 +9,20 @@ state for seawater (IES 80), valid for:
   - Salinity:    0 to 42 ppt (g/kg)
   - Pressure:    surface (0 dbar)
 
-Viscosity uses the Sharqawy, Lienhard and Zubair (2010) correlation, checked
-against the ITTC 7.5-02-01-03 (2011) seawater table at 15 °C and 35 g/kg.
+Viscosity uses the Sharqawy, Lienhard and Zubair (2010) correlation.
+
+Inputs outside the ranges above, and NaN, raise ``ValueError``.
+
+Tolerance against ITTC 7.5-02-01-03 Rev 02 (2011), Table 3 (1 to 30 °C at standard
+salinity) and Table 4 (10 to 40 g/kg at 15 °C), checked in the tests:
+
+  - Density: 0.06 kg/m³ with practical salinity, 0.11 kg/m³ when the table's
+    absolute salinity (g/kg) is passed as it stands. The table uses the TEOS-10
+    equation of state, this module EOS-80.
+  - Dynamic and kinematic viscosity: 0.1 %.
+
+Standard seawater has a practical salinity of 35 and an absolute salinity of
+35.16504 g/kg (ITTC, section 3).
 
 References:
     Fofonoff & Millard (1983). "Algorithms for the Computation of Fundamental
@@ -21,7 +33,22 @@ References:
 
     ITTC (2011). "ITTC Recommended Procedures and Guidelines: Fresh Water
     and Seawater Properties." ITTC 7.5-02-01-03 Rev 02.
+    https://www.ittc.info/media/4048/75-02-01-03.pdf
 """
+
+#: Validity range of EOS-80 at the sea surface.
+TEMPERATURE_RANGE_C = (0.0, 40.0)
+SALINITY_RANGE_PPT = (0.0, 42.0)
+
+
+def _check_range(temperature_c: float, salinity_ppt: float) -> None:
+    """Raise ValueError naming the argument outside the validity range."""
+    for name, value, (low, high) in (
+        ("temperature_c", temperature_c, TEMPERATURE_RANGE_C),
+        ("salinity_ppt", salinity_ppt, SALINITY_RANGE_PPT),
+    ):
+        if not low <= value <= high:  # also true for NaN
+            raise ValueError(f"{name} must be between {low:g} and {high:g}, got {value}")
 
 
 def seawater_density(temperature_c: float, salinity_ppt: float) -> float:
@@ -35,11 +62,15 @@ def seawater_density(temperature_c: float, salinity_ppt: float) -> float:
         salinity_ppt:   Practical salinity in parts per thousand (0 to 42 ppt).
 
     Returns:
-        Density in kg/m³.
+        Density in kg/m³, within 0.06 kg/m³ of ITTC 7.5-02-01-03 Tables 3 and 4.
+
+    Raises:
+        ValueError: If an input is outside its range.
 
     References:
         Fofonoff & Millard (1983), UNESCO Technical Papers No. 44.
     """
+    _check_range(temperature_c, salinity_ppt)
     t = temperature_c
     s = salinity_ppt
 
@@ -94,7 +125,10 @@ def seawater_dynamic_viscosity(
         salinity_ppt:   Absolute salinity in g/kg (0 to 42 g/kg).
 
     Returns:
-        Dynamic viscosity in Pa·s.
+        Dynamic viscosity in Pa·s, within 0.1 % of ITTC 7.5-02-01-03 Tables 3 and 4.
+
+    Raises:
+        ValueError: If an input is outside its range.
 
     References:
         Sharqawy, M. H., Lienhard V, J. H., Zubair, S. M. (2010). "Thermophysical
@@ -102,6 +136,7 @@ def seawater_dynamic_viscosity(
         Desalination and Water Treatment 16, 354–380, Eq. (22).
         ITTC (2011), "Fresh Water and Seawater Properties," 7.5-02-01-03 Rev 02.
     """
+    _check_range(temperature_c, salinity_ppt)
     t = temperature_c
     s = salinity_ppt / 1000.0  # g/kg -> kg/kg
 
@@ -130,7 +165,10 @@ def seawater_kinematic_viscosity(
         salinity_ppt:   Practical salinity in parts per thousand (0 to 42 ppt).
 
     Returns:
-        Kinematic viscosity in m²/s.
+        Kinematic viscosity in m²/s, within 0.1 % of ITTC 7.5-02-01-03 Tables 3 and 4.
+
+    Raises:
+        ValueError: If an input is outside its range.
     """
     mu = seawater_dynamic_viscosity(
         temperature_c=temperature_c, salinity_ppt=salinity_ppt
