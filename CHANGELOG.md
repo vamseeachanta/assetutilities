@@ -21,6 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `minimum_top_tension` documents its load case: a suspended riser carrying the LMRP or BOP stack. It is
   not the API RP 16Q minimum for a connected riser.
 
+### Engine: every advertised basename is checked for a reachable runner
+
+- `tests/unit/test_engine_registry_reachability.py` imports the handler each registered runner
+  names in `run()` and checks the method it calls; a missing module, class or method fails the test
+  with the basename (#279). All 17 registered basenames pass on `main`.
+
+### Seawater functions: inputs outside 0 to 40 °C or 0 to 42 g/kg are refused
+
+- **Behaviour change.** `seawater_density`, `seawater_dynamic_viscosity` and
+  `seawater_kinematic_viscosity` raise `ValueError` naming the argument; they extrapolated before.
+  Results inside the range are unchanged (#275).
+- All three are tested at 12 points of ITTC 7.5-02-01-03 (2011), Tables 3 and 4. They agree within
+  0.06 kg/m3 for density (practical salinity) and 0.1 % for viscosity.
+
 ### Gas energy units: MCF and SCF move to EIA's current heat content (+0.8 %)
 
 - **Results change.** `MCF`, `SCF`, `MMCF`, `BCF` and `TCF` now use 1,036 Btu per cubic foot, in
@@ -63,6 +77,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New `constants.seawater_mcp.mcp_tool(payload)`: density, dynamic and kinematic viscosity from
   temperature (0 to 40 degC) and salinity (0 to 42 g/kg); out-of-range input is refused with the
   field name. Fixture `tests/fixtures/mcp/seawater_properties.json` (#285).
+
+### `unit_convert` MCP adapter
+
+- New `units.unit_convert_mcp.mcp_tool(payload)`: converts a value between two unit strings and
+  returns the canonical unit names with the definition and published source of each custom unit
+  (BOE, MCF, SCF, MMCF, BCF, TCF, MMBTU, therm, TOE). Registry factors are unchanged (#286).
+- `bbl` is the 42 US gallon oil barrel here (31.5 gallons in pint). `MBTU`, `MBOE`, `MSCF` and
+  `Mbbl` are refused as ambiguous, and so is `Hz` to `rad/s`. Fixture
+  `tests/fixtures/mcp/unit_convert.json`.
 
 ### Casing collapse: API 5C3 factor equations; `casing_rating` MCP adapter
 
