@@ -7,24 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-<!-- New entries go under [Unreleased]; cutting a release is described in docs/releasing.md -->
+<!-- Pull requests add changelog.d/<issue>-<short-name>.md, not entries here; the release folds them in (docs/releasing.md) -->
 
 ## [Unreleased]
 
-### S-N curves: one helper for every single- and two-slope curve
+### `lifecycle_cost` MCP adapter
 
-- `calculations.sn_curve.sn_cycles_to_failure` gives cycles to failure on a one- or two-slope
-  curve (DNV-RP-C203, October 2011, section 2.4.4). `scr_fatigue.fatigue_damage_tdz`,
-  `scr_fatigue.scr_sn_fatigue_life`, `tlp_well_system.wellhead_fatigue_accumulation`,
-  `wellhead_fatigue.sn_cycles_to_failure` and the `riser_viv` D-curve all call it (#290).
-  Results for valid inputs are unchanged; tests pin the values computed before the change.
-- **Behaviour change.** A zero, negative or non-finite stress range, or a non-positive A or m,
-  raises `ValueError` naming the argument. A zero stress range raised `ZeroDivisionError` and a
-  negative one gave negative damage.
-- The DNV-RP-C203 D-curve rows (Tables 2-1 and 2-2) agree with digitalmodel
-  `fatigue/c203_sn_tables.py` on main of 19 Dec 2026. Two test fixtures were labelled as published
-  curves they are not (an SCR fixture as the D-curve in seawater with cathodic protection, a TLP
-  fixture as API X); both are now labelled synthetic.
+- New `calculations.lifecycle_cost_mcp.mcp_tool(payload)`: present value of a cost stream, levelised
+  cost per unit of output and annual equivalent cost, from yearly costs, optional yearly outputs, a
+  discount rate and a service life. Year 0 is the first element and is not discounted; every result
+  says so. Out-of-range input is refused with the field name, including the index of a bad stream
+  entry. Fixture `tests/fixtures/mcp/lifecycle_cost.json` (#288).
+- Without `outputs` the levelised cost is returned as `null` and listed under `not_evaluated`.
+  The library functions are unchanged.
 
 ### Drilling riser integrity: invalid inputs are refused, each formula states its basis
 
