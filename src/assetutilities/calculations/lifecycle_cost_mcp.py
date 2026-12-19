@@ -195,9 +195,7 @@ def _validate(payload: Any) -> dict[str, Any]:
     life = payload["life_years"]
     if isinstance(life, bool) or not isinstance(life, int):
         raise ToolInputError("life_years", "must be a whole number of years")
-    problem = _range_error(
-        "life_years", life, INPUT_SCHEMA["properties"]["life_years"]
-    )
+    problem = _range_error("life_years", life, INPUT_SCHEMA["properties"]["life_years"])
     if problem:
         raise ToolInputError("life_years", problem)
     inputs["life_years"] = life
@@ -219,17 +217,36 @@ def mcp_tool(payload: dict) -> dict:
     inputs = _validate(payload)
     costs = inputs["costs"]
     rate = inputs["discount_rate"]
-    npv = net_present_value(costs, rate)
 
     not_evaluated: dict[str, str] = {}
     lc = None
-    if "outputs" in inputs:
-        try:
-            lc = levelized_cost(costs, inputs["outputs"], rate)
-        except ValueError as exc:  # zero discounted output
-            raise ToolInputError("outputs", str(exc)) from exc
-    else:
-        not_evaluated["levelized_cost"] = "outputs not given"
+    try:
+        npv = net_present_value(costs, rate)
+        aec = annual_equivalent_cost(npv, rate, inputs["life_years"])
+        if "outputs" in inputs:
+            try:
+                lc = levelized_cost(costs, inputs["outputs"], rate)
+            except ValueError as exc:  # zero discounted output
+                raise ToolInputError("outputs", str(exc)) from exc
+        else:
+            not_evaluated["levelized_cost"] = "outputs not given"
+    except ArithmeticError as exc:
+        # A rate near -1 over many years drives (1 + r)**t outside double range.
+        raise ToolInputError(
+            "discount_rate",
+            "with this many years the discount factor (1 + r)**t leaves the "
+            f"floating-point range ({type(exc).__name__})",
+        ) from exc
+    for name, value in (
+        ("npv_of_costs", npv),
+        ("annual_equivalent_cost", aec),
+        ("levelized_cost", lc),
+    ):
+        if value is not None and not math.isfinite(value):
+            raise ToolInputError(
+                "discount_rate",
+                f"with this many years {name} is not a finite number",
+            )
 
     result = {
         "tool": TOOL_NAME,
@@ -240,9 +257,7 @@ def mcp_tool(payload: dict) -> dict:
         "result": {
             "npv_of_costs": npv,
             "levelized_cost": lc,
-            "annual_equivalent_cost": annual_equivalent_cost(
-                npv, rate, inputs["life_years"]
-            ),
+            "annual_equivalent_cost": aec,
         },
         "units": {
             "npv_of_costs": "currency of the costs, at year 0",
@@ -255,9 +270,7 @@ def mcp_tool(payload: dict) -> dict:
                 "t is discounted by (1 + r)**t"
             ),
             "npv_of_costs": "NPV = sum(C_t / (1 + r)**t), t = 0 .. N-1",
-            "levelized_cost": (
-                "LC = sum(C_t / (1 + r)**t) / sum(Q_t / (1 + r)**t)"
-            ),
+            "levelized_cost": ("LC = sum(C_t / (1 + r)**t) / sum(Q_t / (1 + r)**t)"),
             "annual_equivalent_cost": (
                 "AEC = NPV * r / (1 - (1 + r)**-n), or NPV / n at r = 0: n equal "
                 "payments at the end of years 1 to n with the same present value"

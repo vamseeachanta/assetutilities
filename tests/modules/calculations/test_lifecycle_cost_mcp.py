@@ -105,6 +105,23 @@ def test_out_of_range_input_is_refused_with_field_name(change, field):
     assert err.value.field == field
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        # (1 + r)**-n = 100**200 overflows in annual_equivalent_cost.
+        {"costs": [100], "discount_rate": -0.99, "life_years": 200},
+        # 0.01**199 underflows to zero in net_present_value.
+        {"costs": [100] * 200, "discount_rate": -0.99, "life_years": 1},
+        # 0.02**199 is subnormal: 1e15 / it is not finite.
+        {"costs": [1e15] * 200, "discount_rate": -0.98, "life_years": 1},
+    ],
+)
+def test_rate_near_minus_one_over_long_life_is_refused_not_raised(payload):
+    with pytest.raises(ToolInputError) as err:
+        mcp_tool(payload)
+    assert err.value.field == "discount_rate"
+
+
 @pytest.mark.parametrize("missing", ["costs", "discount_rate", "life_years"])
 def test_missing_required_input_is_refused(missing):
     payload = dict(BASE)
