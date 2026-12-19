@@ -1,48 +1,10 @@
 version: 1
 depth: 3
 entries:
-  - path: .agent-os/
-    purpose: "Defines Agent OS commands, project context and instructions for planning and executing repository work."
-  - path: .agent-os/agent_learning/
-    purpose: "Sets thresholds for recognizing task patterns and supplies the agent learning report template."
-  - path: .agent-os/agent_os/
-    purpose: "Contains Python commands for managing and creating module agents."
-  - path: .agent-os/agent_os/commands/
-    purpose: "Implements agent management and module-agent creation commands and retains a dated copy of the creation command."
-  - path: .agent-os/cli/
-    purpose: "Provides the Agent OS command-line entry point, interactive prompts and progress display."
-  - path: .agent-os/commands/
-    purpose: "Implements commands for specification writing, task execution, Git operations, test automation and environment setup."
-  - path: .agent-os/context/
-    purpose: "Records domain knowledge, project patterns and team conventions in YAML for agent context."
-  - path: .agent-os/docs/
-    purpose: "Indexes Agent OS slash commands and their subcommands in a reference table."
-  - path: .agent-os/instructions/
-    purpose: "Gives step-by-step procedures for product planning, specification writing and task execution."
-  - path: .agent-os/integration/
-    purpose: "Connects specification generation with context optimization, prompt revision and workflow updates."
-  - path: .agent-os/modules/
-    purpose: "Implements agent assignment, learning, task progress tracking and prompt refinement."
-  - path: .agent-os/product/
-    purpose: "Records the product mission, roadmap, technology stack and design decisions."
-  - path: .agent-os/progress/
-    purpose: "Provides a template for reporting session status, task counts and execution metrics."
-  - path: .agent-os/resources/
-    purpose: "Catalogs agent definitions and external templates for AI-assisted development."
-  - path: .agent-os/standards/
-    purpose: "Sets out coding conventions, development practices and technology choices for Agent OS work."
-  - path: .agent-os/sub-agents/
-    purpose: "Defines the responsibilities of deployment, development and testing agents."
-  - path: .agent-os/templates/
-    purpose: "Provides templates for repository agent instructions and trunk-based Git configuration."
   - path: .claude/
     purpose: "Holds repository instructions, settings, hooks and skill guides for Claude."
-  - path: .claude/helpers/
-    purpose: "Provides setup and checkpoint scripts for Claude, GitHub and MCP integration."
   - path: .claude/hooks/
     purpose: "Contains scripts for pre-task readiness checks and recording corrections."
-  - path: .claude/memory/
-    purpose: "Records session context specific to the assetutilities repository."
   - path: .claude/skills/
     purpose: "Indexes skill guides for tabular data, PDF processing and visualization."
   - path: .claude/skills/data-management/
@@ -61,10 +23,6 @@ entries:
     purpose: "Configures dependency updates and repository automation on GitHub."
   - path: .github/workflows/
     purpose: "Defines GitHub Actions jobs for tests, source hygiene, documentation, PDF integration and releases."
-  - path: .planning/
-    purpose: "Stores planning approval records indexed by issue number."
-  - path: .planning/plan-approved/
-    purpose: "Records plan approval timestamps for individual issues."
   - path: .vscode/
     purpose: "Configures editor settings, debugging and suggested extensions for Visual Studio Code."
   - path: config/
@@ -329,10 +287,6 @@ entries:
     purpose: "Provides Windows batch files for daily Git updates, commits and pushes."
   - path: scripts/ci/
     purpose: "Maps changed paths to pytest targets for continuous integration and records quarantined tests."
-  - path: scripts/cli/
-    purpose: "Contains Agent OS and slash-command launchers and Bash completion definitions."
-  - path: scripts/context/
-    purpose: "Checks agent context files, analyzes usage patterns and schedules routine context checks."
   - path: scripts/dev/
     purpose: "Provides developer commands for setting up a uv environment and executing planned tasks."
   - path: scripts/diagnostics/
@@ -357,10 +311,6 @@ entries:
     purpose: "Builds the developer tools HTML report and its change data from public API calls."
   - path: scripts/reports/
     purpose: "Builds calculation and constants reference reports using HTML templates and stylesheets."
-  - path: scripts/review/
-    purpose: "Holds review findings for repository changes."
-  - path: scripts/review/results/
-    purpose: "Preserves the combined review findings for the repository structure plan."
   - path: scripts/tools/
     purpose: "Provides a command-line tool for managing the web resources used by module agents."
   - path: slash_commands/

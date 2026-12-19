@@ -7,10 +7,7 @@ allowed_root_files:
   - MODULE_STRUCTURE.md
   - Makefile
   - README.md
-  - REQUIREMENTS_MIGRATION.md
-  - TEST_PATH_RESOLUTION_FIX.md
   - create-module-agent.py
-  - global-uv-env.toml
   - hub-config.yaml
   - mkdocs.yml
   - poetry.lock
@@ -25,7 +22,6 @@ allowed_root_files:
   - .gitleaks.toml
   - .pre-commit-config.yaml
   - .radon.cfg
-  - .uvrc
 allowed_root_dirs:
   - data-manifest
   - config
@@ -37,13 +33,11 @@ allowed_root_dirs:
   - slash_commands
   - src
   - tests
-  - .agent-os
   - .claude
   - .codex
   - .gemini
   - .git-commands
   - .github
-  - .planning
   - .vscode
 generated_roots:
   - results
