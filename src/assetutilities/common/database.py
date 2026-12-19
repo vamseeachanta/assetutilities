@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 import os
 import re
+import traceback
 
 from loguru import logger
 
@@ -123,6 +124,16 @@ class Database:
                 text = text.replace(secret, "***")
         return text
 
+    def _redacted_traceback(self, error: BaseException) -> str:
+        """Traceback text of ``error`` with this connection's password removed.
+
+        Logged as plain text: attaching the exception to the record would print
+        the driver's own message, which can hold the whole DSN, unredacted.
+        """
+        return self._redact(
+            "".join(traceback.format_exception(type(error), error, error.__traceback__))
+        )
+
     def describe_connection(self) -> str:
         """Non-secret identification of the configured connection.
 
@@ -194,12 +205,16 @@ class Database:
                         "mssql+pyodbc:///?odbc_connect="
                         + quote_plus(connection_string_driver_specific)
                     )
+                    from sqlalchemy.exc import SQLAlchemyError  # type: ignore
+
                     try:
                         self.engine = create_engine(
                             connection_string_generic, echo=False
                         )
-                    except Exception:
-                        logger.warning("Generic driver did not work. Utilizing specific driver")
+                    except SQLAlchemyError as error:
+                        logger.warning(
+                            f"Generic driver did not work ({self._redact(error)}). Utilizing specific driver"
+                        )
                         self.engine = create_engine(
                             connection_string_driver_specific,
                             echo=False,
@@ -466,10 +481,11 @@ class Database:
             self.schema = db_table_df.iloc[row_index].TABLE_SCHEMA
             try:
                 column_df = self.get_table_columns(table_name)
-            except Exception:
+            except Exception as error:  # broad-except: one bad table must not stop the survey of the rest
                 column_df = pd.DataFrame()
                 logger.error(
-                    f"          ..... FAILURE DB table columns for table {row_index} of {len(self.analysis.tables)}: {table_name}"
+                    f"          ..... FAILURE DB table columns for table {row_index} of {len(db_table_df)}: {table_name}\n"
+                    f"{self._redacted_traceback(error)}"
                 )
             column_df_array.append(column_df)
             column_df_array_tables.append(table_name)
@@ -493,9 +509,10 @@ class Database:
                 self.get_table_statistics(table_name)
                 if len(self.table_statistics) > 0:
                     self.save_to_db(self.table_statistics, "TableStatistics")
-            except Exception:
+            except Exception as error:  # broad-except: one bad table must not stop the survey of the rest
                 logger.error(
-                    f"          ..... FAILURE DB table statistics for table {table_index} of {len(self.analysis.tables)}: {table_name}"
+                    f"          ..... FAILURE DB table statistics for table {table_index} of {len(self.analysis.tables)}: {table_name}\n"
+                    f"{self._redacted_traceback(error)}"
                 )
 
     def get_schema_statistics_class(self) -> pd.DataFrame | None:
