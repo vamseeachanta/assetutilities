@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### YAML output: anchors are no longer turned off for the whole program
+
+- Importing `assetutilities.common.saveData` (or `yml_utilities`, which imports it) no longer
+  changes `yaml.safe_dump` and `yaml.SafeDumper` everywhere. Before, the module set
+  `ignore_aliases` on `yaml.SafeDumper` itself, so an object used twice was written in full
+  instead of as an anchor (`&id001`) and alias (`*id001`), depending on import order (#250).
+- Effect: a program that calls `yaml.safe_dump` itself and writes the same list or mapping
+  twice now gets an anchor and an alias again, which is the PyYAML default. Both forms load to
+  the same data in a YAML reader that supports anchors. A program whose output goes to a
+  reader without anchor support should pass a dumper without aliases, for example
+  `Dumper=assetutilities.common.saveData.NoAliasDumper`.
+- `saveDataYaml(..., "NonAlias")` and `saveDataYaml(..., "OrderedDumper")` write the same
+  files as before: both use the new `NoAliasDumper` subclass. `noalias_dumper` stays as a name
+  for it.
+- digitalmodel pins assetutilities to tag v0.2.1 and is not affected until it moves to a
+  release with this change. Its `yaml.safe_dump` calls whose files go to other programs should
+  get a dumper without aliases first (#250, steps 2 and 3).
+
 ### Units
 
 - `TrackedQuantity`: `2 * q`, `2 / q`, `-q`, `abs(q)`, `q ** 2`, `sum([...])` and the order
