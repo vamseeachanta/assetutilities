@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Dependency removed: `wkhtmltopdf`
+
+- `wkhtmltopdf` is no longer a dependency: version 0.2 is yanked on PyPI for a known security
+  vulnerability and no module imports it (#278).
+
 ### Life-cycle cost: invalid inputs are refused
 
 - `net_present_value`, `levelized_cost` and `annual_equivalent_cost` raise `ValueError` naming the
