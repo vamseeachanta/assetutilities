@@ -19,6 +19,11 @@ def equivalent_diameter(n: int, diameter: float) -> float:
 
     Raises:
         ValueError: If n is not a positive integer or diameter is not positive.
+
+    Reference: BP Riser Array Design Guidelines v2, as named in this module;
+    the guideline is not public and was not opened here. D_eq = sqrt(n) * D
+    is the diameter of one cylinder with the cross-section area of n risers
+    of diameter D (n * pi * D² / 4 = pi * D_eq² / 4), in m.
     """
     if not isinstance(n, int) or n < 1:
         raise ValueError("n must be a positive integer")
@@ -42,6 +47,10 @@ def de_equivalencing_factor(n: int) -> float:
 
     Raises:
         ValueError: If n is not a positive integer.
+
+    Reference: BP Riser Array Design Guidelines v2, as named in this module;
+    the guideline is not public and was not opened here. The factor is the
+    inverse of the sqrt(n) of :func:`equivalent_diameter`.
     """
     if not isinstance(n, int) or n < 1:
         raise ValueError("n must be a positive integer")
@@ -63,13 +72,15 @@ def hydrodynamic_shadow_factor(spacing_ratio: float) -> float:
     shielding near 2D separation.
 
     Args:
-        spacing_ratio: Centre-to-centre spacing normalised by diameter (s/D).
+        spacing_ratio: Centre-to-centre spacing normalised by diameter (s/D),
+            a dimensionless ratio.
 
     Returns:
-        Shadow factor (0 < factor <= 1.0).
+        Shadow factor, dimensionless (0 <= factor <= 1.0; 0 for s/D <= 1).
 
     Raises:
-        ValueError: If spacing_ratio is not positive.
+        ValueError: If spacing_ratio is not positive. A NaN is not refused and
+            returns 1.0 (issue #319).
     """
     if spacing_ratio <= 0.0:
         raise ValueError("spacing_ratio must be positive")
@@ -91,13 +102,18 @@ def check_minimum_spacing(
     Args:
         centre_to_centre: Measured spacing between riser centrelines (m).
         diameter: Riser outer diameter (m).
-        min_multiplier: Required minimum spacing as a multiple of D (default 3.0).
+        min_multiplier: Required minimum spacing as a multiple of D, a
+            dimensionless ratio (default 3.0). A negative value is not refused
+            (issue #323).
 
     Returns:
         True if the spacing exceeds the minimum requirement, False otherwise.
 
     Raises:
         ValueError: If diameter or centre_to_centre are not positive.
+
+    Reference: BP Riser Array Design Guidelines v2 for the 3D default, as
+    named above; the guideline is not public and was not opened here.
     """
     if diameter <= 0.0:
         raise ValueError("diameter must be positive")

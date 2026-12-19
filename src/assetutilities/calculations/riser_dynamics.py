@@ -132,10 +132,14 @@ def viv_fatigue_correction_factor(
         span_length: Riser span (or mode half-wavelength) L (m).
 
     Returns:
-        Correction factor eta (0 < eta <= 1.0).
+        Correction factor eta, dimensionless (0 < eta <= 1.0).
 
     Raises:
         ValueError: If either length is not positive.
+
+    Reference: derived here, eta = min(L_c / L, 1) (m / m). The module header
+    attributes the correction to Huse, but no paper or year is given in the
+    repository, so it is not cited.
     """
     if correlation_length <= 0.0:
         raise ValueError("correlation_length must be positive")
@@ -191,11 +195,13 @@ def vandiver_added_mass_coefficient(
     extensibility but do not change the result for circular sections.
 
     Args:
-        shape: Cross-section shape; currently only "circular" is supported.
-        kc_number: Keulegan-Carpenter number (optional, included for future use).
+        shape: Cross-section shape; currently only "circular" is supported,
+            but other values are not refused and also return 1.0 (issue #322).
+        kc_number: Keulegan-Carpenter number, dimensionless (optional,
+            included for future use; ignored).
 
     Returns:
-        Added mass coefficient Ca = 1.0 for circular cylinders.
+        Added mass coefficient Ca = 1.0 (dimensionless) for circular cylinders.
     """
     return 1.0
 
@@ -211,13 +217,16 @@ def smith_residual_collapse_factor(ovality: float, k: float = 2.0) -> float:
     Args:
         ovality: Normalised pipe ovality (D_max - D_min) / D_nominal (dimensionless,
             must be >= 0).
-        k: Empirical reduction coefficient (default 2.0 per Smith 1981).
+        k: Empirical reduction coefficient, dimensionless (default 2.0 per
+            Smith 1981). A negative k is not refused and gives eta_r above 1
+            (issue #323).
 
     Returns:
-        Residual collapse pressure factor eta_r in [0, 1].
+        Residual collapse pressure factor eta_r in [0, 1], dimensionless.
 
     Raises:
-        ValueError: If ovality is negative.
+        ValueError: If ovality is negative. A NaN ovality is not refused and
+            returns 0.0 (issue #319).
     """
     if ovality < 0.0:
         raise ValueError("ovality must be non-negative")

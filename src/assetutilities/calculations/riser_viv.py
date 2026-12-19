@@ -91,13 +91,14 @@ def drag_coefficient_smooth_cylinder(Re: float) -> float:
     bundle interference factors are applied.
 
     Args:
-        Re: Reynolds number (U * D / nu). Must be positive.
+        Re: Reynolds number (U * D / nu), dimensionless. Must be positive.
 
     Returns:
         Drag coefficient Cd (dimensionless).
 
     Raises:
-        ValueError: If Re <= 0.
+        ValueError: If Re <= 0. A NaN is not refused and returns 0.6
+            (issue #319).
     """
     if Re <= 0:
         raise ValueError(f"Reynolds number must be positive, got {Re}")
@@ -140,15 +141,21 @@ def drag_coefficient_bundle(
     from BP data fitting (valid for p/D in [1.5, 4.0]).
 
     Args:
-        Re: Reynolds number for individual riser diameter.
+        Re: Reynolds number for individual riser diameter (dimensionless).
         n_risers: Number of risers in the bundle (>= 1).
-        pitch_diameter_ratio: Centre-to-centre spacing / riser diameter (p/D).
+        pitch_diameter_ratio: Centre-to-centre spacing / riser diameter (p/D),
+            a dimensionless ratio. Values below 1.0, including zero and
+            negative values, are treated as 1.0 without warning (issue #321).
 
     Returns:
         Effective bundle drag coefficient (dimensionless).
 
     Raises:
         ValueError: If n_risers < 1 or Re <= 0.
+
+    Reference: BP Riser Drag Data, an internal guidance document named in
+    this module; it is not public and was not opened here, so k = 0.5 and
+    its p/D range are as the code states them.
     """
     if n_risers < 1:
         raise ValueError(f"n_risers must be >= 1, got {n_risers}")
@@ -175,14 +182,17 @@ def strouhal_frequency(U: float, D: float, St: float = _ST_DEFAULT) -> float:
     Args:
         U: Flow speed [m/s]. Zero or positive.
         D: Riser outer diameter [m]. Must be positive.
-        St: Strouhal number (default 0.2 for subcritical smooth cylinder).
-            Zero or positive.
+        St: Strouhal number, dimensionless (default 0.2 for subcritical
+            smooth cylinder). Zero or positive.
 
     Returns:
         Vortex shedding frequency f_s [Hz].
 
     Raises:
         ValueError: If D <= 0, or U or St is negative.
+
+    Reference: the Strouhal relation f_s = St * U / D ((m/s) / m = Hz); the
+    module header cites Strouhal (1878) and Bearman (1984) for it.
     """
     if D <= 0.0:
         raise ValueError(f"Diameter must be positive, got {D}")
@@ -236,7 +246,11 @@ def viv_lock_in(Vr: float) -> bool:
         Vr: Reduced velocity (dimensionless).
 
     Returns:
-        True if Vr is within the lock-in range [4, 8], else False.
+        True if Vr is within the lock-in range [4, 8], else False. A NaN
+        returns False (issue #319).
+
+    Reference: the conventional lock-in band 4 <= Vr <= 8 for a smooth
+    cylinder, which this module attributes to Blevins (1990).
     """
     return _VR_LOCK_IN_LOW <= Vr <= _VR_LOCK_IN_HIGH
 
@@ -439,8 +453,8 @@ def riser_natural_frequency(
 
     Reference: derived here. The free-vibration equation
     EI d4w/dx4 + m d2w/dt2 = 0 with the pinned-pinned mode
-    w = sin(n pi x / L) sin(omega t) gives EI (n pi / L)**4 = m omega**2, so omega_n = (n pi / L)**2 sqrt(EI / m)
-    and f_n = omega_n / (2 pi).
+    w = sin(n pi x / L) sin(omega t) gives EI (n pi / L)**4 = m omega**2,
+    so omega_n = (n pi / L)**2 sqrt(EI / m) and f_n = omega_n / (2 pi).
 
     Units: sqrt(EI / m) = sqrt(N m^2 / (kg/m)) = sqrt(m^4 / s^2) = m^2/s;
     (1/m)^2 * m^2/s = 1/s = Hz.

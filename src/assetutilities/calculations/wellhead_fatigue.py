@@ -33,11 +33,13 @@ def sn_cycles_to_failure(
 
     Args:
         delta_sigma: Stress range in psi. Must be positive.
-        A: S-N curve intercept parameter.
-        m: S-N curve slope exponent.
+        A: S-N curve intercept, in psi raised to the power m, times cycles
+            (A = N_f * delta_sigma^m), so that N_f comes out in cycles. Must
+            be positive.
+        m: S-N curve slope exponent (dimensionless). Must be positive.
 
     Returns:
-        N_f: Number of cycles to failure.
+        N_f: Number of cycles to failure (cycles).
 
     Raises:
         ValueError: If delta_sigma is not positive, or A or m is not positive.
@@ -58,14 +60,18 @@ def fatigue_life_years(
     life = N_f / cycles_per_year
 
     Args:
-        n_f: Cycles to failure from S-N curve.
-        cycles_per_year: Annual cycle count from loading spectrum.
+        n_f: Cycles to failure from S-N curve, cycles.
+        cycles_per_year: Annual cycle count from loading spectrum, cycles/year.
 
     Returns:
         Fatigue life in years.
 
     Raises:
-        ValueError: If cycles_per_year is not positive.
+        ValueError: If cycles_per_year is not positive. A negative ``n_f`` is
+            not refused and gives a negative life (issue #320).
+
+    Reference: derived here, life = N_f / (cycles per year); cycles / (cycles/year)
+    = years.
     """
     if cycles_per_year <= 0.0:
         raise ValueError(
@@ -84,13 +90,17 @@ def annual_fatigue_damage(
 
     Args:
         n_applied: Number of cycles applied in the period.
-        n_f: Cycles to failure at the corresponding stress range.
+        n_f: Cycles to failure at the corresponding stress range, cycles.
 
     Returns:
-        Damage fraction (D = 1.0 at failure).
+        Damage fraction, dimensionless (D = 1.0 at failure).
 
     Raises:
-        ValueError: If n_f is not positive.
+        ValueError: If n_f is not positive. A negative ``n_applied`` is not
+            refused and gives a negative damage (issue #320).
+
+    Reference: derived here, the single-block Palmgren-Miner ratio
+    D = n_applied / N_f (cycles / cycles).
     """
     if n_f <= 0.0:
         raise ValueError(f"n_f must be positive, got {n_f}")
@@ -105,10 +115,18 @@ def accumulate_fatigue_damage(
     D_total = sum(n_i / N_fi) for all blocks.
 
     Args:
-        blocks: List of (n_applied, n_f) tuples per stress block.
+        blocks: List of (n_applied, n_f) tuples per stress block, both a
+            number of cycles.
 
     Returns:
-        Total accumulated damage fraction.
+        Total accumulated damage fraction, dimensionless.
+
+    Raises:
+        ValueError: If an n_f is not positive. A negative n_applied is not
+            refused and cancels damage from other blocks (issue #320).
+
+    Reference: derived here, the linear Palmgren-Miner sum
+    D = sum(n_i / N_fi), each term from :func:`annual_fatigue_damage`.
     """
     total = 0.0
     for n_applied, n_f in blocks:
@@ -153,12 +171,15 @@ def viv_wellhead_fatigue_damage(
     Args:
         viv_stress_range_psi: VIV-induced stress range at wellhead in psi.
         viv_frequency_hz: VIV frequency in Hz.
-        exposure_years: Duration of VIV exposure in years.
-        A: S-N curve intercept parameter.
-        m: S-N curve slope exponent.
+        exposure_years: Duration of VIV exposure in years (one year is
+            365.25 days of 86400 s).
+        A: S-N curve intercept, in psi raised to the power m, times cycles.
+        m: S-N curve slope exponent (dimensionless).
 
     Returns:
-        Accumulated fatigue damage fraction from VIV loading.
+        Accumulated fatigue damage fraction from VIV loading, dimensionless.
+        A negative frequency or exposure is not refused and gives a negative
+        damage (issue #320).
     """
     n_applied = viv_frequency_hz * exposure_years * _SECONDS_PER_YEAR
     if n_applied == 0.0:
@@ -179,7 +200,8 @@ def denison_conductor_tensioner_load(
 
     Args:
         pretension_kips: Conductor tensioner pretension in kips.
-        viv_amplification: Amplification factor on hydrodynamic load due to VIV.
+        viv_amplification: Amplification factor on hydrodynamic load due to
+            VIV (dimensionless).
         hydrodynamic_load_kips: Baseline hydrodynamic load per conductor in kips.
 
     Returns:
@@ -204,15 +226,21 @@ def britton_fatigue_life_multiplier(
                  = (baseline_stiffness / reduced_stiffness)^m
 
     Args:
-        baseline_stiffness: Original flex joint rotational stiffness.
-        reduced_stiffness: Improved (lower) flex joint stiffness. Must be positive.
-        m: S-N curve slope exponent.
+        baseline_stiffness: Original flex joint rotational stiffness, in any
+            moment-per-angle unit (for example kip·ft/deg or N·m/rad); only
+            the ratio to ``reduced_stiffness`` is used.
+        reduced_stiffness: Improved (lower) flex joint stiffness, in the same
+            unit as ``baseline_stiffness`` (for example kip·ft/deg). Must be
+            positive.
+        m: S-N curve slope exponent (dimensionless).
 
     Returns:
-        Fatigue life multiplier (> 1 when reduced_stiffness < baseline_stiffness).
+        Fatigue life multiplier, dimensionless (> 1 when reduced_stiffness <
+        baseline_stiffness).
 
     Raises:
-        ValueError: If reduced_stiffness is not positive.
+        ValueError: If reduced_stiffness is not positive. A zero or negative
+            baseline_stiffness is not refused (issue #327).
     """
     if reduced_stiffness <= 0.0:
         raise ValueError(
