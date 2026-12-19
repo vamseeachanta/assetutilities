@@ -23,7 +23,7 @@ class TestDrillingRiserIntegrity:
         assert result == pytest.approx(28131868.13, rel=1e-4)
 
     def test_riser_collapse_pressure_zero_diameter_raises_error(self):
-        with pytest.raises(ZeroDivisionError):
+        with pytest.raises(ValueError):
             riser_collapse_pressure(E=2e11, t=0.02, D=0.0, nu=0.3)
 
     def test_minimum_top_tension_happy_path(self):
@@ -35,7 +35,7 @@ class TestDrillingRiserIntegrity:
         assert result == 2.5e-5
 
     def test_tensile_utilization_zero_area_raises_error(self):
-        with pytest.raises(ZeroDivisionError):
+        with pytest.raises(ValueError):
             tensile_utilization(t_eff=500.0, a_steel=0.0, f_y=2e8)
 
     def test_bending_moment_from_offset_happy_path(self):
