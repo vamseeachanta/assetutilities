@@ -163,10 +163,10 @@ class ConfigureApplicationInputs:
                 )
                 self.ApplicationInputFile = filename
                 data = pkgutil.get_data(library_name, self.ApplicationInputFile)
-            except Exception:
+            except Exception as e:
                 raise FileNotFoundError(
                     f"Application input file {self.ApplicationInputFile} not found"
-                )
+                ) from e
             self.ApplicationInputFile_dict = yaml.safe_load(data)
 
         # Get updated configuration file for Analysis
@@ -386,8 +386,7 @@ class ConfigureApplicationInputs:
             result_path = (config_dir / result_sub_folder).resolve()
             result_folder = str(result_path)
         
-        if not os.path.exists(result_folder):
-            os.makedirs(result_folder, exist_ok=True)
+        os.makedirs(result_folder, exist_ok=True)
 
         result_data_folder = os.path.join(result_folder, "Data")
         os.makedirs(result_data_folder, exist_ok=True)

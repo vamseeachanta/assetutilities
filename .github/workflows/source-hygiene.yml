@@ -1,7 +1,10 @@
 name: Source Hygiene
 
 on:
+  # Branches are checked through their pull request; a push trigger for them
+  # would run the same job twice.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

@@ -624,10 +624,9 @@ class TestComponentCacheManager:
     @pytest.mark.asyncio
     async def test_cache_expiration(self):
         """Test cache expiration logic"""
-        # Create cache manager with very short TTL
         short_ttl_manager = ComponentCacheManager(
             cache_dir=self.temp_dir,
-            ttl=1  # 1 second
+            ttl=60
         )
         
         component = {
@@ -639,8 +638,14 @@ class TestComponentCacheManager:
         cache_result = await short_ttl_manager.cache_component(component)
         cache_key = cache_result['cache_key']
         
-        # Wait for expiration
-        await asyncio.sleep(2)
+        fresh = await short_ttl_manager.get_cached_component(cache_key)
+        assert fresh['found']
+        assert not fresh['expired']
+        
+        # Age the file instead of waiting for it to expire.
+        cache_path = Path(self.temp_dir) / f"{cache_key}.json"
+        written = cache_path.stat().st_mtime
+        os.utime(cache_path, (written - 61, written - 61))
         
         result = await short_ttl_manager.get_cached_component(cache_key)
         

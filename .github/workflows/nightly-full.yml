@@ -57,9 +57,14 @@ jobs:
       # run too; live-data tests stay off (they need outside services).
       - name: Run the whole test tree
         run: >-
-          uv run --with pytest-xdist pytest tests -n auto --tb=short
-          -m "not live_data"
+          uv run python -m pytest tests -n logical --tb=short
+          -m "not live_data" --durations=40 --benchmark-disable
           --junitxml=nightly-results/junit.xml
+
+      # On their own: beside other tests the timings mean little, and
+      # pytest-xdist does not print them.
+      - name: Time the benchmarks
+        run: uv run python -m pytest tests/benchmarks --benchmark-only
 
       - name: Upload test results
         if: always()

@@ -116,3 +116,17 @@ class TestQuantityEdges:
         restored = TrackedQuantity.from_dict(data)
         assert restored.magnitude.tolist() == [1.0, 2.0]
         assert str(restored.units) == "meter"
+
+
+def test_unit_names_are_read_with_the_registry_of_the_quantity():
+    import pint
+
+    registry = pint.UnitRegistry()
+    registry.define("widget_length = 3 * meter")
+    quantity = TrackedQuantity(1, "widget_length", registry=registry)
+    assert quantity.is_compatible("widget_length")
+    assert quantity.is_compatible("ft")
+    assert not quantity.is_compatible("kg")
+    quantity.check_dimensions("widget_length")
+    with pytest.raises(ValueError, match="Dimension mismatch"):
+        quantity.check_dimensions("kg")

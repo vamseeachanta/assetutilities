@@ -249,7 +249,7 @@ def test_selected_tests_run_inside_gates() -> None:
     steps = _workflow()["jobs"]["gates"]["steps"]
     commands = "\n".join(step.get("run", "") for step in steps)
     assert "scripts/ci/select_test_targets.py" in commands
-    assert "uv run --with pytest-xdist pytest $TARGETS" in commands
+    assert "uv run python -m pytest $TARGETS -q -n logical" in commands
     assert "uses" not in _workflow()["jobs"]["gates"]
 
 
@@ -295,10 +295,34 @@ def test_non_pull_request_runs_have_unique_groups(event: str) -> None:
     assert first[0] != second[0]
 
 
-def test_trigger_contract_runs_in_gates() -> None:
-    """Run this contract even when the domain selector chooses only core tests."""
+def test_gate_contracts_run_before_the_selector() -> None:
+    """These suites run on every PR, whatever the selector later chooses."""
     commands = [step.get("run", "") for step in _workflow()["jobs"]["gates"]["steps"]]
-    assert "uv run python -m pytest tests/workflows/test_ci_triggers.py" in commands
+    contracts = next(
+        index for index, run in enumerate(commands) if "test_ci_triggers.py" in run
+    )
+    assert commands[contracts].split() == [
+        *"uv run python -m pytest -q".split(),
+        "tests/workflows/test_ci_triggers.py",
+        "tests/release",
+        "tests/devtools/test_test_target_explain.py",
+        "tests/ci/test_select_test_targets.py",
+    ]
+    selector = next(
+        index
+        for index, run in enumerate(commands)
+        if "scripts/ci/select_test_targets.py" in run
+    )
+    assert contracts < selector
+
+
+def test_source_hygiene_runs_once_per_pull_request() -> None:
+    """A push trigger for every branch would double the run of each PR."""
+    path = WORKFLOW_PATH.with_name("source-hygiene.yml")
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    events = workflow.get("on", workflow.get(True))
+    assert events["push"] == {"branches": ["main"]}
+    assert "pull_request" in events
 
 
 def test_pull_request_activity_types_include_retargeting() -> None:

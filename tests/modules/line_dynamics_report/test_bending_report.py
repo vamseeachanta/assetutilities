@@ -108,12 +108,18 @@ def test_report_source_cache_evidence(report):
     assert report["cached_values"] == {}
 
 
-def test_full_source_reports_match_shared_pattern_and_formula_results():
+@pytest.fixture(scope="module")
+def source_workbook():
+    """The full source workbook, read once; openpyxl needs seconds for it."""
     if not SOURCE.is_file():
         pytest.skip("Optional source workbook is absent")
+    return extract_workbook(SOURCE)
+
+
+def test_full_source_reports_match_shared_pattern_and_formula_results(source_workbook):
     # Extraction proves all full normalized formula sets equal the stored pattern,
     # including array refs, and validates each shared constant and helper blank.
-    extracted = extract_report_fixture(SOURCE)
+    extracted = extract_report_fixture(SOURCE, source_workbook)
     for key in ("formula_pattern", "raw_columns", "raw_rows", "report_constants",
                 "blank_ranges", "redacted_cells"):
         assert extracted[key] == COMPACT[key]
@@ -136,11 +142,9 @@ def test_full_source_reports_match_shared_pattern_and_formula_results():
     assert all(set(sheet.values()) == {"empty_v"} for sheet in states)
 
 
-def test_original_inputs_match_source_formula_results():
-    if not SOURCE.is_file():
-        pytest.skip("Optional source workbook is absent")
+def test_original_inputs_match_source_formula_results(source_workbook):
     compared = 0
-    for sheet, source in extract_workbook(SOURCE).items():
+    for sheet, source in source_workbook.items():
         # Use original filenames, full response rows and sheet context in memory.
         actual, _, _, _ = calculate_fixture(source, raw_sheet=sheet.removesuffix("_rpt"))
         oracle = FormulaOracle(source)

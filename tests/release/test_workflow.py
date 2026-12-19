@@ -185,5 +185,11 @@ def test_release_contract_is_run_by_existing_ci():
     data = yaml.safe_load(
         (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
     )
-    commands = [step.get("run") for step in data["jobs"]["gates"]["steps"]]
-    assert "uv run python -m pytest tests/release" in commands
+    steps = [
+        step
+        for step in data["jobs"]["gates"]["steps"]
+        if step.get("run", "").startswith("uv run python -m pytest ")
+        and "tests/release" in step["run"].split()
+    ]
+    assert len(steps) == 1
+    assert "if" not in steps[0]

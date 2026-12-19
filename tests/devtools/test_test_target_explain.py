@@ -309,12 +309,15 @@ def test_focused_suites_run_unconditionally_in_gates():
     workflow_path = COMMAND.parents[2] / ".github/workflows/tests.yml"
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
     gates = workflow["jobs"]["gates"]
-    command = (
-        "uv run python -m pytest tests/devtools/test_test_target_explain.py "
-        "tests/ci/test_select_test_targets.py"
-    )
+    suites = {
+        "tests/devtools/test_test_target_explain.py",
+        "tests/ci/test_select_test_targets.py",
+    }
     matching_steps = [
-        step for step in gates["steps"] if step.get("run", "").strip() == command
+        step
+        for step in gates["steps"]
+        if step.get("run", "").startswith("uv run python -m pytest ")
+        and suites <= set(step["run"].split())
     ]
     assert matching_steps, "Gates must run the diagnostic and selector suites"
     for node in [gates, *matching_steps]:

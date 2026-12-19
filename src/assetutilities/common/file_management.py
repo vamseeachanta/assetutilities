@@ -3,6 +3,7 @@ from __future__ import annotations
 # cfg uses AttributeDict attribute access; typed Any by design
 import os
 import pathlib
+import re
 from typing import Any
 
 from assetutilities.common.utilities import is_dir_valid_func
@@ -106,19 +107,16 @@ class FileManagement:
                     all(item not in file_stem for item in as_list("not_contains"))
                 )
 
-            # 3. FILE SIZE (min/max KB check)
-            file_size_kb = file_path.stat().st_size / 1024  # Get size in KB
-
-            if apply_filter("min_size_kb"):
-                conditions.append(file_size_kb >= cfg_filter["min_size_kb"])
-
-            if apply_filter("max_size_kb"):
-                conditions.append(file_size_kb <= cfg_filter["max_size_kb"])
+            # 3. FILE SIZE (min/max KB check). Only a size filter reads the disk.
+            if apply_filter("min_size_kb") or apply_filter("max_size_kb"):
+                file_size_kb = file_path.stat().st_size / 1024
+                if apply_filter("min_size_kb"):
+                    conditions.append(file_size_kb >= cfg_filter["min_size_kb"])
+                if apply_filter("max_size_kb"):
+                    conditions.append(file_size_kb <= cfg_filter["max_size_kb"])
 
             # 4. REGEX (pattern matching)
             if apply_filter("regex"):
-                import re
-
                 try:
                     conditions.append(bool(re.search(cfg_filter["regex"], file_stem)))
                 except re.error:  # Invalid regex → treat as no match

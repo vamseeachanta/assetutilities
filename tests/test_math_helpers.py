@@ -84,3 +84,27 @@ class TestSimpsonsIntegration:
         # Simpson's needs odd number of points (even number of intervals)
         with pytest.raises(ValueError, match="odd"):
             simpsons([0, 1, 2, 3], [0, 1, 4, 9])
+
+
+def test_simpsons_rejects_uneven_spacing():
+    # The integral of x^2 over [0, 3] is 9; the 1/3 rule would give 6.5 here.
+    import pytest
+
+    from assetutilities.math_helpers import simpsons
+
+    with pytest.raises(ValueError, match="evenly spaced"):
+        simpsons([0, 1, 3], [0, 1, 9])
+    # Pairs may differ from each other: x^2 over [0, 4] is 64/3.
+    assert simpsons([0, 1, 2, 3, 4], [0, 1, 4, 9, 16]) == pytest.approx(64 / 3)
+    assert simpsons([0, 0.5, 1, 2.5, 4], [0, 0.25, 1, 6.25, 16]) == pytest.approx(64 / 3)
+    # Rounded steps, as numpy.linspace or repeated addition give them.
+    xs = [0.1 * i for i in range(11)]
+    assert simpsons(xs, [x**2 for x in xs]) == pytest.approx(1 / 3)
+
+
+def test_table_interpolation_passes_nan_on():
+    import math
+
+    from assetutilities.math_helpers import table_interp_1d
+
+    assert math.isnan(table_interp_1d(math.nan, [0, 1, 2], [5, 6, 7]))

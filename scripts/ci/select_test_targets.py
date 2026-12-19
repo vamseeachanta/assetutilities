@@ -132,7 +132,6 @@ SOURCE_ROUTES = {
 UNTESTED_SOURCES = {
     "src/assetutilities/modules/__init__.py": "re-exports only",
     "src/assetutilities/modules/test_utilities/": "small helper without tests",
-    "src/assetutilities/tests/": "copies of the suites in tests/modules/calculations",
 }
 
 # A module's source can live under any of these prefixes; the canonical TEST

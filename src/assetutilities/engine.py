@@ -11,7 +11,6 @@ from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
 from assetutilities.common.logging_setup import logger
 from assetutilities.common.file_management import FileManagement
 from assetutilities.common.update_deep import AttributeDict
-from assetutilities.common.utilities import save_application_cfg
 from assetutilities.common.yml_utilities import WorkingWithYAML
 from assetutilities.engine_registry import runner_registry
 
@@ -29,7 +28,13 @@ def engine(
     log_to_file: bool = True,
     embed: bool = False,
 ) -> dict[str, Any]:
-    """Run an assetutilities workflow.
+    """Run an assetutilities workflow and return its final configuration.
+
+    - ``inputfile``: YAML input file. Read only when ``cfg`` is None.
+    - ``cfg``: configuration in memory. Its ``basename`` (or ``meta.basename``)
+      names the registered runner.
+    - ``config_flag`` (default True): merge the packaged defaults and set up the
+      result folders. False passes ``cfg`` to the runner as it is.
 
     Additive params (workspace-hub#3297); defaults are byte-identical to today's
     behavior:
@@ -104,9 +109,6 @@ def engine(
             f"Runner {runner_class.__name__} for basename {basename!r} "
             f"returned {type(cfg_base).__name__}, not a configuration mapping"
         )
-
-    if cfg is None:
-        save_application_cfg(cfg_base=cfg_base)
 
     logger.info(f"{basename}, application ... END")
     cfg_base = app_manager.save_cfg(cfg_base=cfg_base)

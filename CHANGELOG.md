@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Shared modules
+
+- `simpsons` raises `ValueError` for unevenly spaced points. Before, it returned a wrong
+  integral.
+- `table_interp_1d` returns NaN for NaN. Before, it returned the last table value.
+- `TrackedQuantity.is_compatible` and `check_dimensions` read a unit name with the registry
+  of the quantity. Before, a unit defined only in a custom registry was unknown.
+- `run_workflow(cfg=...)` works without the workflow registry file, which is not part of the
+  wheel. Before, every run in an installed package returned an error.
+- `common.update_deep.AttributeDict` and `common.data.AttributeDict` are now one class.
+- Removed `common.utilities.get_valid_file_name`, which did nothing and had no caller.
+- The package no longer contains `assetutilities.tests`. Its 434 calculation tests, which no
+  run collected, are now in `tests/modules/calculations`.
+
 ### Word files, reports, validation and command line
 
 - `WordUtilities`: the task `search_strings` works. It reads the texts from
