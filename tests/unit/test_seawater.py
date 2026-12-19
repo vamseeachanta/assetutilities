@@ -67,9 +67,11 @@ class TestSeawaterDensity:
 class TestSeawaterDynamicViscosity:
     """Dynamic viscosity of seawater in Pa·s (N·s/m²).
 
-    Reference: ITTC 2011 recommended procedure (7.5-02-01-03).
-    Fresh water at 20°C ≈ 1.002e-3 Pa·s.
-    Seawater at 15°C, 35 ppt ≈ 1.188e-3 Pa·s.
+    Reference: Sharqawy et al. (2010), Eq. (22); checked against ITTC
+    7.5-02-01-03 (2011). Fresh water at 20°C ≈ 1.002e-3 Pa·s.
+    Seawater at 15°C, 35 g/kg: ITTC kinematic 1.1883e-6 m²/s, so the dynamic
+    viscosity is about 1.219e-3 Pa·s (not 1.188e-3, which is the kinematic
+    number read in the wrong unit, #285).
     """
 
     def test_returns_float(self):
@@ -98,9 +100,11 @@ class TestSeawaterDynamicViscosity:
         assert mu_high > mu_low
 
     def test_standard_seawater_15c_35ppt_approx(self):
-        # ITTC 2011 Table 1: ~1.188e-3 Pa·s at 15°C, 35 ppt
+        # ITTC 7.5-02-01-03: nu = 1.1883e-6 m²/s at 15°C, 35 g/kg; times the
+        # EOS-80 density 1025.973 kg/m³ gives mu = 1.2192e-3 Pa·s. Tolerance
+        # 1.5 % is the stated accuracy of Sharqawy et al. (2010), Eq. (22).
         mu = seawater_dynamic_viscosity(temperature_c=15.0, salinity_ppt=35.0)
-        assert mu == pytest.approx(1.188e-3, rel=0.02)
+        assert mu == pytest.approx(1.1883e-6 * 1025.973, rel=0.015)
 
     def test_fresh_water_20c_approx(self):
         # Known reference: fresh water at 20°C ≈ 1.002e-3 Pa·s
@@ -120,9 +124,10 @@ class TestSeawaterKinematicViscosity:
         assert isinstance(nu, float)
 
     def test_standard_seawater_15c_35ppt_approx(self):
-        # ITTC 2011: ~1.188e-3 / 1025 ≈ 1.159e-6 m²/s at 15°C, 35 ppt
+        # ITTC 7.5-02-01-03 table: 1.1883e-6 m²/s at 15°C, 35 g/kg. Tolerance
+        # 1.5 % is the stated accuracy of Sharqawy et al. (2010), Eq. (22).
         nu = seawater_kinematic_viscosity(temperature_c=15.0, salinity_ppt=35.0)
-        assert nu == pytest.approx(1.159e-6, rel=0.03)
+        assert nu == pytest.approx(1.1883e-6, rel=0.015)
 
     def test_physical_range(self):
         # Kinematic viscosity range for seawater: ~0.7e-6 to 1.8e-6 m²/s

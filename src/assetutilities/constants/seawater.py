@@ -1,5 +1,5 @@
 # ABOUTME: Seawater density and viscosity as functions of temperature and salinity.
-# ABOUTME: Density: simplified UNESCO 1980 / IES 80. Viscosity: ITTC 2011 formula.
+# ABOUTME: Density: UNESCO 1980 (EOS-80) at 0 dbar. Viscosity: Sharqawy et al. 2010, Eq. 22.
 
 """Seawater property functions for offshore engineering calculations.
 
@@ -9,12 +9,15 @@ state for seawater (IES 80), valid for:
   - Salinity:    0 to 42 ppt (g/kg)
   - Pressure:    surface (0 dbar)
 
-Viscosity uses the ITTC 2011 recommended procedure (7.5-02-01-03) which is
-referenced by API RP 2A and many offshore hydrodynamic codes.
+Viscosity uses the Sharqawy, Lienhard and Zubair (2010) correlation, checked
+against the ITTC 7.5-02-01-03 (2011) seawater table at 15 °C and 35 g/kg.
 
 References:
     Fofonoff & Millard (1983). "Algorithms for the Computation of Fundamental
     Properties of Seawater." UNESCO Technical Papers in Marine Science No. 44.
+
+    Sharqawy, Lienhard & Zubair (2010). "Thermophysical properties of
+    seawater." Desalination and Water Treatment 16, 354-380.
 
     ITTC (2011). "ITTC Recommended Procedures and Guidelines: Fresh Water
     and Seawater Properties." ITTC 7.5-02-01-03 Rev 02.
@@ -69,38 +72,49 @@ def seawater_dynamic_viscosity(
 ) -> float:
     """Return seawater dynamic viscosity in Pa·s at the given temperature and salinity.
 
-    Uses the ISO/ITTC 2011 recommended formula:
+    Sharqawy, Lienhard and Zubair (2010), Eq. (22), at atmospheric pressure:
 
-    Pure water viscosity (ISO-recommended polynomial, from ITTC 7.5-02-01-03):
-        μ_w = 4.2844e-5 + 1 / (0.157 * (T + 64.993)² - 91.296)   [Pa·s]
-    where T is in degrees Celsius.  Accurate to within ±0.3 % for 0–40°C.
+        μ_w  = 4.2844324477e-5 + 1 / (0.157003865 (t + 64.992620050)² - 91.296496657)
+        μ_sw = μ_w (1 + A S + B S²)
+        A = 1.5409136040 + 1.9981117208e-2 t - 9.5203865864e-5 t²
+        B = 7.9739318223 - 7.5614568881e-2 t + 4.7237011074e-4 t²
 
-    Salinity correction (Millero 1974 linear fit, calibrated at S=35 ppt):
-        μ_sw = μ_w * (1 + 0.001270 * S)
-    where S is salinity in ppt.  Accurate at typical ocean salinities (0–42 ppt).
+    with t in °C and S as a mass fraction (kg/kg). The paper states an accuracy
+    of ±1.5 % for 0–180 °C and 0–150 g/kg. At 15 °C and 35 g/kg the result
+    divided by :func:`seawater_density` is 1.1890e-6 m²/s, 0.06 % above the
+    ITTC 7.5-02-01-03 table value of 1.1883e-6 m²/s.
+
+    Correction (#285): this function previously applied ``1 + 0.001270 S``,
+    which returned 1.1883e-3 Pa·s at 15 °C and 35 g/kg, the ITTC *kinematic*
+    viscosity value read as a dynamic viscosity. Kinematic viscosity at that
+    point was 2.5 % low.
 
     Args:
         temperature_c:  Water temperature in degrees Celsius (0 to 40 °C).
-        salinity_ppt:   Practical salinity in parts per thousand (0 to 42 ppt).
+        salinity_ppt:   Absolute salinity in g/kg (0 to 42 g/kg).
 
     Returns:
         Dynamic viscosity in Pa·s.
 
     References:
+        Sharqawy, M. H., Lienhard V, J. H., Zubair, S. M. (2010). "Thermophysical
+        properties of seawater: a review of existing correlations and data."
+        Desalination and Water Treatment 16, 354–380, Eq. (22).
         ITTC (2011), "Fresh Water and Seawater Properties," 7.5-02-01-03 Rev 02.
-        Millero (1974), "The physical chemistry of seawater," Ann. Rev. Earth
-        Planet. Sci. 2, 101–150.
     """
     t = temperature_c
-    s = salinity_ppt
+    s = salinity_ppt / 1000.0  # g/kg -> kg/kg
 
-    # Pure water dynamic viscosity (ISO/ITTC polynomial)
-    mu_w = 4.2844e-5 + 1.0 / (0.157 * (t + 64.993) ** 2 - 91.296)
+    # Pure water dynamic viscosity (Sharqawy et al. 2010, Eq. 22)
+    mu_w = 4.2844324477e-5 + 1.0 / (
+        1.5700386464e-1 * (t + 6.4992620050e1) ** 2 - 9.1296496657e1
+    )
 
-    # Salinity correction factor (Millero 1974, calibrated to ITTC 2011 Table 1)
-    salinity_factor = 1.0 + 0.001270 * s
+    # Salinity correction (Sharqawy et al. 2010, Eq. 22)
+    a = 1.5409136040 + 1.9981117208e-2 * t - 9.5203865864e-5 * t ** 2
+    b = 7.9739318223 - 7.5614568881e-2 * t + 4.7237011074e-4 * t ** 2
 
-    return float(mu_w * salinity_factor)
+    return float(mu_w * (1.0 + a * s + b * s ** 2))
 
 
 def seawater_kinematic_viscosity(
