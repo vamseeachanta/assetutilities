@@ -4,43 +4,7 @@
 # This list only shrinks: fix the docstring and remove the line. Never add a line.
 # The text after # is what the check found on 19 Dec 2026.
 
-assetutilities.calculations.drilling_riser:gardner_top_tension  # no reference line
-assetutilities.calculations.drilling_riser:grant_faired_drag_coefficient  # cd_bare: no unit; return: no unit
-assetutilities.calculations.drilling_riser:imas_scr_response_amplification  # A: no unit; B: no unit; return: no unit; no reference line
-assetutilities.calculations.drilling_riser:jacobsen_suppression_damage_ratio  # unsuppressed_damage: no unit; suppression_effectiveness: no unit; return: no unit
-assetutilities.calculations.drilling_riser:kim_natural_frequency_with_pressure  # pipe_cross_section_in2: no unit
-assetutilities.calculations.drilling_riser:miller_mud_column_pressure  # mud_weight_ppg: no unit
-assetutilities.calculations.drilling_riser_integrity:riser_collapse_pressure  # return: no unit
 assetutilities.calculations.pipeline_dnv:buckle_arrest_capacity  # gamma_m: no unit; no reference line — kept: no source for the form or the 10.7 coefficient, result is a force (#192)
 assetutilities.calculations.polynomial:Polynomial.evaluate_polynomial  # no docstring — kept: empty stub, returns None (#331)
-assetutilities.calculations.riser_array:check_minimum_spacing  # min_multiplier: no unit; no reference line
-assetutilities.calculations.riser_array:de_equivalencing_factor  # no reference line
-assetutilities.calculations.riser_array:equivalent_diameter  # no reference line
-assetutilities.calculations.riser_array:hydrodynamic_shadow_factor  # spacing_ratio: no unit; return: no unit
-assetutilities.calculations.riser_dynamics:crossflow_psd_amplitude  # lift_coefficient: no unit; no reference line
-assetutilities.calculations.riser_dynamics:smith_residual_collapse_factor  # k: no unit; return: no unit
-assetutilities.calculations.riser_dynamics:tow_out_catenary_tension  # no reference line
-assetutilities.calculations.riser_dynamics:vandiver_added_mass_coefficient  # kc_number: no unit; return: no unit
-assetutilities.calculations.riser_dynamics:viv_fatigue_correction_factor  # return: no unit; no reference line
-assetutilities.calculations.riser_viv:drag_coefficient_bundle  # Re: no unit; pitch_diameter_ratio: no unit; no reference line
-assetutilities.calculations.riser_viv:drag_coefficient_smooth_cylinder  # Re: no unit
-assetutilities.calculations.riser_viv:riser_natural_frequency  # n: no unit; EI: no unit
-assetutilities.calculations.riser_viv:strouhal_frequency  # St: no unit; no reference line
-assetutilities.calculations.riser_viv:viv_lock_in  # no reference line
-assetutilities.calculations.riser_viv_mcp:mcp_tool  # no reference line
-assetutilities.calculations.scr_fatigue:fatigue_damage_tdz  # kc_numbers: no unit; a_param: no unit
-assetutilities.calculations.scr_fatigue:scr_sn_fatigue_life  # a_param: no unit; no reference line
-assetutilities.calculations.scr_fatigue:soil_interaction_fatigue_factor  # return: no unit
-assetutilities.calculations.tlp_well_system:critical_damping_ratio  # no reference line
-assetutilities.calculations.tlp_well_system:platform_set_down  # no reference line
-assetutilities.calculations.tlp_well_system:riser_interference_check  # no reference line
-assetutilities.calculations.tlp_well_system:riser_tensioner_stroke  # no reference line
-assetutilities.calculations.tlp_well_system:tendon_effective_tension  # no reference line
-assetutilities.calculations.tlp_well_system:wellhead_fatigue_accumulation  # no reference line
-assetutilities.calculations.wellhead_fatigue:accumulate_fatigue_damage  # blocks: no unit; no reference line
-assetutilities.calculations.wellhead_fatigue:annual_fatigue_damage  # n_f: no unit; no reference line
-assetutilities.calculations.wellhead_fatigue:britton_fatigue_life_multiplier  # baseline_stiffness: no unit; reduced_stiffness: no unit; m: no unit; return: no unit
-assetutilities.calculations.wellhead_fatigue:denison_conductor_tensioner_load  # viv_amplification: no unit
-assetutilities.calculations.wellhead_fatigue:fatigue_life_years  # n_f: no unit; no reference line
-assetutilities.calculations.wellhead_fatigue:sn_cycles_to_failure  # A: no unit; m: no unit
-assetutilities.calculations.wellhead_fatigue:viv_wellhead_fatigue_damage  # A: no unit; m: no unit
+assetutilities.calculations.riser_dynamics:crossflow_psd_amplitude  # lift_coefficient: no unit; no reference line — kept: result is m/s, not m (#318)
+assetutilities.calculations.riser_viv:riser_natural_frequency  # n: no unit; EI: no unit — kept: result is m/s, not Hz (#317)

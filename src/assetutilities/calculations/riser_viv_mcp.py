@@ -172,6 +172,14 @@ def mcp_tool(payload: dict) -> dict:
     """Return shedding frequency, reduced velocity and lock-in of one riser mode.
 
     Raises :class:`ToolInputError` naming the field when the payload is refused.
+
+    The payload and result are JSON objects, not numbers: every input field
+    carries its unit in its name and in :data:`INPUT_SCHEMA` (current in m/s,
+    diameter in m, natural frequency in Hz, Strouhal number dimensionless),
+    and the result states the unit of each output.
+
+    Reference: the method section of this module's docstring (Strouhal
+    relation, reduced velocity, lock-in band attributed to Blevins (1990)).
     """
     inputs = _validate(payload)
     u = inputs["current_m_s"]

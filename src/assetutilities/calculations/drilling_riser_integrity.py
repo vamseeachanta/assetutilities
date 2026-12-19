@@ -74,7 +74,8 @@ def riser_collapse_pressure(E: float, t: float, D: float, nu: float) -> float:
         nu: Poisson's ratio of the pipe material (dimensionless), 0 to 0.5.
 
     Returns:
-        Critical external pressure in the units of E.
+        Critical external pressure in the units of E (Pa when E is in Pa, psi
+        when E is in psi); (t / D)^3 is dimensionless.
 
     Raises:
         ValueError: If an input is outside its range.

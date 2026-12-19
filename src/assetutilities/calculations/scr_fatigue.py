@@ -74,7 +74,10 @@ def soil_interaction_fatigue_factor(kc: float) -> float:
         kc: Keulegan-Carpenter number (dimensionless).
 
     Returns:
-        Soil interaction correction factor (>= 1.0).
+        Soil interaction correction factor, dimensionless (>= 1.0). The
+        threshold KC = 10 and the coefficient 0.5 are attributed to
+        OTC2001-13109 here; the paper is not in the repository and they have
+        not been checked against it.
 
     Raises:
         ValueError: If kc is negative.
@@ -106,9 +109,11 @@ def fatigue_damage_tdz(
     Args:
         stress_ranges: Hot-spot stress ranges per bin [Pa or consistent units].
         cycle_counts: Applied cycle count per bin.
-        kc_numbers: Keulegan-Carpenter number for each bin.
-        a_param: S-N curve intercept constant A.
-        m_param: S-N curve slope exponent m.
+        kc_numbers: Keulegan-Carpenter number for each bin (dimensionless).
+        a_param: S-N curve intercept constant A, in the stress unit of
+            ``stress_ranges`` raised to the power m, times cycles (for
+            example MPa^m cycles when the stress ranges are in MPa).
+        m_param: S-N curve slope exponent m (dimensionless).
 
     Returns:
         Total Miner's damage sum (dimensionless).
@@ -117,6 +122,7 @@ def fatigue_damage_tdz(
         ValueError: If input lists have different lengths, a stress range is
             not positive, or A or m is not positive (checked by
             :func:`assetutilities.calculations.sn_curve.sn_cycles_to_failure`).
+            A negative cycle count is not refused (issue #320).
     """
     if not (len(stress_ranges) == len(cycle_counts) == len(kc_numbers)):
         raise ValueError(
@@ -144,15 +150,21 @@ def scr_sn_fatigue_life(
 
     Args:
         sigma_a: Stress amplitude (half range) [Pa or consistent units].
-        a_param: S-N curve intercept constant A.
-        m_param: S-N curve slope exponent m.
+        a_param: S-N curve intercept constant A, in the stress unit of
+            ``sigma_a`` raised to the power m, times cycles (for example
+            MPa^m cycles when sigma_a is in MPa).
+        m_param: S-N curve slope exponent m (dimensionless).
 
     Returns:
-        Number of cycles to failure N_f.
+        Number of cycles to failure N_f (cycles).
 
     Raises:
         ValueError: If sigma_a or a_param are non-positive, or m_param is
             not positive.
+
+    Reference: derived here, N_f = A / (2 * sigma_a)^m: the one-slope S-N
+    curve of :mod:`assetutilities.calculations.sn_curve` with the stress range
+    taken as twice the amplitude.
     """
     if sigma_a <= 0.0:
         raise ValueError(f"sigma_a must be positive; got {sigma_a}")
