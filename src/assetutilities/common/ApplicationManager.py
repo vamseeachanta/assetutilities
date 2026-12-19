@@ -122,6 +122,7 @@ class ConfigureApplicationInputs:
         app_config_params = {
             "Analysis": {
                 "basename": basename,
+                "embed": True,
                 "analysis_root_folder": analysis_root_folder,
                 "file_name": file_name,
                 "file_name_for_overwrite": custom_file_name,
@@ -414,7 +415,9 @@ class ConfigureApplicationInputs:
         return result_folder_dict, cfg_with_fm
 
     def configure_overwrite_filenames(self, cfg: dict[str, Any]) -> dict[str, Any]:
-        if cfg["default"]["config"]["overwrite"]["output"] is True:
+        # An in-memory configuration may have no ``default`` block.
+        config = (cfg.get("default") or {}).get("config") or {}
+        if (config.get("overwrite") or {}).get("output") is True:
             cfg["Analysis"]["file_name"] = cfg["Analysis"]["file_name_for_overwrite"]
         try:
             fe_folder = cfg["Analysis"].get("fe_folder", None)

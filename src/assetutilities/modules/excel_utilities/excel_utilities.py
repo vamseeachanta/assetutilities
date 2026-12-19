@@ -128,11 +128,15 @@ class ExcelUtilities:
                 template_file, analysis_root_folder
             )
             target_file = group["target"]["filename"]
-            is_file_valid, target_file = is_file_valid_func(
-                target_file, analysis_root_folder
-            )
+            is_file_valid = False
+            if not cfg["Analysis"].get("embed"):
+                is_file_valid, target_file = is_file_valid_func(
+                    target_file, analysis_root_folder
+                )
+            # An embedded run must not pick a file of that name in the current folder.
             if not is_file_valid:
                 target_file = os.path.join(analysis_root_folder, target_file)
+                os.makedirs(os.path.dirname(target_file), exist_ok=True)
             # Copy the template file to the target file
             shutil.copy(template_file, target_file)
             logger.debug(f"Template file copied to: {target_file}")

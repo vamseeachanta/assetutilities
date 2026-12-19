@@ -10,11 +10,17 @@ moment assetutilities is installed from a wheel (it only "works" from a source c
 This guard builds/inspects the wheel and fails loudly if the config tree is absent, so the
 regression cannot silently reappear.
 
+The registered workflows (assetutilities#256) need the same care: setup.py copies the
+registry and the examples into the wheel, so that ``run_workflow(id)`` finds them there.
+
 Usage: python scripts/maintenance/check_wheel_package_data.py <dist_dir>
 """
+import re
 import sys
 import zipfile
 from pathlib import Path
+
+WORKFLOW_DATA = "assetutilities/workflow_api/_data/"
 
 
 def main(dist_dir: str) -> int:
@@ -24,11 +30,14 @@ def main(dist_dir: str) -> int:
         return 1
     wheel = wheels[-1]
     with zipfile.ZipFile(wheel) as z:
-        ymls = [
-            n
-            for n in z.namelist()
-            if n.startswith("assetutilities/base_configs/") and n.endswith(".yml")
-        ]
+        names = set(z.namelist())
+        registry = WORKFLOW_DATA + "docs/registry/workflows.yaml"
+        text = z.read(registry).decode("utf-8") if registry in names else ""
+    ymls = [
+        n
+        for n in names
+        if n.startswith("assetutilities/base_configs/") and n.endswith(".yml")
+    ]
     if not ymls:
         print(
             f"ERROR: {wheel.name} ships 0 base_configs/**/*.yml — package data is missing. "
@@ -36,7 +45,20 @@ def main(dist_dir: str) -> int:
             file=sys.stderr,
         )
         return 1
-    print(f"OK: {wheel.name} ships {len(ymls)} base_configs/**/*.yml files.")
+    # One ``input:`` line per workflow; plain text, so that no YAML package is needed.
+    inputs = re.findall(r"^ +input: (\S+)\s*$", text, flags=re.MULTILINE)
+    missing = [name for name in inputs if WORKFLOW_DATA + name not in names]
+    if not inputs or missing:
+        print(
+            f"ERROR: {wheel.name} cannot run its workflows by id. Missing: "
+            f"{missing or registry}. Check setup.py (assetutilities#256).",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        f"OK: {wheel.name} ships {len(ymls)} base_configs/**/*.yml files "
+        f"and {len(inputs)} workflow examples."
+    )
     return 0
 
 

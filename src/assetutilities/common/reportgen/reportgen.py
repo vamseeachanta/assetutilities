@@ -128,6 +128,13 @@ class ReportGenerator:
 
 def run(config: Dict[str, Any]) -> None:
     """Entry point called by engine.py"""
+    analysis = config.get("Analysis") or {}
+    if analysis.get("embed"):
+        # An embedded run writes only under its root folder (workspace-hub#3297).
+        paths = dict(config.get("important_paths") or {})
+        paths.update(project_root=analysis["result_folder"], outputs_path="")
+        config = {**config, "important_paths": paths}
+
     if config.get("reporting_standard") == "P6":
         from .standard import run as run_standard
 

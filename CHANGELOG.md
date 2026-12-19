@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the quantity. Before, a unit defined only in a custom registry was unknown.
 - `run_workflow(cfg=...)` works without the workflow registry file, which is not part of the
   wheel. Before, every run in an installed package returned an error.
+- `run_workflow(id)` works for all 15 registered workflows, from any folder, and in an installed
+  package. Before, ten of them failed. Nothing is written outside the temporary folder (#256).
+- `engine(embed=True)` accepts a configuration without a `default` block. Word, PDF, Excel and
+  report outputs go under the given root folder (#256).
 - `common.update_deep.AttributeDict` and `common.data.AttributeDict` are now one class.
 - Removed `common.utilities.get_valid_file_name`, which did nothing and had no caller.
 - The package no longer contains `assetutilities.tests`. Its 434 calculation tests, which no

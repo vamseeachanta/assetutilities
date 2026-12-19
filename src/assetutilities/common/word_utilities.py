@@ -6,6 +6,8 @@ from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
 from docx.shared import Pt
 from loguru import logger
 
+from assetutilities.common.path_resolver import PathResolver
+
 
 class WordUtilities:
     def __init__(self):
@@ -72,7 +74,9 @@ class WordUtilities:
                     for run in paragraph.runs:
                         run.font.size = Pt(10)
 
-        output_docx = str(Path(input_csv).with_suffix(".docx"))
+        output_docx = PathResolver.resolve_beside_input(
+            input_csv, Path(input_csv).stem + ".docx", cfg
+        )
         doc.save(output_docx)
 
         logger.info(f"CSV file has been converted to {output_docx}")
