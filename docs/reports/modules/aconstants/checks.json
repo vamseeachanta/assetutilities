@@ -1,11 +1,11 @@
 {
-  "date": "2026-10-22",
-  "python": "3.11.17",
+  "date": "2026-12-19",
+  "python": "3.12.3",
   "pytest": "8.4.2",
   "tree_state": "uncommitted",
   "existing_selection": {
     "command": "uv run --no-project --with 'pytest>=7.4,<9' python -m pytest tests/unit/test_constants.py tests/unit/test_seawater.py tests/unit/test_materials.py tests/test_casing_grades.py -q -rA -p no:cacheprovider --override-ini addopts= --basetemp=<scratch>",
-    "passed": 126,
+    "passed": 133,
     "failed": 0,
     "skipped": 0
   },

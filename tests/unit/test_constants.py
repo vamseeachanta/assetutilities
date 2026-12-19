@@ -357,3 +357,46 @@ class TestDepthToPressure:
         p_100 = depth_to_pressure_kpa(100.0)
         p_200 = depth_to_pressure_kpa(200.0)
         assert p_200 == pytest.approx(2.0 * p_100, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Exact psi factor (#332) and depth guard (#333)
+# ---------------------------------------------------------------------------
+
+# 1 psi = 1 lbf/in^2 = 0.45359237 kg * 9.80665 m/s^2 / (0.0254 m)^2, all exact
+_EXACT_PA_PER_PSI = 0.45359237 * 9.80665 / 0.0254**2
+
+
+class TestExactPsiFactor:
+    def test_hand_calculation_of_the_factor(self):
+        # 0.45359237 * 9.80665 = 4.4482216152605 N; 0.0254^2 = 6.4516e-4 m^2
+        # 4.4482216152605 / 6.4516e-4 = 6894.757293168361 Pa
+        assert _EXACT_PA_PER_PSI == pytest.approx(6894.757293168361, rel=1e-15)
+        assert 4.4482216152605 / 6.4516e-4 == pytest.approx(_EXACT_PA_PER_PSI, rel=1e-15)
+
+    def test_mpa_to_psi_one_mpa(self):
+        # 1e6 Pa / 6894.757293168361 Pa/psi = 145.03773773020922 psi (was 145.0377438)
+        assert mpa_to_psi(1.0) == pytest.approx(145.03773773020922, rel=1e-14)
+
+    def test_psi_to_mpa_matches_exact_factor(self):
+        assert psi_to_mpa(1e6) == pytest.approx(6894.757293168361, rel=1e-14)
+
+    def test_one_atmosphere(self):
+        # 101.325 kPa (exact) = 14.695948775513 psi
+        assert kpa_to_psi(101.325) == pytest.approx(101325.0 / _EXACT_PA_PER_PSI, rel=1e-14)
+        assert psi_to_kpa(101325.0 / _EXACT_PA_PER_PSI) == pytest.approx(101.325, rel=1e-14)
+
+    def test_roundtrip_at_tight_tolerance(self):
+        for value in (1e-3, 1.0, 145.0, 6.9e4):
+            assert mpa_to_psi(psi_to_mpa(value)) == pytest.approx(value, rel=1e-14)
+
+
+class TestDepthToPressureGuard:
+    def test_bad_depth_raises_naming_depth_m(self):
+        for bad in (-100.0, -1e-9, float("nan"), float("inf"), None, "10"):
+            with pytest.raises(ValueError, match="depth_m"):
+                depth_to_pressure_kpa(bad)
+
+    def test_valid_results_unchanged(self):
+        assert depth_to_pressure_kpa(0.0) == 0.0
+        assert depth_to_pressure_kpa(100) == pytest.approx(1025.0 * 9.81 * 100.0 / 1000.0, rel=1e-15)
