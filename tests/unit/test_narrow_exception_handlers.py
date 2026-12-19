@@ -7,6 +7,7 @@ import pathlib
 import subprocess
 import sys
 import types
+import urllib.parse
 
 import pandas as pd
 import pytest
@@ -181,6 +182,31 @@ class TestDatabaseSurvey:
             db.get_table_basic_statistics(["a"])
         assert "FAILURE DB table statistics for table 0 of 1: t" in caplog.text
         assert "statistics query failed" in caplog.text
+
+    @pytest.mark.parametrize("password", ["synthetic-pw", "syn th/etic+pw"])
+    def test_a_password_in_the_driver_error_is_not_logged(self, monkeypatch, caplog, password):
+        # Driver errors can hold the whole DSN, with the password as given or URL-encoded.
+        encoded = urllib.parse.quote_plus(password)
+        db = Database({"server_type": "mssql", "password": password})
+        db.analysis = types.SimpleNamespace(
+            tables=pd.DataFrame({"TABLE_NAME": ["t"], "TABLE_SCHEMA": ["s"]})
+        )
+        monkeypatch.setattr(db, "get_schema_statistics_class", lambda: None)
+
+        def fail(_name):
+            try:
+                raise ValueError(f"login failed: mssql://reader:{encoded}@db")
+            except ValueError as cause:
+                raise RuntimeError(f"query failed: PWD={password};") from cause
+
+        monkeypatch.setattr(db, "get_table_columns", fail)
+        monkeypatch.setattr(db, "get_table_statistics", fail)
+        with caplog.at_level("ERROR"):
+            db.get_columns_for_all_db_tables(db.analysis.tables)
+            db.get_table_basic_statistics(["a"])
+        assert caplog.text.count("query failed: PWD=***;") == 2
+        assert caplog.text.count("login failed: mssql://reader:***@db") == 2
+        assert password not in caplog.text and encoded not in caplog.text
 
 
 class TestMssqlDriverFallback:
