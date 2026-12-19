@@ -62,8 +62,8 @@ def engine(
             raise ValueError("engine() needs an input file or a configuration (cfg)")
         app_manager.validate_arguments_run_methods(inputfile, argv=[])
         cfg = wwyaml.ymlInput(inputfile, updateYml=None)
-        if cfg is None:
-            raise ValueError(f"cfg is None: no configuration found in {inputfile}")
+        if not cfg:
+            raise ValueError(f"no configuration found in {inputfile}")
         cfg = AttributeDict(cfg)
 
     if "basename" in cfg:

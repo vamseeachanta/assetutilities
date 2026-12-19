@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the quantity. Before, a unit defined only in a custom registry was unknown.
 - `run_workflow(cfg=...)` works without the workflow registry file, which is not part of the
   wheel. Before, every run in an installed package returned an error.
+- `ymlInput(default, update)` raises `ValueError` with the file name when the update file is
+  missing or invalid. Before, it returned the plain defaults. An empty default file gives
+  `{}` instead of `None` (#257).
 - `common.update_deep.AttributeDict` and `common.data.AttributeDict` are now one class.
 - Removed `common.utilities.get_valid_file_name`, which did nothing and had no caller.
 - The package no longer contains `assetutilities.tests`. Its 434 calculation tests, which no

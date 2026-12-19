@@ -41,11 +41,6 @@ class TestYmlInput:
         path = write(tmp_path / "multi.yml", "a: 1\nb: {x: 1}\n---\nb: {y: 2}\na: 3\n")
         assert wwy.ymlInput(path) == {"a": 3, "b": {"x": 1, "y": 2}}
 
-    def test_unreadable_update_file_keeps_the_defaults(self, wwy, tmp_path, log_messages):
-        path = write(tmp_path / "base.yml", "a: 1\n")
-        assert wwy.ymlInput(path, str(tmp_path / "absent.yml")) == {"a": 1}
-        assert any("could not be loaded" in message for message in log_messages)
-
     def test_byte_order_mark_is_ignored(self, wwy, tmp_path):
         path = tmp_path / "bom.yml"
         path.write_bytes(b"\xef\xbb\xbfx: 1\n")
@@ -261,6 +256,44 @@ class TestVariableChecks:
         assert wwy.router(cfg) is cfg
 
 
+@pytest.mark.parametrize("load", [yu.ymlInput, legacy.ymlInput], ids=["main", "legacy"])
+class TestUpdateFile:
+    """A wrong update file used to give a normal looking run on the defaults (#257)."""
+
+    def test_missing_file_raises_with_its_name(self, load, tmp_path):
+        base = write(tmp_path / "base.yml", "a: 1\n")
+        with pytest.raises(ValueError, match="could not be loaded.*absent.yml") as error:
+            load(base, str(tmp_path / "absent.yml"))
+        assert isinstance(error.value.__cause__, FileNotFoundError)
+
+    @pytest.mark.parametrize(
+        ("text", "reason"),
+        [
+            ("a: [1, 2\n", "expected"),
+            ("a: 1\n---\na: 2\n", "single document"),
+            ("- a\n- b\n", "found a list"),
+            ("just text\n", "found a str"),
+        ],
+        ids=["syntax", "two documents", "list", "text"],
+    )
+    def test_invalid_file_raises_with_name_and_reason(self, load, tmp_path, text, reason):
+        base = write(tmp_path / "base.yml", "a: 1\n")
+        update = write(tmp_path / "broken.yml", text)
+        with pytest.raises(ValueError, match="(?s)could not be loaded.*broken.yml") as error:
+            load(base, update)
+        assert reason in str(error.value)
+
+    @pytest.mark.parametrize("text", ["", "# no values yet\n"])
+    def test_file_without_values_changes_nothing(self, load, tmp_path, text):
+        base = write(tmp_path / "base.yml", "a: 1\n")
+        assert load(base, write(tmp_path / "update.yml", text)) == {"a": 1}
+
+    def test_empty_default_file_gives_a_dictionary(self, load, tmp_path):
+        base = write(tmp_path / "empty.yml", "# nothing\n")
+        assert load(base) == {}
+        assert load(base, write(tmp_path / "update.yml", "a: 1\n")) == {"a": 1}
+
+
 class TestLegacyYmlInput:
     def test_update_is_merged(self, tmp_path):
         base = write(tmp_path / "a.yml", "a: {x: 1, y: 2}\nname: Ångström\n")
@@ -269,8 +302,3 @@ class TestLegacyYmlInput:
 
     def test_update_is_optional(self, tmp_path):
         assert legacy.ymlInput(write(tmp_path / "a.yml", "a: 1\n")) == {"a": 1}
-
-    def test_missing_update_keeps_the_defaults(self, tmp_path, caplog):
-        base = write(tmp_path / "a.yml", "a: 1\n")
-        assert legacy.ymlInput(base, str(tmp_path / "absent.yml")) == {"a": 1}
-        assert "could not be loaded" in caplog.text
