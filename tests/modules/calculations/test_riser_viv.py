@@ -62,12 +62,16 @@ class TestRiserViv:
         assert result == 0.0
 
     def test_viv_fatigue_damage_happy_path(self):
-        result = viv_fatigue_damage(stress_ranges=[1e6, 2e6], cycle_counts=[100, 50])
+        result = viv_fatigue_damage(
+            stress_ranges=[1e6, 2e6], cycle_counts=[100, 50], environment="air"
+        )
         assert result > 0.0
 
     def test_viv_fatigue_damage_mismatched_lengths_raises_error(self):
         with pytest.raises(ValueError, match="must equal cycle_counts length"):
-            viv_fatigue_damage(stress_ranges=[1e6], cycle_counts=[100, 50, 10])
+            viv_fatigue_damage(
+                stress_ranges=[1e6], cycle_counts=[100, 50, 10], environment="air"
+            )
 
     def test_effective_tension_happy_path(self):
         result = effective_tension(T_wall=1e6, pi=1e7, pe=2e7, D=0.5, t=0.02)

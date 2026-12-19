@@ -6,7 +6,8 @@ Implements formulae from:
   - BP Riser Drag Data correlations (smooth/rough cylinder, bundle effects)
   - Strouhal (1878), Bearman (1984) — vortex shedding frequency
   - Griffin (1980), Vandiver (1993) — VIV amplitude response (Griffin curve)
-  - DNV RP-C203 (2016) S-N D-curve — VIV fatigue damage (Palmgren-Miner)
+  - DNV-RP-C203 (October 2011) Tables 2-1 and 2-2, bilinear D-curve — VIV
+    fatigue damage (Palmgren-Miner)
   - TNE012-1 — effective tension accounting for internal/external pressure
   - Shear7 pinned-pinned beam natural frequency model (Vandiver, MIT)
 
@@ -20,10 +21,29 @@ from typing import Sequence
 # Constants
 # ---------------------------------------------------------------------------
 
-# DNV RP-C203 D-curve S-N parameters (in air/cathodic protection)
-# log10(N) = log10(a) - m * log10(sigma_MPa)
-_SN_LOG10_A = 12.164   # intercept for D-curve (N < 1e7 cycles)
-_SN_M = 3.0            # slope (negative exponent on stress range)
+# DNV-RP-C203 (October 2011) D-curve, bilinear:
+#   log10(N) = log10(a1) - m1 * log10(S)  for N <= knee_cycles
+#   log10(N) = log10(a2) - m2 * log10(S)  for N >  knee_cycles
+# with S the stress range in MPa.
+#   "air":         Table 2-1 (p. 18), m1 = 3, log a1 = 12.164, m2 = 5,
+#                  log a2 = 15.606, knee at 1e7 cycles (52.63 MPa).
+#   "seawater_cp": Table 2-2 (p. 19), m1 = 3, log a1 = 11.764, m2 = 5,
+#                  log a2 = 15.606, knee at 1e6 cycles.
+# The thickness correction (k = 0.20 for the D-curve) and the B1 cap below
+# 1e5 cycles are not applied here.
+_SN_D_CURVES = {
+    "air": {"m1": 3.0, "log_a1": 12.164, "m2": 5.0, "log_a2": 15.606,
+            "knee_cycles": 1e7},
+    "seawater_cp": {"m1": 3.0, "log_a1": 11.764, "m2": 5.0, "log_a2": 15.606,
+                    "knee_cycles": 1e6},
+}
+
+# Single-slope curve used before #272: the Table 2-1 first segment
+# (log a = 12.164, m = 3) applied at every cycle count. It overstates damage
+# beyond 1e7 cycles and is kept only for callers that ask for it by name.
+_LEGACY_SINGLE_SLOPE = "legacy_single_slope"
+_SN_LOG10_A = 12.164
+_SN_M = 3.0
 
 # Conventional VIV lock-in reduced velocity bounds (Blevins, 1990)
 _VR_LOCK_IN_LOW = 4.0
@@ -235,32 +255,87 @@ def viv_amplitude_response(Vr: float, Ks: float) -> float:
 
 
 # ---------------------------------------------------------------------------
-# VIV fatigue damage  (S-N Palmgren-Miner rule, DNV RP-C203 D-curve)
+# VIV fatigue damage  (S-N Palmgren-Miner rule, DNV-RP-C203 D-curve)
 # ---------------------------------------------------------------------------
+
+def sn_d_curve_cycles(stress_range_MPa: float, environment: str) -> float:
+    """Cycles to failure on the bilinear DNV-RP-C203 (October 2011) D-curve.
+
+    Args:
+        stress_range_MPa: Stress range S [MPa], > 0.
+        environment: ``"air"`` (Table 2-1) or ``"seawater_cp"`` (Table 2-2,
+            seawater with cathodic protection).
+
+    Returns:
+        Cycles to failure N. The first segment (m1 = 3) applies while
+        N <= knee_cycles; beyond the knee the second segment (m2 = 5) applies.
+
+    Raises:
+        ValueError: If ``environment`` is not one of the two tabulated rows,
+            or the stress range is not positive.
+    """
+    if environment not in _SN_D_CURVES:
+        raise ValueError(
+            f"environment must be one of {sorted(_SN_D_CURVES)}, "
+            f"got {environment!r}"
+        )
+    if not stress_range_MPa > 0.0:
+        raise ValueError(
+            f"stress_range_MPa must be positive, got {stress_range_MPa!r}"
+        )
+    c = _SN_D_CURVES[environment]
+    log_s = math.log10(stress_range_MPa)
+    log_n1 = c["log_a1"] - c["m1"] * log_s
+    if log_n1 <= math.log10(c["knee_cycles"]):
+        return float(10.0 ** log_n1)
+    return float(10.0 ** (c["log_a2"] - c["m2"] * log_s))
+
 
 def viv_fatigue_damage(
     stress_ranges: Sequence[float],
     cycle_counts: Sequence[int | float],
+    *,
+    environment: str,
 ) -> float:
     """Cumulative VIV fatigue damage using the Palmgren-Miner rule.
 
     D = sum(n_i / N_i)
 
-    N_i is taken from the DNV RP-C203 D-curve:
-        log10(N_i) = log10(a) - m * log10(sigma_i_MPa)
-    with log10(a) = 12.164 and m = 3.0.
+    N_i is taken from the bilinear DNV-RP-C203 (October 2011) D-curve, see
+    :func:`sn_d_curve_cycles`:
+
+    - ``environment="air"``: Table 2-1, m1 = 3 and log a1 = 12.164 up to
+      1e7 cycles, m2 = 5 and log a2 = 15.606 beyond.
+    - ``environment="seawater_cp"``: Table 2-2, m1 = 3 and log a1 = 11.764
+      up to 1e6 cycles, m2 = 5 and log a2 = 15.606 beyond.
+    - ``environment="legacy_single_slope"``: the single-slope curve used
+      before issue #272 (log a = 12.164, m = 3 at every cycle count). It
+      overstates damage for stress ranges below the 52.63 MPa knee and is
+      not a DNV-RP-C203 curve; use it only to reproduce earlier results.
+
+    The environment has no default: callers choose the table row. The
+    thickness correction and the B1 low-cycle cap are not applied.
 
     Args:
-        stress_ranges: Sequence of stress range amplitudes [Pa].
+        stress_ranges: Sequence of stress ranges [Pa].
         cycle_counts:  Corresponding number of cycles (n_i).
+        environment:   ``"air"``, ``"seawater_cp"`` or
+            ``"legacy_single_slope"`` (keyword only).
 
     Returns:
         Total Palmgren-Miner fatigue damage sum D (dimensionless).
         D >= 1.0 implies fatigue failure.
 
     Raises:
-        ValueError: If lengths of stress_ranges and cycle_counts differ.
+        ValueError: If lengths of stress_ranges and cycle_counts differ, or
+            the environment is not one of the three names above.
     """
+    if environment != _LEGACY_SINGLE_SLOPE and environment not in _SN_D_CURVES:
+        raise ValueError(
+            "environment must be one of "
+            f"{sorted(_SN_D_CURVES) + [_LEGACY_SINGLE_SLOPE]}, "
+            f"got {environment!r}"
+        )
     if len(stress_ranges) != len(cycle_counts):
         raise ValueError(
             f"stress_ranges length ({len(stress_ranges)}) must equal "
@@ -272,8 +347,10 @@ def viv_fatigue_damage(
         if sigma_Pa <= 0.0 or n_i <= 0.0:
             continue
         sigma_MPa = sigma_Pa / 1e6
-        log10_N = _SN_LOG10_A - _SN_M * math.log10(sigma_MPa)
-        N_i = 10.0 ** log10_N
+        if environment == _LEGACY_SINGLE_SLOPE:
+            N_i = 10.0 ** (_SN_LOG10_A - _SN_M * math.log10(sigma_MPa))
+        else:
+            N_i = sn_d_curve_cycles(sigma_MPa, environment)
         total_damage += n_i / N_i
 
     return float(total_damage)

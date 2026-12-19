@@ -18,6 +18,7 @@ from assetutilities.calculations.riser_viv import (
     reduced_velocity,
     viv_amplitude_response,
     viv_lock_in,
+    sn_d_curve_cycles,
     viv_fatigue_damage,
     effective_tension,
     riser_natural_frequency,
@@ -194,45 +195,120 @@ class TestVIVAmplitudeResponse:
 # ---------------------------------------------------------------------------
 # VIV fatigue damage  (S-N Palmgren-Miner)
 # D = sum(n_i / N_i)
-# N_i = a * sigma_i^(-m)   (DNV RP-C203 D-curve defaults)
+# N_i from the bilinear DNV-RP-C203 (October 2011) D-curve:
+#   air          Table 2-1: m1 = 3, log a1 = 12.164 (N <= 1e7); m2 = 5, log a2 = 15.606
+#   seawater_cp  Table 2-2: m1 = 3, log a1 = 11.764 (N <= 1e6); m2 = 5, log a2 = 15.606
+# Expected values below are hand calculations from those table rows.
 # ---------------------------------------------------------------------------
+
+class TestSNDCurveCycles:
+    def test_air_above_knee_uses_first_segment(self):
+        # S = 100 MPa: log N = 12.164 - 3 * 2 = 6.164 -> N = 1.4588e6 (<= 1e7)
+        assert sn_d_curve_cycles(100.0, "air") == pytest.approx(1.458814e6, rel=1e-6)
+
+    def test_air_below_knee_uses_second_segment(self):
+        # S = 30 MPa: first segment gives log N = 12.164 - 3 * 1.477121 = 7.7326 > 7,
+        # so the second segment applies: log N = 15.606 - 5 * 1.477121 = 8.220394
+        # -> N = 1.661092e8 (the single slope would give 5.403e7, 3.07 times fewer).
+        assert sn_d_curve_cycles(30.0, "air") == pytest.approx(1.661092e8, rel=1e-6)
+
+    def test_seawater_cp_above_knee_uses_first_segment(self):
+        # S = 100 MPa: log N = 11.764 - 3 * 2 = 5.764 -> N = 5.807644e5 (<= 1e6)
+        assert sn_d_curve_cycles(100.0, "seawater_cp") == pytest.approx(5.807644e5, rel=1e-6)
+
+    def test_seawater_cp_below_knee_uses_second_segment(self):
+        # S = 60 MPa: first segment gives log N = 11.764 - 3 * 1.778151 = 6.4295 > 6,
+        # so log N = 15.606 - 5 * 1.778151 = 6.715244 -> N = 5.190913e6.
+        assert sn_d_curve_cycles(60.0, "seawater_cp") == pytest.approx(5.190913e6, rel=1e-6)
+
+    def test_knee_is_continuous_in_air(self):
+        # Knee stress in air: 10 ** ((12.164 - 7) / 3) = 52.64 MPa; Table 2-1 lists the
+        # fatigue limit as 52.63 MPa (log a1 is tabulated to three decimals).
+        s_knee = 10 ** ((12.164 - 7.0) / 3.0)
+        assert s_knee == pytest.approx(52.63, abs=0.02)
+        below = sn_d_curve_cycles(s_knee * 0.9999, "air")
+        above = sn_d_curve_cycles(s_knee * 1.0001, "air")
+        assert below == pytest.approx(1e7, rel=1e-2)
+        assert above == pytest.approx(1e7, rel=1e-2)
+
+    def test_unknown_environment_raises(self):
+        with pytest.raises(ValueError, match="environment"):
+            sn_d_curve_cycles(50.0, "free_corrosion")
+
+    def test_nonpositive_stress_raises(self):
+        with pytest.raises(ValueError):
+            sn_d_curve_cycles(0.0, "air")
+
 
 class TestVIVFatigueDamage:
     def test_zero_cycles_zero_damage(self):
-        D = viv_fatigue_damage(stress_ranges=[], cycle_counts=[])
+        D = viv_fatigue_damage(stress_ranges=[], cycle_counts=[], environment="air")
         assert D == pytest.approx(0.0, abs=1e-12)
 
-    def test_single_block_result(self):
-        """Simple check: one stress range, known N => D = n/N."""
-        sigma = 50e6   # 50 MPa
-        n_cycles = 1000
-        # DNV D-curve: log10(N) = 12.164 - 3*log10(sigma_MPa)
-        log_N = 12.164 - 3.0 * math.log10(50.0)
-        N_expected = 10**log_N
-        D_expected = n_cycles / N_expected
+    def test_environment_is_required(self):
+        with pytest.raises(TypeError):
+            viv_fatigue_damage(stress_ranges=[50e6], cycle_counts=[1000])
+
+    def test_unknown_environment_raises(self):
+        with pytest.raises(ValueError, match="environment"):
+            viv_fatigue_damage(
+                stress_ranges=[50e6], cycle_counts=[1000], environment="cp"
+            )
+
+    def test_air_block_above_knee(self):
+        # 100 MPa, 1000 cycles: N = 1.458814e6 -> D = 1000 / 1.458814e6 = 6.854883e-4
         D = viv_fatigue_damage(
-            stress_ranges=[sigma],
-            cycle_counts=[n_cycles],
+            stress_ranges=[100e6], cycle_counts=[1000], environment="air"
         )
-        assert D == pytest.approx(D_expected, rel=1e-3)
+        assert D == pytest.approx(6.854883e-4, rel=1e-6)
+
+    def test_air_block_below_knee(self):
+        # 30 MPa, 1e6 cycles: N = 1.661092e8 -> D = 1e6 / 1.661092e8 = 6.020136e-3
+        D = viv_fatigue_damage(
+            stress_ranges=[30e6], cycle_counts=[1e6], environment="air"
+        )
+        assert D == pytest.approx(6.020136e-3, rel=1e-6)
+
+    def test_seawater_cp_blocks_on_each_side_of_knee(self):
+        # 100 MPa x 1000: D1 = 1000 / 5.807644e5 = 1.721869e-3
+        # 60 MPa x 1e5:   D2 = 1e5 / 5.190913e6 = 1.926443e-2
+        D = viv_fatigue_damage(
+            stress_ranges=[100e6, 60e6],
+            cycle_counts=[1000, 1e5],
+            environment="seawater_cp",
+        )
+        assert D == pytest.approx(1.721869e-3 + 1.926443e-2, rel=1e-6)
+
+    def test_legacy_single_slope_by_name(self):
+        # Pre-#272 behaviour: log N = 12.164 - 3 log10(S) at every cycle count.
+        # 30 MPa: N = 5.403016e7 -> D = 1e6 / 5.403016e7 = 1.850818e-2
+        D = viv_fatigue_damage(
+            stress_ranges=[30e6],
+            cycle_counts=[1e6],
+            environment="legacy_single_slope",
+        )
+        assert D == pytest.approx(1.850818e-2, rel=1e-6)
 
     def test_more_cycles_more_damage(self):
-        D1 = viv_fatigue_damage(stress_ranges=[50e6], cycle_counts=[1000])
-        D2 = viv_fatigue_damage(stress_ranges=[50e6], cycle_counts=[2000])
+        D1 = viv_fatigue_damage(stress_ranges=[50e6], cycle_counts=[1000], environment="air")
+        D2 = viv_fatigue_damage(stress_ranges=[50e6], cycle_counts=[2000], environment="air")
         assert D2 == pytest.approx(2.0 * D1, rel=1e-6)
 
     def test_miner_sum_is_additive(self):
         D_combined = viv_fatigue_damage(
             stress_ranges=[50e6, 100e6],
             cycle_counts=[1000, 500],
+            environment="air",
         )
-        D1 = viv_fatigue_damage(stress_ranges=[50e6], cycle_counts=[1000])
-        D2 = viv_fatigue_damage(stress_ranges=[100e6], cycle_counts=[500])
+        D1 = viv_fatigue_damage(stress_ranges=[50e6], cycle_counts=[1000], environment="air")
+        D2 = viv_fatigue_damage(stress_ranges=[100e6], cycle_counts=[500], environment="air")
         assert D_combined == pytest.approx(D1 + D2, rel=1e-6)
 
     def test_mismatched_lengths_raises(self):
         with pytest.raises(ValueError):
-            viv_fatigue_damage(stress_ranges=[50e6, 100e6], cycle_counts=[1000])
+            viv_fatigue_damage(
+                stress_ranges=[50e6, 100e6], cycle_counts=[1000], environment="air"
+            )
 
 
 # ---------------------------------------------------------------------------
