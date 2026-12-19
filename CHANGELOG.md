@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Casing collapse: API 5C3 factor equations; `casing_rating` MCP adapter
+
+- `collapse_pressure_rating` now takes the collapse factors A, B, C, F, G and the D/t regime
+  boundaries from the API 5C3 empirical functions of yield strength (`collapse_factors`), in place
+  of nearest-grade lookup tables and a 0.45 plastic/transitional split. At 80,000 psi the
+  functions give the tabulated A = 3.071, B = 0.0667, C = 1955, F = 1.998, G = 0.0434 and
+  boundaries 13.38, 22.47, 31.02. Collapse is now continuous across the regime boundaries (#284).
+- Effect: results change for yield strengths other than the five former table grades and for
+  D/t near a boundary; for example the 80 ksi transitional/elastic boundary moves from 32.05 to
+  31.02, and the 55 ksi transitional factors are no longer those of 110 ksi.
+- New `collapse_regime(pipe)` and `casing_pipe_mcp.mcp_tool(payload)`: JSON in, JSON out, with
+  units, method and reference in every result. Fixture `tests/fixtures/mcp/casing_rating.json`.
+
 ### YAML output: anchors are no longer turned off for the whole program
 
 - Importing `assetutilities.common.saveData` (or `yml_utilities`, which imports it) no longer

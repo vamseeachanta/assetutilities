@@ -1,0 +1,59 @@
+{
+  "tool": "casing_rating",
+  "function": "assetutilities.calculations.casing_pipe.rate_casing_pipe",
+  "comparator": "published-table and closed-form",
+  "comparator_note": "Case 1 is the published API rating quoted in issue #284 (API rounds pressures to 10 psi). Cases 2 and 3 are hand formulas stated in each basis, not output of the code under test.",
+  "cases": [
+    {
+      "name": "api_9_625_in_53_5_ppf_80ksi_plastic",
+      "basis": "Issue #284: 9-5/8 in OD, 0.545 in wall, 80,000 psi yield. Published API ratings burst 7,930 psi and collapse 6,620 psi, both rounded to 10 psi. D/t = 17.66 lies between the 80 ksi boundaries 13.38 and 22.47, so the regime is plastic.",
+      "input": {
+        "outside_diameter_in": 9.625,
+        "wall_thickness_in": 0.545,
+        "yield_strength_psi": 80000
+      },
+      "expected": {
+        "burst_psi": 7930,
+        "collapse_psi": 6620,
+        "collapse_regime": "plastic",
+        "derating_factor": 1.0
+      },
+      "tolerance": {"abs_psi": 10, "basis": "API table rounding to 10 psi"}
+    },
+    {
+      "name": "elastic_thin_wall_derated_250F",
+      "basis": "9.625 in x 0.25 in, 80,000 psi, 250 degF. D/t = 38.5 > 31.02, elastic: Pe = 46.95e6 / (38.5 * 37.5**2) = 867.186 psi. Derating 1 - 0.0003 * 50 = 0.985. Burst = 0.875 * 2 * 80000 * 0.25 / 9.625 * 0.985 = 3581.818 psi. Pipe-body yield = 80000 * pi / 4 * (9.625**2 - 9.125**2) * 0.985 = 580212.893 lbf.",
+      "input": {
+        "outside_diameter_in": 9.625,
+        "wall_thickness_in": 0.25,
+        "yield_strength_psi": 80000,
+        "temperature_f": 250
+      },
+      "expected": {
+        "burst_psi": 3581.818181818182,
+        "collapse_psi": 867.1861471861472,
+        "collapse_regime": "elastic",
+        "pipe_body_yield_lbf": 580212.893209865,
+        "derating_factor": 0.985
+      },
+      "tolerance": {"rel": 1e-09, "basis": "closed-form arithmetic in double precision"}
+    },
+    {
+      "name": "yield_regime_thick_wall",
+      "basis": "4.5 in x 0.5 in, 80,000 psi. D/t = 9 < 13.38, yield-strength collapse: Pyc = 2 * 80000 * 8 / 81 = 15802.469 psi. Burst = 0.875 * 2 * 80000 * 0.5 / 4.5 = 15555.556 psi. Pipe-body yield = 80000 * pi / 4 * (4.5**2 - 3.5**2) = 502654.825 lbf.",
+      "input": {
+        "outside_diameter_in": 4.5,
+        "wall_thickness_in": 0.5,
+        "yield_strength_psi": 80000
+      },
+      "expected": {
+        "burst_psi": 15555.555555555555,
+        "collapse_psi": 15802.469135802468,
+        "collapse_regime": "yield",
+        "pipe_body_yield_lbf": 502654.8245743669,
+        "derating_factor": 1.0
+      },
+      "tolerance": {"rel": 1e-09, "basis": "closed-form arithmetic in double precision"}
+    }
+  ]
+}

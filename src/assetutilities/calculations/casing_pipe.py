@@ -160,42 +160,62 @@ def burst_pressure_rating(pipe: CasingPipeProperties) -> float:
 # Collapse pressure rating (API 5C3 / ISO TR 10400)
 # ---------------------------------------------------------------------------
 
-# API 5C3 Table 1 coefficients for collapse regimes (N-80 representative)
-# Full implementation uses D/t-based regime switching per the standard.
-_COLLAPSE_COEFFICIENTS = {
-    # regime: (F, G) — used in transitional formula Pc = Yp*(F/D_t - G)
-    "yield":        None,          # handled separately
-    "plastic":      (2.066, 0.0532),
-    "transitional": (None, None),  # computed from plastic/elastic boundary
-    "elastic":      None,          # handled separately
-}
+# The collapse factors and regime boundaries are the empirical functions of the
+# yield strength Yp [psi] given with the API Bull 5C3 / API TR 5C3 /
+# ISO TR 10400 collapse equations. Evaluating them at Yp = 80,000 psi reproduces
+# the tabulated N-80 values A = 3.071, B = 0.0667, C = 1955, F = 1.998,
+# G = 0.0434 and the D/t boundaries 13.38, 22.47 and 31.02 (asserted in
+# tests/modules/calculations/test_casing_pipe_collapse_regimes.py). The former
+# nearest-grade lookup tables and the 0.45 plastic/transitional split are
+# replaced by these functions (#284).
 
-# API 5C3 elastic collapse constants
-_ELASTIC_COLLAPSE_CONST = 46.95e6   # psi — empirical constant for steel
+# API 5C3 elastic collapse equation constant [psi].
+_ELASTIC_COLLAPSE_CONST = 46.95e6
 
-# Regime boundary D/t values for N-80 (representative; exact values vary by grade)
-# Boundaries are computed from API 5C3 equations; these are nominal defaults.
-_YIELD_PLASTIC_DT = {
-    55_000: 15.24,
-    80_000: 13.38,
-    95_000: 12.44,
-    110_000: 11.84,
-    125_000: 11.09,
-}
-_TRANSITIONAL_ELASTIC_DT = {
-    55_000: 37.21,
-    80_000: 32.05,
-    95_000: 29.18,
-    110_000: 27.01,
-    125_000: 25.01,
-}
+COLLAPSE_REGIMES = ("yield", "plastic", "transitional", "elastic")
 
 
-def _nearest_dt_boundary(yp: float, table: dict) -> float:
-    """Return the D/t boundary for the closest yield strength in a table."""
-    keys = sorted(table.keys())
-    closest = min(keys, key=lambda k: abs(k - yp))
-    return table[closest]
+@dataclass(frozen=True)
+class CollapseFactors:
+    """API 5C3 collapse factors and D/t regime boundaries for one yield strength."""
+
+    yield_strength_psi: float
+    a: float
+    b: float
+    c_psi: float
+    f: float
+    g: float
+    dt_yield_plastic: float
+    dt_plastic_transitional: float
+    dt_transitional_elastic: float
+
+
+def collapse_factors(yield_strength_psi: float) -> CollapseFactors:
+    """Return the API 5C3 collapse factors A, B, C, F, G and regime boundaries.
+
+    Args:
+        yield_strength_psi: Specified minimum yield strength Yp, psi.
+
+    Returns:
+        CollapseFactors; ``c_psi`` is in psi, the other factors are
+        dimensionless, the boundaries are D/t ratios.
+    """
+    yp = float(yield_strength_psi)
+    if not math.isfinite(yp) or yp <= 0.0:
+        raise ValueError(f"yield_strength_psi must be a positive finite number, got {yp!r}")
+    a = 2.8762 + 0.10679e-5 * yp + 0.21301e-10 * yp**2 - 0.53132e-16 * yp**3
+    b = 0.026233 + 0.50609e-6 * yp
+    c = -465.93 + 0.030867 * yp - 0.10483e-7 * yp**2 + 0.36989e-13 * yp**3
+    ba = b / a
+    x = 3.0 * ba / (2.0 + ba)
+    f = _ELASTIC_COLLAPSE_CONST * x**3 / (yp * (x - ba) * (1.0 - x) ** 2)
+    g = f * ba
+    dt_yp = (math.sqrt((a - 2.0) ** 2 + 8.0 * (b + c / yp)) + (a - 2.0)) / (
+        2.0 * (b + c / yp)
+    )
+    dt_pt = yp * (a - f) / (c + yp * (b - g))
+    dt_te = (2.0 + ba) / (3.0 * ba)
+    return CollapseFactors(yp, a, b, c, f, g, dt_yp, dt_pt, dt_te)
 
 
 def _yield_collapse_pressure(yp: float, dt_ratio: float) -> float:
@@ -204,58 +224,45 @@ def _yield_collapse_pressure(yp: float, dt_ratio: float) -> float:
 
 
 def _elastic_collapse_pressure(dt_ratio: float) -> float:
-    """API 5C3 elastic collapse (Lame): Pe = 46.95e6 / (D/t*(D/t-1)²)."""
+    """API 5C3 elastic collapse: Pe = 46.95e6 / (D/t*(D/t-1)²)."""
     return _ELASTIC_COLLAPSE_CONST / (dt_ratio * (dt_ratio - 1.0) ** 2)
 
 
 def _plastic_collapse_pressure(yp: float, dt_ratio: float) -> float:
-    """
-    API 5C3 plastic collapse:
-      Pp = Yp * (A / (D/t) - B) - C
-    where A, B, C are grade-dependent coefficients from API 5C3 Table C1.
-
-    Coefficients here are the standard published values for selected grades.
-    For unlisted grades, the nearest published grade is used.
-    """
-    _plastic_abc = {
-        55_000:  (2.991, 0.0541, 1206),
-        80_000:  (3.071, 0.0667, 1955),
-        95_000:  (3.124, 0.0743, 2426),
-        110_000: (3.181, 0.0819, 2955),
-        125_000: (3.239, 0.0895, 3501),
-    }
-    keys = sorted(_plastic_abc.keys())
-    closest_yp = min(keys, key=lambda k: abs(k - yp))
-    a, b, c = _plastic_abc[closest_yp]
-    return yp * (a / dt_ratio - b) - c
+    """API 5C3 plastic collapse: Pp = Yp*(A/(D/t) - B) - C."""
+    k = collapse_factors(yp)
+    return yp * (k.a / dt_ratio - k.b) - k.c_psi
 
 
 def _transitional_collapse_pressure(yp: float, dt_ratio: float) -> float:
+    """API 5C3 transitional collapse: Pt = Yp*(F/(D/t) - G)."""
+    k = collapse_factors(yp)
+    return yp * (k.f / dt_ratio - k.g)
+
+
+def collapse_regime(pipe: CasingPipeProperties) -> str:
+    """Return the API 5C3 collapse regime of the pipe: one of COLLAPSE_REGIMES.
+
+    A D/t equal to a boundary takes the thicker-wall regime.
     """
-    API 5C3 transitional collapse:
-      Pt = Yp * (F / (D/t) - G)
-    where F and G are grade-dependent coefficients interpolated between
-    plastic and elastic regimes.
-    """
-    _trans_fg = {
-        55_000:  (2.066, 0.0532),
-        80_000:  (1.998, 0.0434),
-        95_000:  (1.989, 0.0426),
-        110_000: (1.994, 0.0430),
-        125_000: (2.009, 0.0445),
-    }
-    keys = sorted(_trans_fg.keys())
-    closest_yp = min(keys, key=lambda k: abs(k - yp))
-    f, g = _trans_fg[closest_yp]
-    return yp * (f / dt_ratio - g)
+    k = collapse_factors(pipe.yield_strength_psi)
+    dt = pipe.dt_ratio
+    if dt <= k.dt_yield_plastic:
+        return "yield"
+    if dt <= k.dt_plastic_transitional:
+        return "plastic"
+    if dt <= k.dt_transitional_elastic:
+        return "transitional"
+    return "elastic"
 
 
 def collapse_pressure_rating(pipe: CasingPipeProperties) -> float:
     """
     API 5C3 / ISO TR 10400 collapse pressure rating.
 
-    Selects the appropriate collapse regime (yield-strength, plastic,
-    transitional, elastic) based on the pipe D/t ratio and grade.
+    Selects the collapse regime (yield-strength, plastic, transitional,
+    elastic) from the pipe D/t ratio and the regime boundaries of
+    :func:`collapse_factors`, then applies that regime's equation.
 
     Args:
         pipe: Casing/tubing geometric and material properties.
@@ -265,22 +272,14 @@ def collapse_pressure_rating(pipe: CasingPipeProperties) -> float:
     """
     yp = pipe.yield_strength_psi
     dt = pipe.dt_ratio
-
-    dt_yp = _nearest_dt_boundary(yp, _YIELD_PLASTIC_DT)
-    dt_te = _nearest_dt_boundary(yp, _TRANSITIONAL_ELASTIC_DT)
-
-    # Transitional/plastic boundary: computed from plastic = transitional equality
-    # For simplicity, use API 5C3 representative split at midpoint.
-    dt_pt = dt_yp + (dt_te - dt_yp) * 0.45  # approximate plastic-to-transitional
-
-    if dt <= dt_yp:
+    regime = collapse_regime(pipe)
+    if regime == "yield":
         return _yield_collapse_pressure(yp, dt)
-    elif dt <= dt_pt:
+    if regime == "plastic":
         return _plastic_collapse_pressure(yp, dt)
-    elif dt <= dt_te:
+    if regime == "transitional":
         return _transitional_collapse_pressure(yp, dt)
-    else:
-        return _elastic_collapse_pressure(dt)
+    return _elastic_collapse_pressure(dt)
 
 
 # ---------------------------------------------------------------------------
