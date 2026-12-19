@@ -1,9 +1,8 @@
 # ABOUTME: unit_convert MCP adapter (#286): fixture cases, refusals, unit sources.
 # ABOUTME: Fixture tests/fixtures/mcp/unit_convert.json feeds the website parity suite.
-import inspect
 import json
-import re
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -51,10 +50,10 @@ def test_incompatible_units_name_both_dimensions():
 
 
 def test_every_custom_definition_has_a_source_and_matches_the_registry():
-    source = inspect.getsource(registry._define_custom_units)
-    coded = dict(re.findall(r'define\("(\w+) = ([^="]+?)(?: = \w+)?"\)', source))
-    assert len(coded) == source.count("ureg.define(")
-    assert {k: v.replace(" * ", " ") for k, v in coded.items()} == {
+    ureg = Mock()
+    registry._define_custom_units(ureg)
+    coded = [call.args[0].split(" = ") for call in ureg.define.call_args_list]
+    assert {name: rest[0].replace(" * ", " ") for name, *rest in coded} == {
         k: v[0] for k, v in CUSTOM_UNITS.items()
     }
     assert all(v[1] for v in CUSTOM_UNITS.values())
@@ -135,6 +134,11 @@ def test_angles_convert_among_themselves():
     assert convert(180, "degree", "rad")["result"]["value"] == pytest.approx(3.141592654)
 
 
+@pytest.mark.parametrize("unit", ["rad/s", "nanoradian/s", "centiradian/s", "rpm", "turn/s"])
+def test_every_angular_unit_is_refused_against_a_frequency(unit):
+    assert refused_field({"value": 1, "from_unit": "Hz", "to_unit": unit}) == "to_unit"
+
+
 def test_compound_units():
     assert convert(1, "kip/ft**2", "kPa")["result"]["value"] == pytest.approx(47.88026)
     assert convert(1, "1/hour", "1/s")["result"]["value"] == pytest.approx(1 / 3600)
@@ -142,7 +146,7 @@ def test_compound_units():
 
 def test_notes_state_the_reading_of_ambiguous_units():
     assert "42 US gallon" in convert(1, "bbl/day", "m**3/day")["notes"][0]
-    assert "energy equivalents" in convert(1, "MCF", "BOE")["notes"][0]
+    assert "energy equivalents at 1,036 Btu" in convert(1, "MCF", "BOE")["notes"][0]
     assert "short ton" in convert(1, "ton", "kg")["notes"][0]
     assert convert(1, "m", "ft")["notes"] == []
 

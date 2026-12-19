@@ -27,7 +27,7 @@ from typing import Any
 
 import pint
 
-from .registry import get_registry
+from .registry import GAS_HEAT_CONTENT_BTU_PER_CF, get_registry
 
 TOOL_NAME = "unit_convert"
 TOOL_VERSION = "1.0.0"
@@ -39,9 +39,8 @@ FUNCTION_ADDRESS = (
 MAX_UNIT_LENGTH = 64
 
 _EIA_A4 = (
-    "US EIA, Monthly Energy Review, September 2026, Table A4 (dry gas production "
-    "and total consumption): 1,028 Btu per cubic foot for 2006, the latest year "
-    "with that value; 1,036 for 2025 (preliminary). "
+    "US EIA, Monthly Energy Review, September 2026, Table A4 (p. 231), dry gas "
+    "production and total consumption, 2025 (preliminary): 1,036 Btu per cubic foot. "
     "https://www.eia.gov/totalenergy/data/monthly/pdf/mer_A_FULL.pdf"
 )
 _PREFIX = "Decimal multiple; no separate source. "
@@ -53,8 +52,8 @@ CUSTOM_UNITS: dict[str, tuple[str, str]] = {
         "26 U.S.C. 45K(d)(5): Btu content of 5.8 million. "
         "https://www.law.cornell.edu/uscode/text/26/45K",
     ),
-    "thousand_cubic_feet": ("1.028e6 BTU", _EIA_A4),
-    "standard_cubic_foot": ("1028 BTU", _EIA_A4),
+    "thousand_cubic_feet": (f"{GAS_HEAT_CONTENT_BTU_PER_CF}e3 BTU", _EIA_A4),
+    "standard_cubic_foot": (f"{GAS_HEAT_CONTENT_BTU_PER_CF} BTU", _EIA_A4),
     "MMCF": ("1000 MCF", _PREFIX + _EIA_A4),
     "BCF": ("1e6 MCF", _PREFIX + _EIA_A4),
     "TCF": ("1e9 MCF", _PREFIX + _EIA_A4),
@@ -86,12 +85,6 @@ _AMBIGUOUS_MEGA = (
     "barrel", "barrel_of_oil_equivalent", "british_thermal_unit",
     "standard_cubic_foot", "thousand_cubic_feet",
 )  # fmt: skip
-_ANGLE_UNITS = {
-    "radian", "degree", "turn", "arcminute", "arcsecond", "milliarcsecond",
-    "grade", "mil", "revolutions_per_minute", "revolutions_per_second",
-}  # fmt: skip
-
-_SI_PREFIXES = {"milli", "micro", "kilo"}
 
 _TOKEN = re.compile(
     r"\s*(?:(?P<name>[A-Za-z_][A-Za-z0-9_]*)|(?P<exp>(?:\*\*|\^)\s*-?\d(?:\.\d)?(?![\d.]))"
@@ -184,12 +177,10 @@ def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> pint.Unit:
         raise ToolInputError(field, f"cannot be read as a unit: {error}") from error
 
 
-def _has_angle(unit: pint.Unit) -> bool:
-    return any(
-        name == angle or name.endswith(angle) and name[: -len(angle)] in _SI_PREFIXES
-        for name in unit._units
-        for angle in _ANGLE_UNITS
-    )
+def _has_angle(ureg: pint.UnitRegistry, unit: pint.Unit) -> bool:
+    """True when the unit reduces to radians, whatever its name or prefix."""
+    _, root = ureg.get_root_units(unit, check_nonmult=False)
+    return "radian" in root._units
 
 
 def _custom_units(units: tuple[pint.Unit, ...]) -> list[str]:
@@ -205,8 +196,8 @@ def _notes(custom: list[str], units: tuple[pint.Unit, ...]) -> list[str]:
         notes.append("Barrel is the 42 US gallon oil barrel.")
     if _GAS_UNITS & set(custom):
         notes.append(
-            "Gas units are energy equivalents at 1,028 Btu per standard cubic foot, "
-            "not volumes; use the heat content of the actual gas where it is known."
+            f"Gas units are energy equivalents at {GAS_HEAT_CONTENT_BTU_PER_CF:,} Btu per "
+            "standard cubic foot, not volumes; use the heat content of the actual gas where it is known."
         )
     if "ton" in names:
         notes.append("ton is the US short ton (2,000 lb); metric_ton is 1,000 kg.")
@@ -254,7 +245,7 @@ def mcp_tool(payload: dict) -> dict:
             f"cannot convert '{source}' {source.dimensionality} "
             f"to '{target}' {target.dimensionality}",
         )
-    if _has_angle(source) != _has_angle(target):
+    if _has_angle(ureg, source) != _has_angle(ureg, target):
         raise ToolInputError(
             "to_unit",
             f"'{source}' and '{target}' differ by an angle; apply the factor "
