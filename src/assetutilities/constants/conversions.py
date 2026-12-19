@@ -1,6 +1,9 @@
 # ABOUTME: Unit conversion functions for engineering quantities.
 # ABOUTME: All conversions are exact or traceable to NIST / SI definitions.
 
+import math
+import numbers
+
 from assetutilities.constants import RHO_SEAWATER, G
 
 # ---------------------------------------------------------------------------
@@ -8,8 +11,14 @@ from assetutilities.constants import RHO_SEAWATER, G
 # Reference: NIST SP 811; 1 psi = 6894.757293... Pa (exact)
 # ---------------------------------------------------------------------------
 
-_PSI_PER_MPA = 145.0377438  # psi per MPa (1 MPa / 6894.757293e-6 MPa)
-_MPA_PER_PSI = 1.0 / _PSI_PER_MPA
+# 1 psi = 1 lbf/in^2 = (0.45359237 kg * 9.80665 m/s^2) / (0.0254 m)^2
+#       = 4.4482216152605 N / 6.4516e-4 m^2 = 6894.757293168361 Pa,
+# from the exact definitions of the international pound (0.45359237 kg),
+# standard gravity (9.80665 m/s^2) and the international inch (0.0254 m).
+# Until #332 the factor was the rounded literal 145.0377438 psi/MPa, 4.2e-8 high.
+_PA_PER_PSI = 0.45359237 * 9.80665 / 0.0254**2   # 6894.757293168361 Pa/psi
+_MPA_PER_PSI = _PA_PER_PSI / 1.0e6                # 6.894757293168361e-3 MPa/psi
+_PSI_PER_MPA = 1.0e6 / _PA_PER_PSI                # 145.03773773020922 psi/MPa
 
 
 def psi_to_mpa(psi: float) -> float:
@@ -23,7 +32,8 @@ def psi_to_mpa(psi: float) -> float:
 
     Reference: NIST SP 811 (named in the section header above):
     1 psi = 6894.757293 Pa, from 1 lbf = 4.4482216152605 N and 1 in = 0.0254 m.
-    The factor used here, 145.0377438 psi per MPa, is 4.2e-8 high (issue #332).
+    The factor is computed from those exact definitions (issue #332):
+    145.03773773 psi per MPa.
     """
     return psi * _MPA_PER_PSI
 
@@ -39,7 +49,8 @@ def mpa_to_psi(mpa: float) -> float:
 
     Reference: NIST SP 811 (named in the section header above):
     1 psi = 6894.757293 Pa, from 1 lbf = 4.4482216152605 N and 1 in = 0.0254 m.
-    The factor used here, 145.0377438 psi per MPa, is 4.2e-8 high (issue #332).
+    The factor is computed from those exact definitions (issue #332):
+    145.03773773 psi per MPa.
     """
     return mpa * _PSI_PER_MPA
 
@@ -83,7 +94,8 @@ def kpa_to_psi(kpa: float) -> float:
 
     Reference: NIST SP 811 (named in the section header above):
     1 psi = 6894.757293 Pa, from 1 lbf = 4.4482216152605 N and 1 in = 0.0254 m.
-    The factor used here, 145.0377438 psi per MPa, is 4.2e-8 high (issue #332).
+    The factor is computed from those exact definitions (issue #332):
+    145.03773773 psi per MPa.
     """
     return mpa_to_psi(kpa / 1000.0)
 
@@ -99,7 +111,8 @@ def psi_to_kpa(psi: float) -> float:
 
     Reference: NIST SP 811 (named in the section header above):
     1 psi = 6894.757293 Pa, from 1 lbf = 4.4482216152605 N and 1 in = 0.0254 m.
-    The factor used here, 145.0377438 psi per MPa, is 4.2e-8 high (issue #332).
+    The factor is computed from those exact definitions (issue #332):
+    145.03773773 psi per MPa.
     """
     return psi_to_mpa(psi) * 1000.0
 
@@ -450,12 +463,25 @@ def depth_to_pressure_kpa(depth_m: float) -> float:
     divided by 1000 for kPa.
 
     Args:
-        depth_m: Water depth below the surface in m. A negative depth is not
-            refused and gives a negative pressure (issue #333).
+        depth_m: Water depth below the surface in m. Zero or positive and
+            finite.
 
     Returns:
         Gauge hydrostatic pressure in kPa.
 
+    Raises:
+        ValueError: If depth_m is missing, negative, NaN or infinite
+            (issue #333); the message names depth_m.
+
     Reference: DNV-RP-C205 Section 3.
     """
+    if (
+        isinstance(depth_m, bool)
+        or not isinstance(depth_m, numbers.Real)
+        or not math.isfinite(depth_m)
+        or depth_m < 0.0
+    ):
+        raise ValueError(
+            f"depth_m must be a finite depth of zero or more (m), got {depth_m!r}"
+        )
     return RHO_SEAWATER * G * depth_m / 1000.0
