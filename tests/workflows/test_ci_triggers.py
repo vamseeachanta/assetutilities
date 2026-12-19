@@ -253,6 +253,14 @@ def test_selected_tests_run_inside_gates() -> None:
     assert "uses" not in _workflow()["jobs"]["gates"]
 
 
+def test_selected_tests_have_a_timeout_and_leave_slow_tests_to_nightly() -> None:
+    """A hung test stops; slow tests stay out; the pytest.ini filters still hold."""
+    steps = _workflow()["jobs"]["gates"]["steps"]
+    run = next(s["run"] for s in steps if s.get("name") == "Run selected tests")
+    assert "--timeout=60" in run
+    assert '-m "not slow and not live_data and not pdf_integration"' in run
+
+
 def _concurrency_for(event: str, ref: str, run_id: str) -> tuple[str, bool]:
     """Evaluate the actual YAML group and cancellation for one event."""
     concurrency = _workflow()["concurrency"]

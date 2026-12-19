@@ -208,6 +208,7 @@ def test_hash_options_and_distribution_aliases_remain_strings(tmp_path):
     assert actual["runtime_count"] == actual["distinct_count"] == 3
 
 
+@pytest.mark.slow  # 8 to 33 s on the GitHub runner: starts Chrome
 @pytest.mark.selenium
 def test_chart_keeps_accessible_name_after_render_and_selection(built):
     with sync_playwright() as runtime:
