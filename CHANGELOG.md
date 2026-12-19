@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Units
+
+- `TrackedQuantity`: `2 * q`, `2 / q`, `-q`, `abs(q)`, `q ** 2`, `sum([...])` and the order
+  comparisons work. New values add a step to the history. Before, all of them raised
+  `TypeError` (#259).
+- `TrackedQuantity`: `==` compares the value with its unit, so 1 m equals 100 cm. Before, it
+  was true only for the same object. The class no longer has a hash, so it cannot be a
+  dictionary key (#259).
+- A pint quantity on the left of a `TrackedQuantity` gives a `TrackedQuantity` (#259).
+
 ### Shared modules
 
 - `simpsons` raises `ValueError` for unevenly spaced points. Before, it returned a wrong
@@ -24,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   package. Before, ten of them failed. Nothing is written outside the temporary folder (#256).
 - `engine(embed=True)` accepts a configuration without a `default` block. Word, PDF, Excel and
   report outputs go under the given root folder (#256).
+- `ymlInput(default, update)` raises `ValueError` with the file name when the update file is
+  missing or invalid. Before, it returned the plain defaults. An empty default file gives
+  `{}` instead of `None` (#257).
 - `common.update_deep.AttributeDict` and `common.data.AttributeDict` are now one class.
 - Removed `common.utilities.get_valid_file_name`, which did nothing and had no caller.
 - The package no longer contains `assetutilities.tests`. Its 434 calculation tests, which no
@@ -39,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as LaTeX text.
 - `DataValidator`: blank cells count as missing data only, not as non-numeric values too. An
   empty configuration file gives the defaults.
+- `engine()` never reads the command line of the program that calls it. Before, a script with
+  its own arguments failed or ran the file named there. `python -m assetutilities` passes its
+  arguments to `engine(inputfile, overrides=...)` (#258).
+- `engine("input.yml")` and `engine(cfg={...})` use the values they are given. Before, outside
+  pytest, both ran on the packaged defaults and took only `basename` from the input (#258).
+- `python -m assetutilities` without an input file prints how to use it (#258).
 - `create-module-agent --config FILE` reads the file. Before, every file was refused with a
   warning and its settings were ignored.
 - Removed `modules/pdf_utilities/fillable_pdf.py`. It needs a package that is not a

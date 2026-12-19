@@ -27,14 +27,20 @@ def engine(
     root_folder: Optional[str] = None,
     log_to_file: bool = True,
     embed: bool = False,
+    overrides: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Run an assetutilities workflow and return its final configuration.
+
+    The command line of the calling program is never read. ``__main__`` passes
+    its own arguments as ``inputfile`` and ``overrides``.
 
     - ``inputfile``: YAML input file. Read only when ``cfg`` is None.
     - ``cfg``: configuration in memory. Its ``basename`` (or ``meta.basename``)
       names the registered runner.
     - ``config_flag`` (default True): merge the packaged defaults and set up the
       result folders. False passes ``cfg`` to the runner as it is.
+    - ``overrides``: values that replace those of the input file or ``cfg``. Only
+      for the default path, so not with ``embed`` or ``config_flag=False``.
 
     Additive params (workspace-hub#3297); defaults are byte-identical to today's
     behavior:
@@ -48,13 +54,16 @@ def engine(
       ``cfg`` directly under ``root_folder`` (re-entrant, sandboxed, no-file
       logging) -- the embeddable run path #3282 consumes.
     """
-    cfg_argv_dict: dict[str, Any] = {}
+    if overrides and (embed or not config_flag):
+        raise ValueError("overrides need the default path: merge them into cfg instead")
     loaded_from_file = cfg is None
     if cfg is None:
-        inputfile, cfg_argv_dict = app_manager.validate_arguments_run_methods(inputfile)
+        if inputfile is None:
+            raise ValueError("engine() needs an input file or a configuration (cfg)")
+        app_manager.validate_arguments_run_methods(inputfile, argv=[])
         cfg = wwyaml.ymlInput(inputfile, updateYml=None)
-        if cfg is None:
-            raise ValueError(f"cfg is None: no configuration found in {inputfile}")
+        if not cfg:
+            raise ValueError(f"no configuration found in {inputfile}")
         cfg = AttributeDict(cfg)
 
     if "basename" in cfg:
@@ -84,8 +93,8 @@ def engine(
             cfg,
             library_name,
             basename,
-            cfg_argv_dict,
-            inputfile,
+            overrides or {},
+            inputfile if loaded_from_file else None,
             root_folder=root_folder,
         )
         cfg_base = fm.router(cfg_base)

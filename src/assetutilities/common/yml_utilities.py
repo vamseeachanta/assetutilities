@@ -32,6 +32,7 @@ from assetutilities.common.utilities import (
 from assetutilities.common.visualization.visualization_templates_matplotlib import (
     VisualizationTemplates,
 )
+from assetutilities.common.ymlInput import read_update_file
 from assetutilities.modules.yml_utilities.ruamel_yaml import RuamelYAML
 
 viz_templates = VisualizationTemplates()
@@ -288,7 +289,11 @@ class WorkingWithYAML:
         *,
         resolve_placeholders: bool = True,
     ) -> dict[str, Any]:
-        """Load and merge YAML; disable placeholder resolution for literal data."""
+        """Load and merge YAML; disable placeholder resolution for literal data.
+
+        An empty default file gives ``{}``. A missing or invalid update file
+        raises ``ValueError`` with its name.
+        """
         # is_file_valid_func returns (is_valid, path); the bare tuple is always truthy.
         file_is_valid, _ = is_file_valid_func(defaultYml)
         if not file_is_valid:
@@ -303,20 +308,11 @@ class WorkingWithYAML:
             except yaml.composer.ComposerError as e:
                 logger.error(f"YAML parsing error: {e}")
                 cfg = self.yml_read_stream(defaultYml)
+        if cfg is None:
+            cfg = {}
 
         if updateYml is not None:
-            #  Update values file
-            try:
-                with open(updateYml, encoding="utf-8") as ymlfile:
-                    cfgUpdateValues = yaml.safe_load(ymlfile)
-                cfg = update_deep(cfg, cfgUpdateValues)  # type: ignore[assignment]
-            except Exception as e:
-                # Surface the cause; this handler previously discarded it
-                # entirely (issue #80). Fallback behaviour is unchanged.
-                logger.info(
-                    "Update Input file could not be loaded successfully. Running program default values"
-                )
-                logger.info(f"Error is : {e}")
+            cfg = update_deep(cfg, read_update_file(updateYml))  # type: ignore[assignment]
 
         # Resolve against the final merged document, never an intermediate one.
         return self.process_placeholders(cfg) if resolve_placeholders else cfg

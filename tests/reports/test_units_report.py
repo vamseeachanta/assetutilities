@@ -429,6 +429,10 @@ def test_report_assets_use_explicit_text_encoding():
 
 JS_HARNESS = r"""
 const assert = require("node:assert/strict");
+// The download fallback revokes its object URL after a one-second timer. The
+// timer still runs, but it must not hold Node open for a second after the checks.
+const scheduleTimer = setTimeout;
+global.setTimeout = (...args) => scheduleTimer(...args).unref();
 const elements = {};
 let written = "";
 let closed = false;

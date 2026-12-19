@@ -6,7 +6,6 @@ import datetime
 from copy import deepcopy
 import os
 import pkgutil
-import sys
 from pathlib import Path
 # Standard library imports
 
@@ -178,49 +177,20 @@ class ConfigureApplicationInputs:
     def get_custom_file(
         self, run_dict: dict[str, Any] | None = None, inputfile: str | None = None
     ) -> None:
-        # Detect if running under pytest.
-        #
-        # The argv-based check only works in the main pytest process. Under
-        # pytest-xdist each test runs in a separate worker subprocess whose
-        # sys.argv is ['-c'] (execnet bootstrap), so the argv check returns
-        # False there and the engine would silently skip merging the per-test
-        # input YAML -- flipping file_management.flag and raising
-        # KeyError: 'input_directory' (issue #101). PYTEST_CURRENT_TEST is set
-        # by pytest in every test-executing process, including xdist workers,
-        # so it is the robust signal; "pytest" in sys.modules is an additional
-        # fallback. The original argv check is kept for backward compatibility.
-        is_pytest = (
-            "PYTEST_CURRENT_TEST" in os.environ
-            or "pytest" in sys.modules
-            or any("pytest" in arg or "_pytest" in arg for arg in sys.argv[0:2])
-        )
+        """Choose the values that update the packaged defaults.
 
-        try:
-            # During pytest, use the inputfile parameter if provided
-            if is_pytest and inputfile is not None:
-                self.customYaml: str | None = inputfile
-            # Otherwise, only use sys.argv[1] if NOT running under pytest
-            elif not is_pytest and len(sys.argv) > 1 and sys.argv[1] is not None:
-                self.customYaml = sys.argv[1]
-            else:
-                self.customYaml = None
-        except Exception as e:
-            logger.debug(f"Custom yaml could not be resolved from argv: {e}")
-            self.customYaml = None
-            if not is_pytest:
-                logger.info(
-                    "No update values file is provided. Running program default values "
-                    "from {}",
-                    Path(self.ApplicationInputFile).as_posix(),
-                )
-
-        # Only override customYaml if run_dict has CustomInputs
-        if run_dict is not None:
-            self.CustomInputs = run_dict.get("CustomInputs", None)
-            if self.CustomInputs is not None:
-                self.customYaml = None
-        else:
-            self.CustomInputs = None
+        In this order: ``CustomInputs`` text in ``run_dict``, then ``inputfile``.
+        Without both, ``generateYMLInput`` merges ``run_dict`` itself. The command
+        line is not read here: it can belong to another program (issue #258).
+        """
+        self.CustomInputs = (run_dict or {}).get("CustomInputs", None)
+        self.customYaml: str | None = None if self.CustomInputs is not None else inputfile
+        if self.customYaml is None and not run_dict:
+            logger.info(
+                "No update values file is provided. Running program default values "
+                "from {}",
+                Path(self.ApplicationInputFile).as_posix(),
+            )
 
     def generateYMLInput(
         self, run_dict: dict[str, Any] | None, cfg_argv_dict: dict[str, Any]
@@ -255,9 +225,6 @@ class ConfigureApplicationInputs:
                 "\\n", "\n"
             )
             default_yaml_file = run_dict["DefaultInputFile"]
-        else:
-            custom_file_data = ""
-            default_yaml_file = None
 
         if (self.customYaml is not None) or (self.CustomInputs is not None):
             if default_yaml_file is None:
@@ -276,14 +243,11 @@ class ConfigureApplicationInputs:
             logger.debug(
                 f"Update default app configuration with contents in file {self.customYaml} ... DONE"
             )
-            logger.debug(
-                "Update default app configuration with dictionary content in:  ... START"
-            )
-            logger.debug(f"\t{cfg_argv_dict}")
-            cfg = update_deep_dictionary(cfg, cfg_argv_dict)
-            logger.debug(
-                "Update default app configuration with dictionary content ... FINISH"
-            )
+        elif run_dict:
+            cfg = update_deep_dictionary(cfg, run_dict)
+
+        logger.debug("Update default app configuration with argument overrides: {}", cfg_argv_dict)
+        cfg = update_deep_dictionary(cfg, cfg_argv_dict)
 
         # Resolve after defaults, custom input and argument overrides are merged.
         return resolve_placeholders(cfg)
@@ -435,7 +399,7 @@ class ConfigureApplicationInputs:
         return cfg
 
     def validate_arguments_run_methods(
-        self, inputfile: str | None
+        self, inputfile: str | None, argv: list[str] | None = None
     ) -> tuple[str | None, dict[str, Any]]:
         """
         Validate inputs for following run methods:
@@ -444,12 +408,15 @@ class ConfigureApplicationInputs:
         - from python file (i.e. test_*.py)
         - from function call (i.e. engine(inputfile))
 
+        ``argv`` holds the arguments after the program name. Without ``argv`` and
+        ``inputfile`` the command line of the process is used, which is what the
+        ``python -m`` entry points of other packages need.
         """
         # Import the cli_parser here to use the hybrid parser
         from assetutilities.common.cli_parser import parse_hybrid_arguments
         
         # Use the new hybrid parser that handles both old and new formats
-        return parse_hybrid_arguments(inputfile)
+        return parse_hybrid_arguments(inputfile, argv)
 
     def save_cfg(self, cfg_base: dict[str, Any]) -> dict[str, Any]:
         output_dir = cfg_base["Analysis"]["analysis_root_folder"]
