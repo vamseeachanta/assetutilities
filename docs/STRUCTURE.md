@@ -195,7 +195,6 @@
 | src/assetutilities/devtools/ | Provides repository maintenance commands for modernizing dependencies, organizing directories and distributing commands. |  |  |
 | src/assetutilities/line_dynamics_report/ | Reproduces workbook formulas for line bending reports and layback summaries in Python. |  |  |
 | src/assetutilities/modules/ | Groups workflow implementations for tabular data, spreadsheets, PDF documents, YAML, Git and ZIP archives. |  |  |
-| src/assetutilities/tests/ | Contains package-side tests for engineering calculations such as pipeline, riser and wellhead fatigue analyses. |  |  |
 | src/assetutilities/units/ | Parses engineering quantities, applies unit policies and formats calculated values for output. |  |  |
 | src/assetutilities/workflow_api/ | Defines how workflows accept inputs, run, record results and publish artifacts. |  |  |
 | src/modules/ | Holds Agent OS extensions for specification creation, cross-repository integration and web resource processing. |  |  |

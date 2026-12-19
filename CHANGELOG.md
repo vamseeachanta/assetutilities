@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wheel. Before, every run in an installed package returned an error.
 - `common.update_deep.AttributeDict` and `common.data.AttributeDict` are now one class.
 - Removed `common.utilities.get_valid_file_name`, which did nothing and had no caller.
+- The package no longer contains `assetutilities.tests`. Its 434 calculation tests, which no
+  run collected, are now in `tests/modules/calculations`.
 
 ### Word files, reports, validation and command line
 
