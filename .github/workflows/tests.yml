@@ -135,7 +135,10 @@ jobs:
           tests/devtools/test_test_target_explain.py
           tests/ci/test_select_test_targets.py
 
+      # Source Hygiene checks the PR head and each main push. Here we
+      # also check the merge tree, which can differ from the head.
       - name: Run source hygiene gate
+        if: github.event_name != 'push'
         run: bash scripts/hygiene/check-source-hygiene.sh
 
       - name: Run repo-structure contract gate

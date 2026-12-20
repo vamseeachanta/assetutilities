@@ -1,17 +1,11 @@
 name: Build API Docs
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'docs/api/**'
-      - 'mkdocs.yml'
-      - 'scripts/build_gallery.py'
+  # Pages builds the same documentation and gallery on main.
   pull_request:
     paths:
       - 'src/**'
-      - 'docs/api/**'
+      - 'docs/**'
       - 'mkdocs.yml'
       - 'scripts/build_gallery.py'
   workflow_dispatch:
