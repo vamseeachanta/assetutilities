@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from assetutilities.calculations import _checks
+
 
 @dataclass(frozen=True)
 class LaybackSummaryInputs:
@@ -43,6 +45,13 @@ def calculate_layback_summary(inputs: LaybackSummaryInputs) -> LaybackSummary:
     an entirely blank range returns zero; concatenating a blank adds no text.
     The workbook contains no polynomial equation to evaluate.
     """
+    for name, series in vars(inputs).items():
+        check = (_checks.require_non_negative if name.endswith("_radius_m")
+                 else _checks.require_finite)
+        for i, value in enumerate(series):
+            if value is not None:
+                check(f"{name}[{i}]", value)
+
     def extreme(values: Tuple[Optional[float], ...], minimum: bool = False) -> float:
         numbers = tuple(value for value in values if value is not None)
         return (min(numbers) if minimum else max(numbers)) if numbers else 0.0

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from assetutilities.constants._numeric import check_magnitude
 from assetutilities.units.registry import get_registry
 
 SpeedUnitMapping: dict[str, str] = {
@@ -71,6 +72,12 @@ def _convert(
             f"Known units: {sorted(mapping.keys())}"
         )
 
+    minimum = None
+    if mapping is SpeedUnitMapping:
+        minimum = 0
+    elif mapping is TempUnitMapping:
+        minimum = {"celsius": -273.15, "fahrenheit": -459.67, "kelvin": 0}[from_unit_str]
+    check_magnitude("value", value, minimum)
     ureg = get_registry()
     quantity = ureg.Quantity(value, from_pint)
     converted = quantity.to(to_pint)
@@ -87,7 +94,7 @@ def convert_speed(
     Parameters
     ----------
     value:
-        The numeric speed value, or ``None``.
+        The finite, non-negative speed, or ``None``.
     from_unit_str:
         Source unit key (e.g. ``"knots"``, ``"m/s"``).
     to_unit_str:
@@ -133,7 +140,7 @@ def convert_temperature(
     Parameters
     ----------
     value:
-        The numeric temperature value, or ``None``.
+        A finite temperature at or above absolute zero, or ``None``.
     from_unit_str:
         Source unit key (e.g. ``"fahrenheit"``, ``"celsius"``).
     to_unit_str:

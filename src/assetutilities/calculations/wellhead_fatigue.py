@@ -45,10 +45,9 @@ def sn_cycles_to_failure(
     Raises:
         ValueError: If delta_sigma is not positive, or A or m is not positive.
     """
-    if delta_sigma <= 0.0:
-        raise ValueError(
-            f"delta_sigma must be positive, got {delta_sigma}"
-        )
+    _checks.require_positive("delta_sigma", delta_sigma)
+    _checks.require_positive("A", A)
+    _checks.require_positive("m", m)
     return _sn_curve.sn_cycles_to_failure(delta_sigma, _sn_curve.SNCurve(A, m))
 
 
@@ -153,6 +152,8 @@ def sweeney_effective_stress(
     Returns:
         Effective (von Mises equivalent) stress in psi.
     """
+    _checks.require_finite("sigma_hoop", sigma_hoop)
+    _checks.require_finite("sigma_axial", sigma_axial)
     val = sigma_hoop**2 - sigma_hoop * sigma_axial + sigma_axial**2
     return math.sqrt(val)
 
@@ -184,9 +185,12 @@ def viv_wellhead_fatigue_damage(
 
     Raises:
         ValueError: If viv_frequency_hz or exposure_years is negative, NaN,
-            infinite or missing (issue #320), or, when cycles are applied,
-            the stress range, A or m is not positive and finite.
+            infinite or missing (issue #320), or the stress range, A or m is
+            not positive and finite, even for zero exposure.
     """
+    _checks.require_positive("viv_stress_range_psi", viv_stress_range_psi)
+    _checks.require_positive("A", A)
+    _checks.require_positive("m", m)
     _checks.require_non_negative("viv_frequency_hz", viv_frequency_hz)
     _checks.require_non_negative("exposure_years", exposure_years)
     n_applied = viv_frequency_hz * exposure_years * _SECONDS_PER_YEAR
@@ -215,6 +219,9 @@ def denison_conductor_tensioner_load(
     Returns:
         Tensioner design load in kips.
     """
+    _checks.require_non_negative("pretension_kips", pretension_kips)
+    _checks.require_non_negative("viv_amplification", viv_amplification)
+    _checks.require_non_negative("hydrodynamic_load_kips", hydrodynamic_load_kips)
     return pretension_kips + viv_amplification * hydrodynamic_load_kips
 
 

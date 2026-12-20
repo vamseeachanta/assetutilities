@@ -50,12 +50,9 @@ def keulegan_carpenter_number(
     Raises:
         ValueError: If diameter or period are non-positive, or u_m is negative.
     """
-    if diameter <= 0.0:
-        raise ValueError(f"diameter must be positive; got {diameter}")
-    if period <= 0.0:
-        raise ValueError(f"period must be positive; got {period}")
-    if u_m < 0.0:
-        raise ValueError(f"u_m must be non-negative; got {u_m}")
+    _checks.require_positive("diameter", diameter)
+    _checks.require_positive("period", period)
+    _checks.require_non_negative("u_m", u_m)
     return float(u_m * period / diameter)
 
 
@@ -125,6 +122,8 @@ def fatigue_damage_tdz(
             A negative, NaN, infinite or missing cycle count raises
             ValueError naming it (issue #320).
     """
+    _checks.require_positive("a_param", a_param)
+    _checks.require_positive("m_param", m_param)
     if not (len(stress_ranges) == len(cycle_counts) == len(kc_numbers)):
         raise ValueError(
             "stress_ranges, cycle_counts, and kc_numbers must have the same length; "
@@ -133,7 +132,9 @@ def fatigue_damage_tdz(
     for i, n_i in enumerate(cycle_counts):
         _checks.require_non_negative(f"cycle_counts[{i}]", n_i)
     damage = 0.0
-    for sigma, n_i, kc in zip(stress_ranges, cycle_counts, kc_numbers):
+    for i, (sigma, n_i, kc) in enumerate(zip(stress_ranges, cycle_counts, kc_numbers)):
+        _checks.require_positive(f"stress_ranges[{i}]", sigma)
+        _checks.require_non_negative(f"kc_numbers[{i}]", kc)
         soil_factor = soil_interaction_fatigue_factor(kc)
         n_f = sn_cycles_to_failure(sigma, SNCurve(a_param, m_param))
         damage += n_i / n_f * soil_factor
@@ -169,10 +170,9 @@ def scr_sn_fatigue_life(
     curve of :mod:`assetutilities.calculations.sn_curve` with the stress range
     taken as twice the amplitude.
     """
-    if sigma_a <= 0.0:
-        raise ValueError(f"sigma_a must be positive; got {sigma_a}")
-    if a_param <= 0.0:
-        raise ValueError(f"a_param must be positive; got {a_param}")
+    _checks.require_positive("sigma_a", sigma_a)
+    _checks.require_positive("a_param", a_param)
+    _checks.require_positive("m_param", m_param)
     delta_sigma = 2.0 * sigma_a
     return sn_cycles_to_failure(delta_sigma, SNCurve(a_param, m_param))
 
@@ -197,8 +197,7 @@ def allen_viv_amplitude_ratio(vr: float) -> float:
     Raises:
         ValueError: If vr is negative.
     """
-    if vr < 0.0:
-        raise ValueError(f"vr must be non-negative; got {vr}")
+    _checks.require_non_negative("vr", vr)
     if vr < 4.0:
         return 0.0
     if vr <= 8.0:
@@ -227,8 +226,7 @@ def brooks_viv_screening(vr: float) -> Tuple[bool, float]:
     Raises:
         ValueError: If vr is negative.
     """
-    if vr < 0.0:
-        raise ValueError(f"vr must be non-negative; got {vr}")
+    _checks.require_non_negative("vr", vr)
     if vr > _VR_ONSET:
         return True, float(_BROOKS_LOCK_IN_A_OVER_D)
     return False, 0.0

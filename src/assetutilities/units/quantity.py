@@ -13,7 +13,19 @@ import numpy as np
 
 import pint
 
+from assetutilities.constants._numeric import check_magnitude
 from assetutilities.units.registry import get_registry
+
+
+def _check_quantity(name: str, quantity: pint.Quantity) -> None:
+    """Validate in the supplied unit so errors identify the actual input."""
+    minimum = None
+    if quantity.dimensionality == {"[temperature]": 1} and not any(
+        unit.startswith("delta_") for unit in quantity.units._units
+    ):
+        zero = quantity._REGISTRY.Quantity(0, "kelvin")
+        minimum = zero.to(quantity.units).magnitude
+    check_magnitude(name, quantity.magnitude, minimum)
 
 
 @dataclass
@@ -67,6 +79,7 @@ class TrackedQuantity:
     ) -> None:
         ureg = registry or get_registry()
         self._quantity = ureg.Quantity(value, unit)
+        _check_quantity("value", self._quantity)
         self._provenance: list[ProvenanceEntry] = [
             ProvenanceEntry(
                 timestamp=datetime.now(timezone.utc),
@@ -141,6 +154,7 @@ class TrackedQuantity:
 
     def to(self, unit: str) -> TrackedQuantity:
         """Convert to a different unit and record the conversion."""
+        _check_quantity("value", self._quantity)
         from_unit = str(self._quantity.units)
         converted = self._quantity.to(unit)
 
@@ -197,9 +211,15 @@ class TrackedQuantity:
             return list(other._provenance)
         return []
 
-    def _other_qty(self, other: Any) -> Any:
+    def _other_qty(self, other: Any, name: str = "other") -> Any:
+        # The exposed array can be edited after construction.
+        _check_quantity("value", self._quantity)
         if isinstance(other, TrackedQuantity):
-            return other._quantity
+            other = other._quantity
+        if isinstance(other, pint.Quantity):
+            _check_quantity(name, other)
+        elif self._is_operand(other):
+            check_magnitude(name, other)
         return other
 
     @staticmethod
@@ -231,7 +251,8 @@ class TrackedQuantity:
     ) -> TrackedQuantity:
         """Execute an arithmetic operation with engineering-friendly error handling."""
         try:
-            result_qty = op_func(self._quantity, self._other_qty(other))
+            name = "exponent" if operation == "power" else "other"
+            result_qty = op_func(self._quantity, self._other_qty(other, name))
         except pint.errors.DimensionalityError as e:
             raise self._mismatch(other, operation, e) from e
         return self._from_pint(
@@ -243,7 +264,7 @@ class TrackedQuantity:
         if not self._is_operand(other):
             return NotImplemented
         try:
-            result_qty = op_func(other, self._quantity)
+            result_qty = op_func(self._other_qty(other), self._quantity)
         except pint.errors.DimensionalityError as e:
             raise self._mismatch(other, operation, e, reflected=True) from e
         return self._from_pint(result_qty, operation, self._provenance, [])
@@ -290,9 +311,11 @@ class TrackedQuantity:
         return self._arithmetic_op(exponent, "power", operator.pow)
 
     def __neg__(self) -> TrackedQuantity:
+        _check_quantity("value", self._quantity)
         return self._from_pint(-self._quantity, "negate", self._provenance, [])
 
     def __abs__(self) -> TrackedQuantity:
+        _check_quantity("value", self._quantity)
         return self._from_pint(abs(self._quantity), "absolute", self._provenance, [])
 
     # --- Comparison ---
@@ -315,8 +338,9 @@ class TrackedQuantity:
     def _order_op(self, other: Any, op_func: Any) -> Any:
         if not self._is_operand(other):
             return NotImplemented
+        operand = self._other_qty(other)
         try:
-            return op_func(self._quantity, self._other_qty(other))
+            return op_func(self._quantity, operand)
         except pint.errors.DimensionalityError as e:
             raise self._mismatch(other, "compare", e) from e
         except ValueError as e:

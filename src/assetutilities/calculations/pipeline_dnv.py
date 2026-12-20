@@ -182,6 +182,9 @@ def local_buckling_combined_loading(
     N·m, Pa, m * m * Pa = N) in a simplified interaction; not the
     DNV-OS-F101 (2013) combined loading equation (issue #192).
     """
+    _checks.require_finite("M", M)
+    _checks.require_finite("S", S)
+    _checks.require_finite("delta_p", delta_p)
     _require_positive(D=D, t=t, f_y=f_y, gamma_m=gamma_m, gamma_SC=gamma_SC)
     # Characteristic resistances divided by safety factors
     M_c = (math.pi / 4.0) * D**2 * t * f_y / (gamma_m * gamma_SC)
@@ -215,6 +218,9 @@ def von_mises_equivalent_stress(
     Reference: derived here, the von Mises (maximum distortion energy)
     criterion for plane stress with the radial stress taken as zero.
     """
+    _checks.require_finite("sigma_l", sigma_l)
+    _checks.require_finite("sigma_h", sigma_h)
+    _checks.require_finite("tau", tau)
     return math.sqrt(sigma_l**2 - sigma_l * sigma_h + sigma_h**2 + 3.0 * tau**2)
 
 

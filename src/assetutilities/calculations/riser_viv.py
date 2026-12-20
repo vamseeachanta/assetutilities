@@ -65,9 +65,9 @@ _ST_DEFAULT = 0.2
 
 
 def _require_non_negative(name: str, value: float) -> None:
-    """Raise ValueError naming the argument when it is negative or NaN."""
-    if not value >= 0.0:
-        raise ValueError(f"{name} must be zero or positive, got {value}")
+    """Raise ValueError naming the argument when it is negative or non-finite."""
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"{name} must be zero or positive and finite, got {value}")
 
 
 def _is_positive_finite(value: object) -> bool:
@@ -203,13 +203,13 @@ def strouhal_frequency(U: float, D: float, St: float = _ST_DEFAULT) -> float:
         Vortex shedding frequency f_s [Hz].
 
     Raises:
-        ValueError: If D <= 0, or U or St is negative.
+        ValueError: If D <= 0, U or St is negative, or any input is non-finite.
 
     Reference: the Strouhal relation f_s = St * U / D ((m/s) / m = Hz); the
     module header cites Strouhal (1878) and Bearman (1984) for it.
     """
-    if D <= 0.0:
-        raise ValueError(f"Diameter must be positive, got {D}")
+    if not _is_positive_finite(D):
+        raise ValueError(f"D: Diameter must be positive and finite, got {D!r}")
     _require_non_negative("U", U)
     _require_non_negative("St", St)
     return St * U / D
@@ -236,12 +236,12 @@ def reduced_velocity(U: float, f_n: float, D: float) -> float:
         Reduced velocity Vr (dimensionless).
 
     Raises:
-        ValueError: If f_n <= 0, D <= 0 or U is negative.
+        ValueError: If f_n <= 0, D <= 0, U is negative, or any input is non-finite.
     """
-    if f_n <= 0.0:
-        raise ValueError(f"Natural frequency must be positive, got {f_n}")
-    if D <= 0.0:
-        raise ValueError(f"Diameter must be positive, got {D}")
+    if not _is_positive_finite(f_n):
+        raise ValueError(f"f_n: Natural frequency must be positive and finite, got {f_n!r}")
+    if not _is_positive_finite(D):
+        raise ValueError(f"D: Diameter must be positive and finite, got {D!r}")
     _require_non_negative("U", U)
     return U / (f_n * D)
 
@@ -298,7 +298,7 @@ def viv_amplitude_response(Vr: float, Ks: float) -> float:
         Non-dimensional cross-flow amplitude A/D (>= 0).
 
     Raises:
-        ValueError: If Ks is negative, also outside the lock-in range.
+        ValueError: If Ks is negative or non-finite, even outside lock-in.
     """
     _require_non_negative("Ks", Ks)
     if not viv_lock_in(Vr):
@@ -336,9 +336,9 @@ def sn_d_curve_cycles(stress_range_MPa: float, environment: str) -> float:
             or the stress range is not positive.
     """
     curve = dnv_rp_c203_2011_d_curve(environment)
-    if not stress_range_MPa > 0.0:
+    if not _is_positive_finite(stress_range_MPa):
         raise ValueError(
-            f"stress_range_MPa must be positive, got {stress_range_MPa!r}"
+            f"stress_range_MPa must be positive and finite, got {stress_range_MPa!r}"
         )
     return sn_cycles_to_failure(stress_range_MPa, curve)
 
@@ -381,7 +381,7 @@ def viv_fatigue_damage(
 
     Raises:
         ValueError: If lengths of stress_ranges and cycle_counts differ, a
-            stress range or cycle count is negative or NaN, or the environment
+            stress range or cycle count is negative or non-finite, or the environment
             is not one of the three names above.
     """
     if environment != _LEGACY_SINGLE_SLOPE and environment not in _SN_D_CURVES:
@@ -438,14 +438,21 @@ def effective_tension(
 
     Args:
         T_wall: Wall tension (true wall tension) [N].
-        pi: Internal fluid pressure [Pa].
-        pe: External hydrostatic pressure [Pa].
+        pi: Non-negative internal fluid pressure [Pa].
+        pe: Non-negative external hydrostatic pressure [Pa].
         D: Outer diameter [m].
         t: Wall thickness [m].
 
     Returns:
         Effective tension T_eff [N].
     """
+    _checks.require_positive("D", D)
+    _checks.require_positive("t", t)
+    _checks.require_non_negative("pi", pi)
+    _checks.require_non_negative("pe", pe)
+    _checks.require_finite("T_wall", T_wall)
+    if t >= D / 2:
+        raise ValueError(f"t must be less than D/2 ({D / 2}), got {t!r}")
     r_i = D / 2.0 - t
     A_i = math.pi * r_i**2
     A_e = math.pi * (D / 2.0) ** 2
