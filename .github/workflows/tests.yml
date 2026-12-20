@@ -159,11 +159,14 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             # HEAD is the local merge built above: parent 1 is the base tip.
-            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
+            git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
+          elif [[ "$EVENT_NAME" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git diff --no-renames --name-only "$BEFORE" HEAD > "$RUNNER_TEMP/changed-files.txt"
           else
             echo pyproject.toml > "$RUNNER_TEMP/changed-files.txt"  # core path -> whole tree
           fi
