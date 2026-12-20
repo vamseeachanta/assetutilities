@@ -130,12 +130,12 @@ def _in_range(key: str, value: float) -> None:
     spec = INPUT_SCHEMA["properties"][key]
     low, high = spec.get("minimum"), spec.get("maximum")
     if low is not None and value < low:
-        raise ToolInputError(key, f"must be at least {low:g}, got {value:g}")
+        raise ToolInputError(key, f"must be at least {low:g}, got {value!r}")
     if high is not None and value > high:
-        raise ToolInputError(key, f"must be at most {high:g}, got {value:g}")
+        raise ToolInputError(key, f"must be at most {high:g}, got {value!r}")
     if "exclusiveMinimum" in spec and value <= spec["exclusiveMinimum"]:
         raise ToolInputError(
-            key, f"must be greater than {spec['exclusiveMinimum']:g}, got {value:g}"
+            key, f"must be greater than {spec['exclusiveMinimum']:g}, got {value!r}"
         )
 
 

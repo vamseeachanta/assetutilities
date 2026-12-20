@@ -1,5 +1,7 @@
 """Shared math helpers — interpolation, numerical integration, and pipe geometry."""
 import math
+import warnings
+from bisect import bisect_left
 from typing import List
 
 from assetutilities.calculations import _checks
@@ -11,6 +13,17 @@ def _check_samples(xs: List[float], ys: List[float]) -> None:
             _checks.require_finite(f"{name}[{i}]", value)
 
 
+def _check_interval(x: float, x0: float, x1: float, allow_extrapolation: bool = False) -> None:
+    if x0 == x1:
+        raise ValueError("x0 and x1 must be distinct")
+    lo, hi = min(x0, x1), max(x0, x1)
+    if not lo <= x <= hi:
+        message = f"x={x} is outside the interval [{lo}, {hi}]"
+        if not allow_extrapolation:
+            raise ValueError(message)
+        warnings.warn(message + ", extrapolating", stacklevel=3)
+
+
 def linear_interp(
     x: float,
     x0: float,
@@ -19,16 +32,27 @@ def linear_interp(
     y1: float,
     allow_extrapolation: bool = False,
 ) -> float:
-    """Linear interpolation between two points."""
+    """Interpolate between distinct points in either order.
+
+    Outside the closed interval raise ValueError, or warn if the caller
+    expressly requests extrapolation.
+    """
     for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1)):
         _checks.require_finite(name, value)
-    if not allow_extrapolation:
-        lo, hi = min(x0, x1), max(x0, x1)
-        if x < lo - 1e-12 or x > hi + 1e-12:
-            raise ValueError(
-                f"x={x} is outside the interval [{lo}, {hi}]"
-            )
+    _check_interval(x, x0, x1, allow_extrapolation)
+    if x == x0:
+        return y0
+    if x == x1:
+        return y1
+    # Start from the nearer point to avoid cancelling the endpoint value.
+    if abs(x - x1) < abs(x - x0):
+        x0, y0, x1, y1 = x1, y1, x0, y0
+    if not math.isfinite(x1 - x0):
+        # Opposite large endpoints can overflow their difference.
+        x, x0, x1 = x / 2, x0 / 2, x1 / 2
     t = (x - x0) / (x1 - x0)
+    if y0 < 0 < y1 or y1 < 0 < y0:
+        return (1 - t) * y0 + t * y1
     return y0 + t * (y1 - y0)
 
 
@@ -37,7 +61,7 @@ def table_interp_1d(
 ) -> float:
     """Piecewise-linear interpolation over a sorted table.
 
-    Outside the table the first or last value is returned. NaN gives NaN.
+    Refuse repeated abscissas and out-of-range queries. NaN gives NaN.
     """
     _check_samples(xs, ys)
     if len(xs) != len(ys):
@@ -45,50 +69,59 @@ def table_interp_1d(
     if len(xs) < 2:
         raise ValueError("Need at least two points")
     for i in range(len(xs) - 1):
-        if xs[i + 1] < xs[i]:
-            raise ValueError("xs must be sorted in ascending order")
+        if xs[i + 1] <= xs[i]:
+            raise ValueError("xs must be sorted in strictly ascending order")
 
     # NaN fails every comparison below and would come out as the last value.
     if math.isnan(x):
         return math.nan
     _checks.require_finite("x", x)
 
-    # Clamp to table bounds
-    if x <= xs[0]:
-        return ys[0]
-    if x >= xs[-1]:
-        return ys[-1]
-
-    # Find bracketing interval
-    for i in range(len(xs) - 1):
-        if xs[i] <= x <= xs[i + 1]:
-            return linear_interp(x, xs[i], ys[i], xs[i + 1], ys[i + 1])
-
-    return ys[-1]  # pragma: no cover
+    _check_interval(x, xs[0], xs[-1])
+    i = bisect_left(xs, x)
+    if xs[i] == x:
+        return ys[i]
+    return linear_interp(x, xs[i - 1], ys[i - 1], xs[i], ys[i])
 
 
 def log_linear_interp(
     x: float, x0: float, y0: float, x1: float, y1: float
 ) -> float:
-    """Log-log interpolation (linear in log-log space)."""
+    """Log-log interpolation on the closed interval between positive endpoints."""
     for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1)):
         _checks.require_positive(name, value)
-    log_x = math.log10(x)
-    log_x0 = math.log10(x0)
-    log_x1 = math.log10(x1)
-    log_y0 = math.log10(y0)
-    log_y1 = math.log10(y1)
-    log_y = linear_interp(log_x, log_x0, log_y0, log_x1, log_y1, allow_extrapolation=True)
-    return 10.0 ** log_y
+    # Compare in the original units. Adjacent floats can have equal logs.
+    _check_interval(x, x0, x1)
+    if x == x0:
+        return y0
+    if x == x1:
+        return y1
+
+    def log_ratio(a, b):
+        if abs(a - b) < b / 2:
+            return math.log1p((a - b) / b)
+        return math.log(a) - math.log(b)
+
+    t = log_ratio(x, x0) / log_ratio(x1, x0)
+    y = math.exp(math.log(y0) + t * log_ratio(y1, y0))
+    return max(min(y0, y1), min(y, max(y0, y1)))
+
+
+def _check_integration_order(xs: List[float]) -> None:
+    increasing = xs[0] < xs[-1]
+    for left, right in zip(xs, xs[1:]):
+        if left == right or (left < right) != increasing:
+            raise ValueError("xs must be strictly increasing or strictly decreasing")
 
 
 def trapezoidal(xs: List[float], ys: List[float]) -> float:
-    """Composite trapezoidal rule for numerical integration."""
+    """Signed trapezoidal integral on a strictly increasing or decreasing grid."""
     _check_samples(xs, ys)
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     if len(xs) < 2:
         raise ValueError("Need at least two points")
+    _check_integration_order(xs)
     total = 0.0
     for i in range(len(xs) - 1):
         dx = xs[i + 1] - xs[i]
@@ -97,7 +130,7 @@ def trapezoidal(xs: List[float], ys: List[float]) -> float:
 
 
 def simpsons(xs: List[float], ys: List[float]) -> float:
-    """Composite Simpson's 1/3 rule for numerical integration.
+    """Signed Simpson's 1/3 integral on a strictly increasing or decreasing grid.
 
     The two intervals of each pair must have the same width; the rule is wrong
     otherwise, so uneven spacing raises ``ValueError``.
@@ -108,6 +141,7 @@ def simpsons(xs: List[float], ys: List[float]) -> float:
     n = len(xs)
     if n < 3 or n % 2 == 0:
         raise ValueError("Need an odd number of points (even number of intervals)")
+    _check_integration_order(xs)
     total = 0.0
     for i in range(0, n - 2, 2):
         h = (xs[i + 2] - xs[i]) / 2.0

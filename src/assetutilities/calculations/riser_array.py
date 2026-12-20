@@ -4,6 +4,7 @@
 import math
 
 from assetutilities.calculations import _checks
+from assetutilities.calculations._precision import decimal_fraction
 
 
 def equivalent_diameter(n: int, diameter: float) -> float:
@@ -119,5 +120,7 @@ def check_minimum_spacing(
     _checks.require_positive("diameter", diameter)
     _checks.require_positive("centre_to_centre", centre_to_centre)
     _checks.require_positive("min_multiplier", min_multiplier)
-    minimum_spacing = min_multiplier * diameter
-    return centre_to_centre > minimum_spacing
+    # Preserve decimal equality (e.g. 3 * 0.3 = 0.9) without a tolerance
+    # that would also discard a genuinely larger spacing.
+    minimum_spacing = decimal_fraction(min_multiplier) * decimal_fraction(diameter)
+    return decimal_fraction(centre_to_centre) > minimum_spacing

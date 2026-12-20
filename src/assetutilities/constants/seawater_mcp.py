@@ -115,9 +115,9 @@ def _validate(payload: Any) -> dict[str, float]:
         value = _number(payload, key)
         spec = INPUT_SCHEMA["properties"][key]
         if value < spec["minimum"]:
-            raise ToolInputError(key, f"must be at least {spec['minimum']:g}, got {value:g}")
+            raise ToolInputError(key, f"must be at least {spec['minimum']:g}, got {value!r}")
         if value > spec["maximum"]:
-            raise ToolInputError(key, f"must be at most {spec['maximum']:g}, got {value:g}")
+            raise ToolInputError(key, f"must be at most {spec['maximum']:g}, got {value!r}")
         inputs[key] = value
     return inputs
 

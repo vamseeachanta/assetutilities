@@ -202,6 +202,12 @@ def burst_pressure_rating(pipe: CasingPipeProperties) -> float:
 # API 5C3 elastic collapse equation constant [psi].
 _ELASTIC_COLLAPSE_CONST = 46.95e6
 
+# Verified range of the empirical fit in the catalogue comparisons (#276).
+# Beyond this span the boundaries can cross and strength can reduce capacity.
+MIN_YIELD_PSI = 40_000.0
+MAX_YIELD_PSI = 125_000.0
+MAX_TEMPERATURE_F = 400.0
+
 COLLAPSE_REGIMES = ("yield", "plastic", "transitional", "elastic")
 
 
@@ -224,7 +230,7 @@ def collapse_factors(yield_strength_psi: float) -> CollapseFactors:
     """Return the API 5C3 collapse factors A, B, C, F, G and regime boundaries.
 
     Args:
-        yield_strength_psi: Specified minimum yield strength Yp, psi.
+        yield_strength_psi: Specified minimum yield strength, 40,000–125,000 psi.
 
     Returns:
         CollapseFactors; ``c_psi`` is in psi, the other factors are
@@ -233,6 +239,11 @@ def collapse_factors(yield_strength_psi: float) -> CollapseFactors:
     yp = float(yield_strength_psi)
     if not math.isfinite(yp) or yp <= 0.0:
         raise ValueError(f"yield_strength_psi must be a positive finite number, got {yp!r}")
+    if not MIN_YIELD_PSI <= yp <= MAX_YIELD_PSI:
+        raise ValueError(
+            f"yield_strength_psi outside the verified collapse range "
+            f"[{MIN_YIELD_PSI}, {MAX_YIELD_PSI}], got {yp!r}"
+        )
     a = 2.8762 + 0.10679e-5 * yp + 0.21301e-10 * yp**2 - 0.53132e-16 * yp**3
     b = 0.026233 + 0.50609e-6 * yp
     c = -465.93 + 0.030867 * yp - 0.10483e-7 * yp**2 + 0.36989e-13 * yp**3
@@ -398,7 +409,7 @@ def temperature_derating_factor(temperature_f: float) -> float:
       - 200 °F → 1.000
       - 300 °F → 0.970
       - 400 °F → 0.940
-    Values are linearly interpolated / extrapolated.
+    Interpolate up to 400 °F. Higher temperatures are outside this model.
 
     Args:
         temperature_f: Service temperature in degrees Fahrenheit.
@@ -408,13 +419,17 @@ def temperature_derating_factor(temperature_f: float) -> float:
     """
     if not math.isfinite(temperature_f) or temperature_f < -459.67:
         raise ValueError(f"temperature_f must be finite and at least -459.67 °F, got {temperature_f!r}")
+    if temperature_f > MAX_TEMPERATURE_F:
+        raise ValueError(
+            f"temperature_f outside derating range, maximum {MAX_TEMPERATURE_F} °F, "
+            f"got {temperature_f!r}"
+        )
     if temperature_f <= 200.0:
         return 1.0
     # Linear reduction: 1% per 33.3 °F above 200 °F (approximately)
     reduction_rate = 0.03 / 100.0  # 3 % per 100 °F
     excess = temperature_f - 200.0
-    factor = 1.0 - reduction_rate * excess
-    return max(factor, 0.01)  # prevent nonsensical zero/negative values
+    return 1.0 - reduction_rate * excess
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +441,8 @@ def rate_casing_pipe(
     temperature_f: float = 70.0,
 ) -> CasingPipeRatings:
     """
-    Compute all strength ratings for a casing/tubing pipe at a given temperature.
+    Compute casing ratings for yield strengths of 40,000–125,000 psi
+    and temperatures from absolute zero through 400 °F.
 
     Applies the API 5C3 / ISO TR 10400 temperature derating factor to both
     the burst and tensile ratings.  Collapse pressure is returned at ambient

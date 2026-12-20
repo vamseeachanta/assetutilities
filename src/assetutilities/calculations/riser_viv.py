@@ -18,6 +18,7 @@ import numbers
 from typing import Sequence
 
 from assetutilities.calculations import _checks
+from assetutilities.calculations._precision import at_limit, damage_sum, decimal_fraction
 from assetutilities.calculations.sn_curve import (
     DNV_RP_C203_2011_D_LOG10,
     SNCurve,
@@ -243,7 +244,10 @@ def reduced_velocity(U: float, f_n: float, D: float) -> float:
     if not _is_positive_finite(D):
         raise ValueError(f"D: Diameter must be positive and finite, got {D!r}")
     _require_non_negative("U", U)
-    return U / (f_n * D)
+    # Evaluate the decimal inputs before converting the ratio to a float.
+    # At U=0.04 and f_n=D=0.1 a binary product would miss lock-in.
+    ratio = decimal_fraction(U) / (decimal_fraction(f_n) * decimal_fraction(D))
+    return at_limit(ratio, _VR_LOCK_IN_LOW, _VR_LOCK_IN_HIGH)
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +333,9 @@ def sn_d_curve_cycles(stress_range_MPa: float, environment: str) -> float:
 
     Returns:
         Cycles to failure N. The first segment (m1 = 3) applies while
-        N <= knee_cycles; beyond the knee the second segment (m2 = 5) applies.
+        N <= knee_cycles, capped at the shorter life at the switch to
+        prevent a jump from rounded intercepts. Beyond the knee the second
+        segment (m2 = 5) applies. See :func:`sn_cycles_to_failure`.
 
     Raises:
         ValueError: If ``environment`` is not one of the two tabulated rows,
@@ -396,7 +402,7 @@ def viv_fatigue_damage(
             f"cycle_counts length ({len(cycle_counts)})"
         )
 
-    total_damage = 0.0
+    fractions = []
     for i, (sigma_Pa, n_i) in enumerate(zip(stress_ranges, cycle_counts)):
         _require_non_negative(f"stress_ranges[{i}]", sigma_Pa)
         _require_non_negative(f"cycle_counts[{i}]", n_i)
@@ -407,9 +413,9 @@ def viv_fatigue_damage(
             N_i = sn_cycles_to_failure(sigma_MPa, _LEGACY_CURVE)
         else:
             N_i = sn_d_curve_cycles(sigma_MPa, environment)
-        total_damage += n_i / N_i
+        fractions.append(n_i / N_i)
 
-    return float(total_damage)
+    return damage_sum(fractions)
 
 
 # ---------------------------------------------------------------------------

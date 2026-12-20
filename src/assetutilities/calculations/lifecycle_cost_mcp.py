@@ -130,11 +130,11 @@ def _is_number(value: Any) -> bool:
 
 def _range_error(field: str, value: float, spec: dict) -> str | None:
     if "minimum" in spec and value < spec["minimum"]:
-        return f"must be at least {spec['minimum']:g}, got {value:g}"
+        return f"must be at least {spec['minimum']:g}, got {value!r}"
     if "maximum" in spec and value > spec["maximum"]:
-        return f"must be at most {spec['maximum']:g}, got {value:g}"
+        return f"must be at most {spec['maximum']:g}, got {value!r}"
     if "exclusiveMinimum" in spec and value <= spec["exclusiveMinimum"]:
-        return f"must be greater than {spec['exclusiveMinimum']:g}, got {value:g}"
+        return f"must be greater than {spec['exclusiveMinimum']:g}, got {value!r}"
     return None
 
 

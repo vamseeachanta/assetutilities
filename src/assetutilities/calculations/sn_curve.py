@@ -11,10 +11,15 @@ S is the stress range and a1, a2 are the intercepts in the stress unit of S
 raised to the slope (for DNV-RP-C203, MPa**m cycles). A one-slope curve has no
 knee and uses a1 and m1 at every cycle count.
 
-The segment switch is made on the cycle count from the first segment, as in
+The nominal switch uses the cycle count from the first segment, as in
 DNV-RP-C203: the knee is at 1e7 cycles in air (Table 2-1) and at 1e6 cycles in
 seawater with cathodic protection (Table 2-2). The thickness correction and the
 low-cycle cap at the B1 curve below 1e5 cycles are not applied.
+
+The tabulated log intercepts have finite precision. At the nominal switch
+the two equations can give different lives. This implementation uses a
+conservative envelope at the join (see sn_cycles_to_failure). This numerical
+safeguard is separate from the reference equations.
 
 The D-curve rows below agree with digitalmodel ``fatigue/c203_sn_tables.py``
 (class D of ``BILINEAR``, verified there against the 2011 edition).
@@ -115,8 +120,11 @@ def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
 
     Returns:
         Cycles to failure N (cycles). A one-slope curve gives a1 / S**m1;
-        a two-slope curve gives a1 / S**m1 while that is at most
-        ``knee_cycles`` and a2 / S**m2 beyond it.
+        a two-slope curve switches at the stress where N1 = knee_cycles.
+        The shorter life governs at the join. If N2 is shorter there, cap
+        N1 at that life until it falls below the cap. If N2 is longer,
+        lower its intercept to meet N1 at the join. Neither adjustment
+        increases predicted life.
 
     Raises:
         ValueError: If the stress range is not positive and finite, or the
@@ -126,6 +134,15 @@ def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
     _require_positive("stress_range", stress_range)
     _check_curve(curve)
     n1 = curve.a1_stress_unit_pow_m1_cycles / (stress_range ** curve.m1)
-    if curve.knee_cycles is None or n1 <= curve.knee_cycles:
+    knee = curve.knee_cycles
+    if knee is None:
         return float(n1)
-    return float(curve.a2_stress_unit_pow_m2_cycles / (stress_range ** curve.m2))
+
+    # Use the first segment to locate the switch, with no rounding of
+    # stress or cycle count. Both branches must approach the shorter life.
+    s_knee = (curve.a1_stress_unit_pow_m1_cycles / knee) ** (1 / curve.m1)
+    scale = s_knee ** curve.m2
+    a2 = curve.a2_stress_unit_pow_m2_cycles
+    if stress_range >= s_knee:
+        return float(min(n1, a2 / scale))
+    return float(min(a2, knee * scale) / stress_range**curve.m2)

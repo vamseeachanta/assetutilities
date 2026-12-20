@@ -20,6 +20,18 @@ from plotly.subplots import make_subplots
 from loguru import logger
 
 
+def _missing_label(fraction: float) -> str:
+    """Increase precision only where one decimal would hide a threshold crossing."""
+    label = f"{fraction:.1%}"
+    for limit in (0.15, 0.30):
+        if fraction != limit and label == f"{limit:.1%}":
+            for digits in range(2, 18):
+                label = f"{fraction:.{digits}%}"
+                if label != f"{limit:.{digits}%}":
+                    break
+    return label
+
+
 class DataValidator:
     """Validates data with quality scoring and interactive reporting."""
 
@@ -101,15 +113,19 @@ class DataValidator:
                 results["quality_score"] -= 20
 
         # Check for missing data
-        missing_data = self._check_missing_data(df)
-        if missing_data:
-            results["missing_data"] = missing_data
-            avg_missing = sum(missing_data.values()) / len(missing_data)
-            if avg_missing > 0.3:  # More than 30% missing (high threshold)
+        counts = self._missing_counts(df)
+        if counts:
+            results["missing_data"] = {col: n / len(df) for col, n in counts.items()}
+            # The mean covers columns with blanks. Compare integer counts
+            # so e.g. (0.1 + 0.2) / 2 stays exactly on the 15% boundary.
+            missing = sum(counts.values())
+            cells = len(df) * len(counts)
+            results["average_missing"] = missing / cells
+            if 100 * missing > 30 * cells:
                 results["issues"].append("High missing data")
                 results["quality_score"] -= 40
                 results["valid"] = False
-            elif avg_missing > 0.15:  # More than 15% missing (moderate threshold)
+            elif 100 * missing > 15 * cells:
                 results["issues"].append("Moderate missing data")
                 results["quality_score"] -= 20
 
@@ -148,13 +164,11 @@ class DataValidator:
         Returns:
             Dictionary mapping column names to missing data percentage
         """
-        missing = {}
-        for col in df.columns:
-            missing_pct = df[col].isna().sum() / len(df)
-            if missing_pct > 0:
-                missing[col] = round(missing_pct, 3)
+        return {col: n / len(df) for col, n in self._missing_counts(df).items()}
 
-        return missing
+    @staticmethod
+    def _missing_counts(df: pd.DataFrame) -> Dict[str, int]:
+        return {col: int(n) for col, n in df.isna().sum().items() if n > 0}
 
     def _check_data_types(self, df: pd.DataFrame) -> List[str]:
         """
@@ -209,12 +223,15 @@ class DataValidator:
 
         if validation_results.get("missing_data"):
             report.append("\nMissing Data:")
+            if "average_missing" in validation_results:
+                average = _missing_label(validation_results["average_missing"])
+                report.append(f"  Mean across columns with blanks: {average}")
             for col, pct in sorted(
                 validation_results["missing_data"].items(),
                 key=lambda x: x[1],
                 reverse=True,
             ):
-                report.append(f"  - {col}: {pct:.1%}")
+                report.append(f"  - {col}: {_missing_label(pct)}")
 
         if validation_results["issues"]:
             report.append(f"\nIssues Found ({len(validation_results['issues'])}):")
@@ -290,7 +307,8 @@ class DataValidator:
                     y=[v * 100 for v in missing_data.values()],
                     name="Missing %",
                     marker_color="indianred",
-                    hovertemplate="%{x}<br>Missing: %{y:.1f}%<extra></extra>",
+                    customdata=[_missing_label(v) for v in missing_data.values()],
+                    hovertemplate="%{x}<br>Missing: %{customdata}<extra></extra>",
                 ),
                 row=1,
                 col=2,
@@ -335,6 +353,10 @@ class DataValidator:
                 "✓ PASS" if validation_results["valid"] else "✗ FAIL",
             ],
         }
+
+        if "average_missing" in validation_results:
+            summary_data["Metric"].append("Mean missing in columns with blanks")
+            summary_data["Value"].append(_missing_label(validation_results["average_missing"]))
 
         fig.add_trace(
             go.Table(

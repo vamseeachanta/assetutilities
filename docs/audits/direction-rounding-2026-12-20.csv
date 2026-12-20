@@ -1,0 +1,163 @@
+function,operation,safe direction,verdict,reason
+assetutilities.calculations._checks.require_in_range,closed or half-open interval,respect both endpoints,harmless,Tests the input before formatting it and honours the requested upper endpoint.
+assetutilities.calculations._checks.require_non_negative,zero bound,include equality,harmless,Zero is valid for magnitudes such as exposure.
+assetutilities.calculations._checks.require_positive,zero bound,reject equality,harmless,Zero and negatives fail before arithmetic.
+assetutilities.calculations._precision.at_limit,float conversion at a limit,preserve the side,fixed,An exact decimal ratio can fall between the limit and its adjacent float. Move one float only if converting would hide the difference.
+assetutilities.calculations._precision.damage_sum,sum fatigue fractions,retain excess over one,fixed,Accurate summation preserves small blocks. Check for a residual excess if the sum displays as one.
+assetutilities.calculations.casing_pipe.CasingPipeProperties.__post_init__,geometry and material checks,require positive bore and strength,harmless,Checks both before computing section properties.
+assetutilities.calculations.casing_pipe.CasingPipeProperties.dt_ratio,diameter divided by thickness,retain full ratio,harmless,No rounding to a printed regime boundary.
+assetutilities.calculations.casing_pipe._require_geometry,compare wall with radius,require positive bore,harmless,Equality and thicker walls fail the strict half-diameter check.
+assetutilities.calculations.casing_pipe._require_positive_in,positive dimension,reject zero,harmless,Tests positivity before returning a dimension.
+assetutilities.calculations.casing_pipe._resolve_yield_strength_psi,positive strength,reject zero,harmless,Explicit yield or caller grade is used directly. There is no nearest-grade selection.
+assetutilities.calculations.casing_pipe.axial_tensile_yield_strength,positive yield and section,increase with both,harmless,Axial yield is strength times steel area in consistent units.
+assetutilities.calculations.casing_pipe.burst_pressure_rating,positive wall and yield,increase with both,harmless,Barlow pressure scales with wall and yield without catalogue rounding.
+assetutilities.calculations.casing_pipe.collapse_factors,strength limits for the empirical fit,refuse outside the tested span,fixed,Outside the tool's 40000 to 125000 psi span the polynomial can reverse strength trends and cross regime boundaries.
+assetutilities.calculations.casing_pipe.collapse_pressure_rating,choose pressure formula,capacity must not fall with wall or strength,fixed,Uses the guarded fit. At fixed diameter increasing wall increases pressure. Elastic pressure is independent of strength.
+assetutilities.calculations.casing_pipe.collapse_regime,three D/t comparisons,assign equality to thicker wall,harmless,Unrounded D/t selects the regime. The adjacent formulae meet at each computed boundary.
+assetutilities.calculations.casing_pipe.rate_casing_pipe,derating and regime selection,enforce both model ranges,fixed,Uses guarded collapse factors and derating before returning full precision burst and tensile ratings.
+assetutilities.calculations.casing_pipe.temperature_derating_factor,interpolate temperature,no upward correction as temperature rises,fixed,Unity through 200 F then minus 0.03 per 100 F. Refuse above 400 F instead of extending the line and flooring it.
+assetutilities.calculations.casing_pipe.wall_thickness_for_design_pressure,positive design pressure,more pressure needs more wall,harmless,Continuous inverse Barlow relation without rounding to a nominal size.
+assetutilities.calculations.casing_pipe_mcp._in_range,compare tool inputs and format error,show rejected value distinctly,fixed,The old six significant digits could print the rejected temperature as 400.
+assetutilities.calculations.casing_pipe_mcp._validate,wall versus radius,exclude equality,harmless,Geometry is compared before any presentation.
+assetutilities.calculations.casing_pipe_mcp.mcp_tool,choose and report regime,retain computed ratings,harmless,Returns the regime and raw numbers within the existing tool bounds.
+assetutilities.calculations.drilling_riser.berner_riser_effective_tension,load and length lower bounds,preserve signed force,harmless,Signed submerged weight and offset are retained without clipping the result.
+assetutilities.calculations.drilling_riser.dsouza_flex_riser_effective_weight,weight lower bounds,preserve net buoyancy,harmless,Nonnegative inputs can give a signed submerged weight.
+assetutilities.calculations.drilling_riser.gardner_bottom_tension,load and length bounds,preserve signed result,harmless,The force balance retains negative tension without clipping it to zero.
+assetutilities.calculations.drilling_riser.gardner_top_tension,sum segment weights,preserve signs,harmless,The signed bottom force and segment weights are added without sorting.
+assetutilities.calculations.drilling_riser.grant_faired_drag_coefficient,"factor in (0,1]",exclude zero and allow unity,harmless,Raw factor cannot amplify drag or erase it completely.
+assetutilities.calculations.drilling_riser.imas_scr_response_amplification,zero current with negative exponent,refuse singular power,harmless,Checks current and exponent before evaluating the power law.
+assetutilities.calculations.drilling_riser.jacobsen_suppression_damage_ratio,"effectiveness in [0,1]",decreasing residual damage,harmless,Full effectiveness alone eliminates nonzero damage.
+assetutilities.calculations.drilling_riser.kim_natural_frequency_with_pressure,compression boundary,leave engineering decision open,deferred,Excluded by request under #325.
+assetutilities.calculations.drilling_riser.miller_mud_column_pressure,depth and density lower bounds,pressure rises with either,harmless,The fixed coefficient scales the inputs. No rounded pressure selects a branch.
+assetutilities.calculations.drilling_riser.vandiver_lock_in_velocity,frequency and diameter bounds,increase onset speed with either,harmless,Positive Strouhal number divides the unrounded product.
+assetutilities.calculations.drilling_riser_integrity._check,lower bound,honour strictness,harmless,Checks nonnegative loads separately from strictly positive resistance.
+assetutilities.calculations.drilling_riser_integrity.annual_fatigue_damage,cycle limit and Miner sum,increasing cycles increase damage,fixed,Small contributions previously vanished after a large bin. Infinite life still contributes zero.
+assetutilities.calculations.drilling_riser_integrity.bending_moment_from_offset,load and offset bounds,increase with either magnitude,harmless,The magnitude product is unrounded.
+assetutilities.calculations.drilling_riser_integrity.combined_loading_utilization,sum load ratios at one,distinguish overload above one,fixed,Carry the exact input ratios through addition before returning a float.
+assetutilities.calculations.drilling_riser_integrity.minimum_top_tension,safety factor lower bound,allow one or greater,harmless,The raw factor multiplies the suspended load.
+assetutilities.calculations.drilling_riser_integrity.riser_collapse_pressure,wall and Poisson ratio limits,exclude closed bore and include ratio endpoints,harmless,"Cubic thickness dependence increases resistance. Poisson ratio is in [0,0.5]."
+assetutilities.calculations.drilling_riser_integrity.riser_effective_tension,load and depth bounds,preserve compression,harmless,Weight times depth reduces tension without a zero floor.
+assetutilities.calculations.drilling_riser_integrity.tensile_utilization,axial yield ratio,distinguish overload above one,fixed,Decimal area times yield can round upward in binary and make an overload appear equal to capacity.
+assetutilities.calculations.lifecycle_cost._check_rate,discount rate lower bound,exclude minus one,harmless,A positive discount base is required before exponentiation.
+assetutilities.calculations.lifecycle_cost._check_stream,output lower bound,include zero,harmless,Checks each output before discounting. Costs may include signed receipts.
+assetutilities.calculations.lifecycle_cost.annual_equivalent_cost,life lower bound and zero rate,continuous through zero,harmless,Uses the exact zero limit and stable log1p and expm1 on both sides.
+assetutilities.calculations.lifecycle_cost.effective_transit_days,"downtime fraction in [0,1)",exclude full downtime,harmless,The denominator decreases as downtime rises and cannot reach zero.
+assetutilities.calculations.lifecycle_cost.levelized_cost,discounted output against zero,refuse zero production,harmless,Checks the full discounted sum before division.
+assetutilities.calculations.lifecycle_cost.maintenance_cost_mtbf,positive interval,exclude zero,harmless,A positive interval is required before dividing.
+assetutilities.calculations.lifecycle_cost.marine_transport_cost,nonnegative components,allow zero costs and days,harmless,A higher rate or more days cannot reduce cost.
+assetutilities.calculations.lifecycle_cost.net_present_value,rate bound and period order,preserve timing,harmless,The first value is undiscounted. No sorting or rounding of later costs.
+assetutilities.calculations.lifecycle_cost.total_installed_cost,nonnegative components,allow zero,harmless,No sorting or truncation of the cost components.
+assetutilities.calculations.lifecycle_cost_mcp._range_error,numeric limits and error text,show rejected value distinctly,fixed,Full precision distinguishes a rate just beyond one from exactly one.
+assetutilities.calculations.lifecycle_cost_mcp._stream,item and length bounds,retain chronology,harmless,Checks each item in order without sorting the time series.
+assetutilities.calculations.lifecycle_cost_mcp._validate,rate and integer life,reject fractional years,harmless,Tests type and range before calculation without truncating years.
+assetutilities.calculations.lifecycle_cost_mcp.mcp_tool,rate and output domain,refuse invalid results,harmless,Passes numeric values through and reports invalid discount factors or zero production.
+assetutilities.calculations.pipeline_dnv._burst_capacity,pressure resistance before comparison,keep exact for the screen,fixed,Uses the same unrounded resistance in both public functions.
+assetutilities.calculations.pipeline_dnv._characteristic_strength,minimum of yield and ultimate terms,use lower strength,fixed,Carry the decimal divisor 1.15 through the crossover and subsequent capacity calculation.
+assetutilities.calculations.pipeline_dnv._require_positive,resistance input lower bound,exclude zero,harmless,Checks all factors before computing a resistance.
+assetutilities.calculations.pipeline_dnv.buckle_arrest_capacity,positive wall and strength,increase with wall and strength,harmless,The expression gives a force. Its documented unit warning rules out a pressure comparison.
+assetutilities.calculations.pipeline_dnv.burst_pressure_capacity,select lower resistance,increase or plateau with strength,fixed,Converts to float after multiplying by the geometric and fabrication factors.
+assetutilities.calculations.pipeline_dnv.local_buckling_combined_loading,combine moment axial load and pressure,no cancellation by unsupported pressure,fixed,Reject net external pressure which previously offset overload. Preserve the side of unity in the sum.
+assetutilities.calculations.pipeline_dnv.pressure_containment_check,pressure utilisation at one,more pressure cannot reduce utilisation,fixed,Avoids comparing load to a previously rounded capacity. An overload stays above one.
+assetutilities.calculations.riser_array.check_minimum_spacing,strict multiple of diameter,block equality,fixed,Compare decimal inputs exactly so three times 0.3 cannot clear 0.9.
+assetutilities.calculations.riser_array.de_equivalencing_factor,integer count,require at least one,harmless,The inverse square root shares load over the specified count.
+assetutilities.calculations.riser_array.equivalent_diameter,integer count,require at least one,harmless,No fractional riser is truncated to an integer.
+assetutilities.calculations.riser_array.hydrodynamic_shadow_factor,"clamp to [0,1]",increase to unshielded drag,harmless,The exponential joins zero at unit spacing and approaches unity from below.
+assetutilities.calculations.riser_dynamics._is_positive_finite,positive argument,exclude zero,harmless,Checks finite physical dimensions before using them.
+assetutilities.calculations.riser_dynamics.crossflow_psd_amplitude,unresolved dimensional basis,leave engineering decision open,deferred,Excluded by request under #318.
+assetutilities.calculations.riser_dynamics.hydrodynamic_damping_ratio,positive denominator,exclude zero mass and frequency,harmless,Uses nonnegative current and full precision in the damping ratio.
+assetutilities.calculations.riser_dynamics.norton_drag_coefficient,Reynolds interpolation,continuous decline,harmless,The transition joins constant regimes at 200000 and 500000. The constants are explicitly defined outside the transition.
+assetutilities.calculations.riser_dynamics.smith_residual_collapse_factor,floor residual strength,decrease to zero,harmless,At k times ovality equal to one the linear branch meets the zero floor.
+assetutilities.calculations.riser_dynamics.tow_out_catenary_tension,"angle in (0,90] degrees",positive until vertical,fixed,A half-angle identity preserves the small denominator near horizontal. At vertical the horizontal component is zero.
+assetutilities.calculations.riser_dynamics.vandiver_added_mass_coefficient,optional KC lower bound,reject negative KC,harmless,The circular model returns a constant. No nearest value lookup.
+assetutilities.calculations.riser_dynamics.viv_fatigue_correction_factor,cap correlation ratio,unity at and above full span,harmless,The two expressions meet when the lengths agree.
+assetutilities.calculations.riser_viv._is_positive_finite,positive argument,exclude zero,harmless,No numeric formatting or tolerance affects the check.
+assetutilities.calculations.riser_viv._require_non_negative,lower bound,include zero,harmless,The comparison uses the input before any branch.
+assetutilities.calculations.riser_viv.drag_coefficient_bundle,integer count and pitch limits,reject fractional counts and out-of-range bundle pitch,harmless,int is an equality test. The multi-riser model includes both 1.5 and 4. A single riser uses no interference term.
+assetutilities.calculations.riser_viv.drag_coefficient_smooth_cylinder,piecewise Reynolds interpolation,continuous at all three joins,harmless,"Drag falls then recovers. Constants join the ramps at 200000, 500000 and 1000000."
+assetutilities.calculations.riser_viv.effective_tension,wall versus radius,require positive bore,harmless,Pressure terms use distinct areas with opposite signs in the axial force balance.
+assetutilities.calculations.riser_viv.reduced_velocity,ratio at 4 and 8,keep the side of each edge,fixed,Multiplying two 0.1 inputs in binary could move the lower edge outside lock-in.
+assetutilities.calculations.riser_viv.riser_natural_frequency,mode number,reject fractional modes,harmless,int tests equality only. The actual formula uses the original whole mode.
+assetutilities.calculations.riser_viv.sn_d_curve_cycles,two-slope switch,life cannot rise with stress,fixed,Uses the corrected shared knee for both environments.
+assetutilities.calculations.riser_viv.strouhal_frequency,speed and diameter bounds,increase with speed,harmless,Zero speed gives zero shedding frequency without rounding a positive speed.
+assetutilities.calculations.riser_viv.viv_amplitude_response,select lock-in branch,include endpoints,harmless,The specified screen switches discretely to zero outside the band. Within it damping lowers amplitude.
+assetutilities.calculations.riser_viv.viv_fatigue_damage,convert stress and accumulate damage,retain small damage increments,fixed,Zero stress and zero cycles contribute zero. Convert Pa to MPa before the guarded knee and sum without order loss.
+assetutilities.calculations.riser_viv.viv_lock_in,closed band,include both endpoints,harmless,Directly compares the supplied ratio with 4 and 8.
+assetutilities.calculations.riser_viv_mcp._in_range,compare and display limits,show rejected value distinctly,fixed,Full precision prevents an out-of-range speed printing as the maximum.
+assetutilities.calculations.riser_viv_mcp._validate,screen input bounds,respect endpoint inclusivity,harmless,Checks raw speed frequency diameter and Strouhal number.
+assetutilities.calculations.riser_viv_mcp.mcp_tool,report lock-in,flag both edges,fixed,Uses the corrected reduced velocity for both the reported number and the flag.
+assetutilities.calculations.scr_fatigue.allen_viv_amplitude_ratio,linear onset and saturation,continuous nondecreasing amplitude,harmless,The ramp meets zero at 4 and 0.8 at 8.
+assetutilities.calculations.scr_fatigue.brooks_viv_screening,strict onset above 4,flag the first higher value,harmless,The specified discrete risk screen excludes equality. No display rounding selects the branch.
+assetutilities.calculations.scr_fatigue.fatigue_damage_tdz,per-bin KC and Miner sum,larger stress increases damage,fixed,Pairs stress count and soil factor in input order. Accurate summation retains small bins.
+assetutilities.calculations.scr_fatigue.keulegan_carpenter_number,velocity and scale bounds,increase with velocity and period,harmless,Divides excursion by positive diameter without converting to an integer.
+assetutilities.calculations.scr_fatigue.scr_sn_fatigue_life,amplitude lower bound,decrease life as stress rises,harmless,Doubles amplitude to range before applying a single slope in consistent units.
+assetutilities.calculations.scr_fatigue.soil_interaction_fatigue_factor,switch at KC 10,amplification cannot fall below one,harmless,The quadratic reaches one at the start of the constant regime.
+assetutilities.calculations.sn_curve._check_curve,stress slope intercept and knee bounds,require positive complete parameters,harmless,Checks all supplied curve parameters before computing life.
+assetutilities.calculations.sn_curve._require_positive,stress slope intercept and knee bounds,require positive complete parameters,harmless,Checks all supplied curve parameters before computing life.
+assetutilities.calculations.sn_curve.dnv_rp_c203_2011_d_curve,select environmental row,require exact key,harmless,Only the named environment is used. Sorting is confined to an error message.
+assetutilities.calculations.sn_curve.sn_cycles_to_failure,select segment at the knee,continuous nonincreasing life,fixed,Use the shorter life at the join. Rounded intercepts otherwise allowed an increase in life with increasing stress.
+assetutilities.calculations.tlp_well_system.critical_damping_ratio,mass and stiffness lower bounds,require positive denominator,harmless,Nonnegative damping divided by the full critical damping.
+assetutilities.calculations.tlp_well_system.platform_set_down,absolute offset below length,exclude equality and retain small displacement,fixed,Rationalise the vertical displacement so small offsets do not round down to zero.
+assetutilities.calculations.tlp_well_system.riser_interference_check,clear gap versus minimum,block equality,fixed,Exact decimal radii preserve contact in either order. The returned gap stays consistent with the decision.
+assetutilities.calculations.tlp_well_system.riser_tensioner_stroke,subtract nearly equal lengths,retain small extension,fixed,Rationalising the difference prevents small horizontal offsets disappearing.
+assetutilities.calculations.tlp_well_system.tendon_effective_tension,compare tension to zero,exclude zero,harmless,The scientific notation is only in the rejection message and preserves the sign.
+assetutilities.calculations.tlp_well_system.wellhead_fatigue_accumulation,accumulate cycle fractions,retain small damage increments,fixed,Accurate summation avoids bin order changing the damage at one.
+assetutilities.calculations.wellhead_fatigue.accumulate_fatigue_damage,sum cycle fractions,retain small damage increments,fixed,An early large bin can no longer hide subsequent small blocks.
+assetutilities.calculations.wellhead_fatigue.annual_fatigue_damage,cycle and life bounds,increase damage with cycles,harmless,Uses the unrounded ratio with positive life.
+assetutilities.calculations.wellhead_fatigue.britton_fatigue_life_multiplier,stiffness lower bounds,preserve a positive ratio,harmless,Evaluates the supplied stiffness ratio directly without selection.
+assetutilities.calculations.wellhead_fatigue.denison_conductor_tensioner_load,load and multiplier lower bounds,increase with applied load,harmless,Positive amplification adds to pretension.
+assetutilities.calculations.wellhead_fatigue.fatigue_life_years,positive annual cycles,more cycles shorten life,harmless,Divides the full life by positive exposure.
+assetutilities.calculations.wellhead_fatigue.sn_cycles_to_failure,positive stress,decrease life as stress rises,harmless,Consistent stress and intercept units give the same cycle count.
+assetutilities.calculations.wellhead_fatigue.viv_wellhead_fatigue_damage,zero exposure,zero damage only for no cycles,harmless,Checks the full applied cycle count and retains stress dependence for positive exposure.
+assetutilities.common.validation.DataValidator._check_missing_data,compute missing fractions,retain input precision,fixed,Former three-place rounding hid threshold crossings and tied unequal columns.
+assetutilities.common.validation.DataValidator._get_quality_color,score bands,include 60 and 80 in the higher colour,harmless,The raw score drives the indicator colour. The validity flag remains separate.
+assetutilities.common.validation.DataValidator._missing_counts,count blanks by column,retain integers,fixed,Preserves exact counts for the mean over columns with missing data.
+assetutilities.common.validation.DataValidator.generate_interactive_report,format hover and summary,distinguish near-limit percentages,fixed,Use the same precise labels and decision mean as the text report.
+assetutilities.common.validation.DataValidator.generate_report,sort and format missing percentages,largest raw fraction first,fixed,Sort unrounded fractions and show the actual decision mean with distinguishing precision.
+assetutilities.common.validation.DataValidator.validate_dataframe,compare missing percentages and score,escalate above 15 and 30 percent,fixed,Compare integer counts before division. Score below 60 fails. The score floor cannot restore a pass.
+assetutilities.common.validation._missing_label,percentage rounding,distinguish either side of a limit,fixed,Increase decimal places when one place would show a different value as exactly 15 or 30 percent.
+assetutilities.constants._numeric.check_magnitude,lower bound and index conversion,include stated minimum,harmless,The first bad array index is converted to an integer for the message only.
+assetutilities.constants.conversions.celsius_to_fahrenheit,absolute zero in Celsius,include -273.15,harmless,The input is checked before conversion.
+assetutilities.constants.conversions.celsius_to_kelvin,absolute zero in Celsius,include -273.15,harmless,The input is checked before conversion.
+assetutilities.constants.conversions.depth_to_pressure_kpa,depth lower bound,include surface,harmless,Gauge pressure increases linearly from zero. Negative depth fails.
+assetutilities.constants.conversions.fahrenheit_to_celsius,absolute zero in Fahrenheit,include -459.67,harmless,The input is checked before conversion.
+assetutilities.constants.conversions.kelvin_to_celsius,absolute zero in kelvin,include zero,harmless,The input is checked before subtracting the offset.
+assetutilities.constants.conversions.kg_to_lb,mass lower bound,include zero,harmless,Positive scale factor preserves order. Negative mass is refused before conversion.
+assetutilities.constants.conversions.kg_to_tonne,mass lower bound,include zero,harmless,Positive scale factor preserves order. Negative mass is refused before conversion.
+assetutilities.constants.conversions.lb_to_kg,mass lower bound,include zero,harmless,Positive scale factor preserves order. Negative mass is refused before conversion.
+assetutilities.constants.conversions.short_ton_to_tonne,mass lower bound,include zero,harmless,Positive scale factor preserves order. Negative mass is refused before conversion.
+assetutilities.constants.conversions.tonne_to_kg,mass lower bound,include zero,harmless,Positive scale factor preserves order. Negative mass is refused before conversion.
+assetutilities.constants.conversions.tonne_to_short_ton,mass lower bound,include zero,harmless,Positive scale factor preserves order. Negative mass is refused before conversion.
+assetutilities.constants.seawater._check_range,model domain,include both endpoints,harmless,Refuse outside 0 to 40 C or 0 to 42 g/kg before evaluating the property.
+assetutilities.constants.seawater.seawater_density,model domain,include both endpoints,harmless,Refuse outside 0 to 40 C or 0 to 42 g/kg before evaluating the property.
+assetutilities.constants.seawater.seawater_dynamic_viscosity,model domain,include both endpoints,harmless,Refuse outside 0 to 40 C or 0 to 42 g/kg before evaluating the property.
+assetutilities.constants.seawater.seawater_kinematic_viscosity,model domain,include both endpoints,harmless,Refuse outside 0 to 40 C or 0 to 42 g/kg before evaluating the property.
+assetutilities.constants.seawater_mcp._validate,numeric range and error text,show rejected value distinctly,fixed,A temperature just above 40 can no longer appear as 40 in a rejection.
+assetutilities.constants.seawater_mcp.mcp_tool,model bounds,preserve raw inputs and properties,harmless,The tool delegates to the same closed ranges and returns numeric results.
+assetutilities.line_dynamics_report.bending_report.calculate_bending_report,truncate step label and select extrema,preserve both extrema,harmless,The six-character step is a label. Minima and maxima use validated numeric columns.
+assetutilities.line_dynamics_report.bending_report.excel_int_of_text,floor workbook text,toward negative infinity,harmless,Matches the workbook period convention. No response or pass condition uses the floored label.
+assetutilities.line_dynamics_report.bending_report.reduce_dynamics_row,four-character tokens and direction comparisons,retain response precision,harmless,Tokens identify a case. Positive current selects the heading rule and no reported load is rounded.
+assetutilities.line_dynamics_report.layback_summary.calculate_layback_summary,format distance and select extrema,minimum bend radius and maximum loads,harmless,Only the workbook distance label uses 15 significant digits. Blanks are ignored in raw extrema.
+assetutilities.math_helpers._check_integration_order,compare successive grid points,preserve a single direction,fixed,Reject duplicate and reversing steps instead of letting areas disappear or cancel.
+assetutilities.math_helpers._check_interval,bound comparisons,allow endpoints only within closed interval,fixed,Checks the supplied x before taking logs and reports explicit extrapolation.
+assetutilities.math_helpers._validate_pipe_dims,wall below radius,exclude equality,harmless,A zero bore is refused before calculating area or inertia.
+assetutilities.math_helpers.linear_interp,linear interpolation,stay within interval unless explicitly warned,fixed,Removed the absolute tolerance that admitted extrapolation. Reject coincident coordinates and preserve stored endpoints in either order.
+assetutilities.math_helpers.log_linear_interp,log-log interpolation,refuse outside before taking logs,fixed,Positive distinct endpoints bound the original query. Exact endpoints bypass the log round trip.
+assetutilities.math_helpers.pipe_cross_section_area,wall versus radius,increase with thickness,harmless,Area uses the actual inner diameter after the strict bore check.
+assetutilities.math_helpers.pipe_moment_of_inertia,wall versus radius,increase with thickness,harmless,Fourth powers use the actual diameters after the strict bore check.
+assetutilities.math_helpers.pipe_section_modulus,wall versus radius,increase with thickness,harmless,Divides the checked inertia by the positive outer radius.
+assetutilities.math_helpers.simpsons,signed paired integration and spacing test,require one direction and even pairs,fixed,The spacing tolerance covers floating step noise. Reversing or repeating pairs now fail even when locally even.
+assetutilities.math_helpers.table_interp_1d,ordered lookup and interpolation,refuse outside or ambiguous rows,fixed,Strict ascending order preserves pairs. Exact knots return stored values. Out-of-range queries no longer clamp.
+assetutilities.math_helpers.trapezoidal,signed integration by ordered pairs,do not silently cancel intervals,fixed,A descending grid is explicitly signed. Reversals and duplicate points fail.
+assetutilities.units.domains.metocean._convert,speed lower bound,include zero,harmless,The source unit is checked before applying the positive factor.
+assetutilities.units.domains.metocean.convert_speed,speed lower bound,include zero,harmless,The source unit is checked before applying the positive factor.
+assetutilities.units.domains.metocean.convert_temperature,absolute zero,include the source minimum,harmless,Uses the lower bound in the supplied temperature scale.
+assetutilities.units.output_formatter.UnitFormatter.format_quantity,fixed or scientific rounding,display only,harmless,The caller chooses precision. The string carries no verdict and leaves the underlying quantity unchanged.
+assetutilities.units.quantity.TrackedQuantity.__eq__,comparison with unit conversion,retain the requested relation,harmless,Pint compares quantities before formatting. Equivalent metres and centimetres and both adjacent test values preserve order.
+assetutilities.units.quantity.TrackedQuantity.__ge__,comparison with unit conversion,retain the requested relation,harmless,Pint compares quantities before formatting. Equivalent metres and centimetres and both adjacent test values preserve order.
+assetutilities.units.quantity.TrackedQuantity.__gt__,comparison with unit conversion,retain the requested relation,harmless,Pint compares quantities before formatting. Equivalent metres and centimetres and both adjacent test values preserve order.
+assetutilities.units.quantity.TrackedQuantity.__le__,comparison with unit conversion,retain the requested relation,harmless,Pint compares quantities before formatting. Equivalent metres and centimetres and both adjacent test values preserve order.
+assetutilities.units.quantity.TrackedQuantity.__lt__,comparison with unit conversion,retain the requested relation,harmless,Pint compares quantities before formatting. Equivalent metres and centimetres and both adjacent test values preserve order.
+assetutilities.units.quantity.TrackedQuantity.__ne__,comparison with unit conversion,retain the requested relation,harmless,Pint compares quantities before formatting. Equivalent metres and centimetres and both adjacent test values preserve order.
+assetutilities.units.quantity.TrackedQuantity._order_op,comparison with unit conversion,retain the requested relation,harmless,Pint compares quantities before formatting. Equivalent metres and centimetres and both adjacent test values preserve order.
+assetutilities.units.quantity._check_quantity,absolute temperature lower bound,include absolute zero,harmless,Checks in the source unit. Temperature differences can be signed.
+assetutilities.units.unit_convert_mcp.mcp_tool,absolute temperature bound,include zero kelvin,harmless,Refuses below zero and returns the unformatted numeric conversion.

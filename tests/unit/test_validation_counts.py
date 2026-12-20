@@ -43,3 +43,49 @@ def test_interactive_report_accepts_a_column_name_with_a_colon(tmp_path):
     target = tmp_path / "report.html"
     validator.generate_interactive_report(results, target)
     assert "depth: m" in target.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "count,score,valid,label",
+    [
+        (1499, 100, True, "14.99%"),
+        (1500, 100, True, "15.0%"),
+        (1501, 80, True, "15.01%"),
+        (2999, 80, True, "29.99%"),
+        (3000, 80, True, "30.0%"),
+        (3001, 60, False, "30.01%"),
+    ],
+)
+def test_missing_fraction_before_formatting(count, score, valid, label):
+    # One blank in 10,000 rows is 0.01 percentage point.
+    frame = pd.DataFrame({"a": [None] * count + [1] * (10000 - count)})
+    validator = DataValidator()
+    result = validator.validate_dataframe(frame)
+    assert result["valid"] is valid
+    assert result["quality_score"] == score
+    assert result["missing_data"] == {"a": count / 10000}
+    assert label in validator.generate_report(result)
+
+
+def test_missing_mean_uses_cell_counts_and_report_sorts_by_raw_fraction(tmp_path):
+    validator = DataValidator()
+    frame = pd.DataFrame(
+        {
+            "low": [None] * 2999 + [1] * 7001,
+            "high": [None] * 3001 + [1] * 6999,
+        }
+    )
+    result = validator.validate_dataframe(frame)
+    assert result["valid"]  # 6000 of 20000 cells, exactly 30%
+    report = validator.generate_report(result)
+    assert report.index("high") < report.index("low")
+    target = tmp_path / "validation.html"
+    validator.generate_interactive_report(result, target)
+    html = target.read_text(encoding="utf-8")
+    assert "30.01%" in html and "29.99%" in html
+
+
+def test_missing_mean_at_exact_limit_with_different_columns():
+    # Binary (0.1 + 0.2) / 2 is just above 0.15. Three blanks in 20 are not.
+    frame = pd.DataFrame({"a": [None] + [1] * 9, "b": [None] * 2 + [1] * 8})
+    assert DataValidator().validate_dataframe(frame)["quality_score"] == 100

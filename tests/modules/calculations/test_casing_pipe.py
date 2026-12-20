@@ -1,5 +1,4 @@
 import pytest
-import math
 from assetutilities.calculations.casing_pipe import (
     CasingPipeProperties,
     CasingPipeRatings,
@@ -57,8 +56,9 @@ class TestCasingPipeCalculations:
     def test_temperature_derating_factor_elevated_linearly_interpolates(self):
         assert temperature_derating_factor(300.0) == pytest.approx(0.97)
 
-    def test_temperature_derating_factor_extreme_capped_at_minimum(self):
-        assert temperature_derating_factor(5000.0) == 0.01
+    def test_temperature_derating_factor_above_last_point_refused(self):
+        with pytest.raises(ValueError, match="temperature_f"):
+            temperature_derating_factor(5000.0)
 
     def test_rate_casing_pipe_happy_path_applies_derating(self, sample_pipe):
         ratings = rate_casing_pipe(sample_pipe, temperature_f=300.0)
