@@ -154,8 +154,8 @@ jobs:
       # tests/ci) plus the tests of the modules it touches. A change to shared
       # code (pyproject, uv.lock, conftest, pytest.ini, common/base modules, CI
       # files) selects the whole tree: it runs in about a minute with xdist, so
-      # there is no need to guess at importers. Pushes to main and manual runs
-      # also take the whole tree. The nightly run (nightly-full.yml) adds the
+      # there is no need to guess at importers. Main tests the push range.
+      # Manual runs and missing bases take the full tree. The nightly adds the
       # slow LibreOffice PDF tests and the benchmark timings.
       - name: Select tests for the changed files
         id: select
