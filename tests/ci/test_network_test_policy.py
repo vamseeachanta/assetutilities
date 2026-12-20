@@ -11,7 +11,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVE_TESTS = (
-    "tests/modules/web_scraping/test_BeautifulSoup.py",
     "tests/modules/web_scraping/test_scrapy.py",
     "tests/modules/download_data/test_dwnld_from_zipurl.py",
 )

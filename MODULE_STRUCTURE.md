@@ -27,7 +27,6 @@ assetutilities/
 |       +-- __init__.py
 |       +-- __main__.py
 |       +-- engine.py
-|       +-- calculation.py
 |       +-- math_helpers.py
 |       +-- `base_configs/`
 |       +-- `calculations/`

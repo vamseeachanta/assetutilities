@@ -27,7 +27,6 @@ PDF page manipulation and extraction:
 - `process_cfg_files(cfg)` - Process multiple PDF files from config
 
 ### Additional Modules
-- `pdf_comments.py` - Add, read, and manipulate PDF annotations
 - `pdf_reports.py` - Generate PDF reports from data
 
 ## Usage Patterns
@@ -62,7 +61,6 @@ pdf:
 ## Module Location
 - Read: `src/assetutilities/modules/pdf_utilities/read_pdf.py`
 - Edit: `src/assetutilities/modules/pdf_utilities/edit_pdf.py`
-- Comments: `src/assetutilities/modules/pdf_utilities/pdf_comments.py`
 - Reports: `src/assetutilities/modules/pdf_utilities/pdf_reports.py`
 
 ## Dependencies

@@ -50,48 +50,6 @@ class Transform:
         # TODO
         pass
 
-    def get_gis_converted_df_superseded(
-        self, data_set_cfg: dict[str, Any], df: pd.DataFrame
-    ) -> pd.DataFrame:
-        if data_set_cfg.__contains__("gis"):
-            import pyproj  # type: ignore[import-not-found]
-
-            p = pyproj.Proj(proj="utm", zone=data_set_cfg["gis"]["zone"], ellps="WGS84")
-            if data_set_cfg["gis"]["long_lat_to_northing_easting"]["flag"]:
-                longitude_column = data_set_cfg["gis"]["long_lat_to_northing_easting"][
-                    "Longitude"
-                ]
-                latitude_column = data_set_cfg["gis"]["long_lat_to_northing_easting"][
-                    "Latitude"
-                ]
-                df["Easting"], df["Northing"] = p(
-                    df[longitude_column].astype(float).tolist(),
-                    df[latitude_column].astype(float).tolist(),
-                )
-            elif data_set_cfg["gis"]["long_lat_to_x_y"]["flag"]:
-                import utm
-
-                longitude_column = data_set_cfg["gis"]["long_lat_to_x_y"]["Longitude"]
-                latitude_column = data_set_cfg["gis"]["long_lat_to_x_y"]["Latitude"]
-                df["x"], df["y"], zone, ut = utm.from_latlon(
-                    df[longitude_column].astype(float).tolist(),
-                    df[latitude_column].astype(float).tolist(),
-                )
-            elif data_set_cfg["gis"]["northing_easting_to_long_lat"]["flag"]:
-                Easting_column = data_set_cfg["gis"]["long_lat_to_northing_easting"][
-                    "Easting"
-                ]
-                Northing_column = data_set_cfg["gis"]["long_lat_to_northing_easting"][
-                    "Northing"
-                ]
-                df["Longitude"], df["Latitude"] = p(
-                    df[Easting_column].tolist(),
-                    df[Northing_column].tolist(),
-                    inverse=True,
-                )
-
-        return df
-
     def dataframe_to_dataframe(
         self, df: pd.DataFrame, cfg: Optional[dict[str, Any]] = None
     ) -> pd.DataFrame:

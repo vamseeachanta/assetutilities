@@ -71,7 +71,6 @@ else — the opposite of "consistent code [that helps] add new code seamlessly."
 | High | Consistency / portability | `common/database.py:269,286` | DSN string hardcodes `.\…\2018_Atlas_Update.accdb` | Externalize to config |
 | Med | Consistency / portability | `common/visualizations.py:898` | Hardcoded `.\…\TimeLine.csv` | Externalize |
 | Med | Consistency / portability | `common/visualization/picture_manipulation.py:12,37-40,49` | Hardcoded `./…` image paths | Parameterize; move demo to an example/test fixture |
-| Low | Consistency / portability | `modules/pdf_utilities/pdf_comments.py:102` | Hardcoded `./Desktop/Comments.pdf` in `__main__` demo | Move to example or guard behind args |
 
 ### Theme E — Logging vs `print()` and message-word consistency
 

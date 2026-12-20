@@ -1,6 +1,8 @@
-from assetutilities.common.webscraping.loopnet_scraper import LoopNetScraper
-
-loop_net_scraper = LoopNetScraper()
+REMOVED_SOURCES = {
+    # The listing scraper downloaded a page and returned nothing (#254).
+    "loopnet": "the bs4 source 'loopnet' was removed in #254: it downloaded a page and "
+    "returned no data. Call BS4Scraper directly for another site.",
+}
 
 
 class BS4Router:
@@ -8,6 +10,7 @@ class BS4Router:
         pass
 
     def router(self, cfg):
-        if "source" in cfg["scrape_data"] and cfg["scrape_data"]["source"] == "loopnet":
-            loop_net_scraper.scrape()
+        source = cfg.get("scrape_data", {}).get("source")
+        if source in REMOVED_SOURCES:
+            raise ValueError(REMOVED_SOURCES[source])
         return cfg
