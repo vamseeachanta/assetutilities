@@ -1,5 +1,5 @@
 # ABOUTME: Package initialization for PDF utilities module
-# ABOUTME: Provides PDF reading, editing, and comment extraction
+# ABOUTME: Provides PDF reading and editing
 
 # Lazy imports to avoid dependency issues
 def __getattr__(name):
@@ -10,12 +10,13 @@ def __getattr__(name):
         from assetutilities.modules.pdf_utilities.edit_pdf import EditPDF
         return EditPDF
     elif name == "PDFComments":
-        from assetutilities.modules.pdf_utilities.pdf_comments import PDFComments
-        return PDFComments
+        raise AttributeError(
+            "PDFComments was removed in #254: it needed fitz (PyMuPDF), pdfannots and "
+            "poppler, none of which is a dependency, and no caller was found"
+        )
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "ReadPDF",
     "EditPDF",
-    "PDFComments",
 ]

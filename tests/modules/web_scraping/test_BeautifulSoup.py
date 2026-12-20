@@ -1,28 +1,18 @@
-import os
+"""The removed bs4 source ``loopnet`` is refused with a clear message (#254); offline."""
+
 import pytest
-from assetutilities.engine import engine
+
+from assetutilities.common.webscraping.bs4_router import BS4Router
+from assetutilities.common.webscraping.web_scraping import WebScraping
 
 
-def run_process(input_file):
-    # Fixed path resolution to prevent YAML parsing errors
-    if input_file is not None:
-        # Always resolve path relative to this test file's directory
-        test_dir = os.path.dirname(os.path.abspath(__file__))
-        test_file_path = os.path.join(test_dir, input_file)
-        
-        # Check if file exists at the resolved path
-        if os.path.exists(test_file_path):
-            input_file = test_file_path
-        elif not os.path.isabs(input_file) and not os.path.exists(input_file):
-            # If relative and doesn't exist, use test directory path
-            input_file = test_file_path
-    
-    cfg = engine(input_file)
-    return cfg
+def test_removed_loopnet_source_is_refused_by_name():
+    cfg = {"web_scrape_engine": "bs4", "scrape_data": {"flag": True, "source": "loopnet"}}
+    with pytest.raises(ValueError, match="'loopnet' was removed in #254"):
+        WebScraping().router(cfg)
 
 
-@pytest.mark.live_data
-def test_run_process():
-    input_file = "web_scraping_loopnet.yml"
-    result = run_process(input_file)
-    assert result is not None
+def test_other_bs4_sources_are_returned_unchanged():
+    cfg = {"web_scrape_engine": "bs4", "scrape_data": {"flag": True, "source": "BSEE"}}
+    assert BS4Router().router(cfg) is cfg
+    assert BS4Router().router({"web_scrape_engine": "bs4"}) == {"web_scrape_engine": "bs4"}

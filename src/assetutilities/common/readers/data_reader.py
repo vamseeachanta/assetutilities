@@ -93,32 +93,43 @@ class ReadData:
         return df
 
     def superseded_xlsx_to_df_by_keyword_search(self, data: dict[str, Any]) -> pd.DataFrame:
-        """
-        https://stackoverflow.com/questions/38056233/python-search-excel-sheet-for-specific-strings-in-a-column-and-extract-those-ro/38056526
-        https://www.tutorialspoint.com/How-to-check-if-multiple-strings-exist-in-another-string-in-Python
-        """
-        import pandas as pd
-        import xlrd
+        """Read ``RowsToRead`` rows of ``SheetName`` starting ``RowsToSkip`` rows after
+        the first row that holds one of ``KeyWords``.
 
-        ReadDataRows = []
-        wb = xlrd.open_workbook(data["FileName"])
+        An .xlsx or .xlsm workbook is read with openpyxl, a dependency. A legacy .xls
+        workbook needs the optional package xlrd. digitalmodel's VIV fatigue reader
+        calls this method, so it was repaired rather than removed (#254).
+        """
+        file_name = str(data["FileName"])
+        if file_name.lower().endswith(".xls"):
+            try:
+                import xlrd
+            except ImportError as exc:
+                raise ImportError(
+                    f"{file_name}: a legacy .xls workbook needs the optional package "
+                    "xlrd; save it as .xlsx, which openpyxl reads"
+                ) from exc
+            sheet = xlrd.open_workbook(file_name).sheet_by_name(data["SheetName"])
+            rows = [sheet.row_values(rownum) for rownum in range(sheet.nrows)]
+        else:
+            import openpyxl
 
-        sh = wb.sheet_by_name(data["SheetName"])
-        KeyWordRowNumber = self.from_xlsx_get_WorkSheetRowNumberWithText(
-            sh, data["KeyWords"]
+            workbook = openpyxl.load_workbook(file_name, read_only=True, data_only=True)
+            try:
+                rows = [list(row) for row in workbook[data["SheetName"]].iter_rows(values_only=True)]
+            finally:
+                workbook.close()
+
+        KeyWordRowNumber = next(
+            (n for n, row in enumerate(rows) if any(k in row for k in data["KeyWords"])),
+            None,
         )
-
         if KeyWordRowNumber is None:
             raise Exception("Error in keyword provided for search criteria")
 
         StartRowNumber = KeyWordRowNumber + data["RowsToSkip"]
         EndRowNumber = KeyWordRowNumber + data["RowsToSkip"] + data["RowsToRead"]
-        if EndRowNumber > sh.nrows:
-            EndRowNumber = sh.nrows
-        for rownum in range(StartRowNumber, EndRowNumber):
-            ReadDataRows.append(sh.row_values(rownum))
-
-        df = pd.DataFrame(ReadDataRows)
+        df = pd.DataFrame(rows[StartRowNumber:EndRowNumber])
 
         # Assign columns
         if data["Columns"] is not None:

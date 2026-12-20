@@ -76,7 +76,7 @@ packaged and live configurations through the engine, so their shapes are checked
 |---|---|
 | `download_data` | Operational in code: downloads each ZIP file and writes its first 100 rows per member as CSV. The live source was not contacted. |
 | `web_scraping`, `scrapy` | Not operational: checks the configuration and warns; no crawl is started. |
-| `web_scraping`, `bs4`, source `loopnet` | Calls the listing scraper. The live source was not contacted. |
+| `web_scraping`, `bs4`, source `loopnet` | Removed in #254: refused with a message naming the removal. |
 | `web_scraping`, `bs4`, other sources | Not operational: returns the configuration unchanged. `BS4Scraper` can be called directly. |
 
 The generic quarantine mechanism remains available for unrelated defects; the

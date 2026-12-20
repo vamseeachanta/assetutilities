@@ -6,7 +6,7 @@ Start here to find where a change belongs. The table gives the source, tests and
 
 | Issue type | Source path | Tests path | Docs path |
 |---|---|---|---|
-| calculations | `src/assetutilities/calculations/`, `src/assetutilities/calculation.py` | `tests/benchmarks/`, focused calculation tests | `docs/README.md`, `docs/maps/assetutilities-operator-map.md` |
+| calculations | `src/assetutilities/calculations/` | `tests/benchmarks/`, focused calculation tests | `docs/README.md`, `docs/maps/assetutilities-operator-map.md` |
 | file and YAML utilities | `src/assetutilities/common/`, `src/assetutilities/modules/yml_utilities/` | `tests/unit/test_common_*.py`, `tests/modules/yml_utilities/` | `docs/modules/`, `docs/modules/yml_utilities/` |
 | unit conversion | `src/assetutilities/units/`, `src/assetutilities/constants/` | `tests/unit/test_quantity.py`, `tests/unit/test_registry.py`, `tests/unit/test_constants.py` | `docs/README.md`, `docs/registry/module-routing.yaml` |
 | CLI and agent commands | `src/assetutilities/cli/` | `tests/bash-setup/`, focused CLI tests when added | `docs/commands/` |

@@ -23,7 +23,7 @@ The package is under `src/assetutilities/`.
 | Area | What it holds |
 |---|---|
 | `engine.py`, `engine_registry.py` | Reads the YAML input and dispatches it to the registered runner |
-| `calculation.py`, `calculations/`, `math_helpers.py` | Engineering calculations: drilling riser, pipeline (DNV), casing, SCR and wellhead fatigue, life-cycle cost |
+| `calculations/`, `math_helpers.py` | Engineering calculations: drilling riser, pipeline (DNV), casing, SCR and wellhead fatigue, life-cycle cost |
 | `units/`, `constants/` | Unit conversion, quantities, materials, casing grades, seawater properties |
 | `modules/` | Workflow runners: CSV, Excel, PDF, Git, YAML, zip, data exploration |
 | `common/` | File management, data, YAML, visualization, report generation |

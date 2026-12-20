@@ -43,7 +43,7 @@ The full suite runs every night on main (`nightly-full.yml`). A test over 5 s on
 
 | Path | What it holds |
 |---|---|
-| `src/assetutilities/` | The library: `engine.py`, `calculation.py`, `calculations/`, `units/`, `constants/`, `base_configs/`, `common/`, `devtools/` |
+| `src/assetutilities/` | The library: `engine.py`, `calculations/`, `units/`, `constants/`, `base_configs/`, `common/`, `devtools/` |
 | `tests/` | Tests; `tests/unit`, `tests/data_store`, `tests/hygiene` and `tests/ci` form the smoke set |
 | `docs/` | Module docs |
 

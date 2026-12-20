@@ -71,7 +71,6 @@ CORE_EXACT = {
     "src/assetutilities/engine_registry.py",
     "src/assetutilities/__main__.py",
     "src/assetutilities/__init__.py",
-    "src/assetutilities/calculation.py",
     "src/assetutilities/math_helpers.py",
     "pyproject.toml",
     "uv.lock",
