@@ -103,7 +103,15 @@ CONTRACT_ROUTES = {
 }
 
 # Additive routes for suites outside tests/modules/<module>.
-CONTRACT_PREFIX_ROUTES: dict[str, str] = {}
+CONTRACT_PREFIX_ROUTES = {
+    "docs/reports/modules/acalculations/": "tests/modules/calculations",
+    "docs/reports/modules/aconstants/": "tests/reports",
+    "docs/reports/modules/aunits/": "tests/reports",
+    "docs/reports/modules/adevtools/": "tests/modules/devtools",
+    "scripts/reports/": "tests/reports",
+    "scripts/reports/calculations_": "tests/modules/calculations",
+    "scripts/reports/build_calculations_report.py": "tests/modules/calculations",
+}
 
 # Source whose tests are not (only) in tests/modules/<module>. A key ending in
 # "/" covers a folder; any other key is one file. These add to the module home.

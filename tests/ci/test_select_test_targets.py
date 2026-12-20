@@ -385,3 +385,18 @@ def test_audit_reports_each_status(tmp_path):
         "src/assetutilities/modules/test_utilities/": ("untested", []),
         "src/assetutilities/workflow_api/": ("unreachable", []),
     }
+
+
+@pytest.mark.parametrize(
+    "path, suite",
+    [
+        ("scripts/reports/build_constants_report.py", "tests/reports"),
+        ("scripts/reports/calculations_report.html.j2", "tests/modules/calculations"),
+        ("docs/reports/modules/acalculations/changes.json", "tests/modules/calculations"),
+        ("docs/reports/modules/aunits/units-report.html", "tests/reports"),
+        ("docs/reports/modules/aconstants/report.html", "tests/reports"),
+        ("docs/reports/modules/adevtools/index.html", "tests/modules/devtools"),
+    ],
+)
+def test_report_changes_rebuild_published_outputs(path, suite):
+    assert suite in select([path], REPO_ROOT)["xdist"]
