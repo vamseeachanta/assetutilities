@@ -82,3 +82,7 @@ git-flow:
 git-parallel: parallel-check
 	@echo "🚀 Running Git operations in parallel..."
 	@$(MAKE) -j3 git-sync git-status git-clean
+
+.PHONY: fast-check
+fast-check:
+	@bash scripts/ci/fast_check.sh $(FAST_BASE)
