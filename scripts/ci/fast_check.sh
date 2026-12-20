@@ -5,15 +5,16 @@
 # quarantine as CI), the source-hygiene check and the repo-structure check.
 # Usage: bash scripts/ci/fast_check.sh [base-ref]
 set -euo pipefail
+export UV_PYTHON=3.12
 cd "$(git rev-parse --show-toplevel)"
 base="${1:-origin/main}"
-git fetch -q origin main 2>/dev/null || true
+if [[ "$base" == origin/main ]]; then git fetch -q origin main; fi
 if ! git rev-parse --verify -q "$base" >/dev/null; then
   echo "fast_check: base ref $base not found; fetch it or pass one as the first argument" >&2; exit 2
 fi
-committed=$(git diff --name-only "$base"...HEAD) || { echo "fast_check: cannot diff against $base" >&2; exit 2; }
-changed=$( { printf '%s\n' "$committed"; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
-selection=$(printf '%s\n' "$changed" | python3 scripts/ci/select_test_targets.py --files-from -)
+committed=$(git diff --no-renames --name-only "$base"...HEAD) || { echo "fast_check: cannot diff against $base" >&2; exit 2; }
+changed=$( { printf '%s\n' "$committed"; git diff --no-renames --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
+selection=$(printf '%s\n' "$changed" | python3.12 scripts/ci/select_test_targets.py --files-from -)
 echo "$selection"
 targets=$(printf '%s\n' "$selection" | sed -n 's/^xdist_targets=//p')
 deselect=()

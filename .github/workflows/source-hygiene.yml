@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   source-hygiene:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
 
     steps:
@@ -22,6 +23,9 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
       - name: Run source hygiene gate
         run: bash scripts/hygiene/check-source-hygiene.sh
 
