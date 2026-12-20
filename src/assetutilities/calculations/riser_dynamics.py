@@ -76,8 +76,10 @@ def tow_out_catenary_tension(
         )
     if angle_from_horizontal_deg == 90.0:
         return 0.0
-    cos_theta = math.cos(math.radians(angle_from_horizontal_deg))
-    return float(submerged_weight * water_depth * cos_theta / (1.0 - cos_theta))
+    theta = math.radians(angle_from_horizontal_deg)
+    # 1 - cos(theta) rounds to zero at small but nonzero hang-off angles.
+    denominator = 2.0 * math.sin(theta / 2.0) ** 2
+    return float(submerged_weight * water_depth * math.cos(theta) / denominator)
 
 
 def hydrodynamic_damping_ratio(

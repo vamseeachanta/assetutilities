@@ -21,6 +21,8 @@ here has been traced to one of its clauses.
 import math
 from typing import Dict, Sequence
 
+from assetutilities.calculations._precision import at_limit, damage_sum, decimal_fraction
+
 
 def _check(name: str, value: float, *, positive: bool = False) -> None:
     """Refuse a non-finite or negative value, and zero when ``positive``."""
@@ -160,7 +162,8 @@ def tensile_utilization(t_eff: float, a_steel: float, f_y: float) -> float:
     _check("t_eff", t_eff)
     _check("a_steel", a_steel, positive=True)
     _check("f_y", f_y, positive=True)
-    return t_eff / (a_steel * f_y)
+    resistance = decimal_fraction(a_steel) * decimal_fraction(f_y)
+    return at_limit(decimal_fraction(t_eff) / resistance)
 
 
 def bending_moment_from_offset(t_eff: float, delta: float) -> float:
@@ -220,7 +223,9 @@ def combined_loading_utilization(
     _check("t_allow", t_allow, positive=True)
     _check("M", M)
     _check("M_allow", M_allow, positive=True)
-    return t_eff / t_allow + M / M_allow
+    axial = decimal_fraction(t_eff) / decimal_fraction(t_allow)
+    bending = decimal_fraction(M) / decimal_fraction(M_allow)
+    return at_limit(axial + bending)
 
 
 def annual_fatigue_damage(
@@ -247,10 +252,10 @@ def annual_fatigue_damage(
 
     Reference: [C203], linear cumulative damage (Palmgren-Miner).
     """
-    damage = 0.0
+    fractions = []
     for i, ss in enumerate(sea_states):
         _check(f"sea_states[{i}]['n_cycles']", ss["n_cycles"])
         if not ss["N_f"] > 0:
             raise ValueError(f"sea_states[{i}]['N_f'] must be positive, got {ss['N_f']}")
-        damage += ss["n_cycles"] / ss["N_f"]
-    return damage
+        fractions.append(ss["n_cycles"] / ss["N_f"])
+    return damage_sum(fractions)

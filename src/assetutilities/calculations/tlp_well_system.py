@@ -15,6 +15,7 @@ import math
 from typing import List, Tuple
 
 from assetutilities.calculations import _checks
+from assetutilities.calculations._precision import at_limit, damage_sum, decimal_fraction
 from assetutilities.calculations.sn_curve import SNCurve, sn_cycles_to_failure
 
 
@@ -81,8 +82,9 @@ def riser_tensioner_stroke(
     _checks.require_positive("length", length)
     _checks.require_finite("delta_vert", delta_vert)
     _checks.require_finite("delta_horiz", delta_horiz)
-    stroke = math.sqrt((length + delta_vert) ** 2 + delta_horiz ** 2) - length
-    return float(stroke)
+    # Rationalise the difference so a small extension survives subtraction.
+    displaced = math.hypot(length + delta_vert, delta_horiz)
+    return (delta_vert * (2 * length + delta_vert) + delta_horiz**2) / (displaced + length)
 
 
 def wellhead_fatigue_accumulation(
@@ -132,13 +134,13 @@ def wellhead_fatigue_accumulation(
     _checks.require_non_negative("service_years", service_years)
     for i, n_annual in enumerate(annual_cycles):
         _checks.require_non_negative(f"annual_cycles[{i}]", n_annual)
-    damage = 0.0
+    fractions = []
     for i, (sigma, n_annual) in enumerate(zip(stress_ranges, annual_cycles)):
         _checks.require_positive(f"stress_ranges[{i}]", sigma)
         n_total = n_annual * service_years
         n_f = sn_cycles_to_failure(sigma, SNCurve(a_param, m_param))
-        damage += n_total / n_f
-    return float(damage)
+        fractions.append(n_total / n_f)
+    return damage_sum(fractions)
 
 
 def riser_interference_check(
@@ -178,9 +180,13 @@ def riser_interference_check(
             f"got tensioned_riser_od={tensioned_riser_od}, "
             f"drilling_riser_od={drilling_riser_od}"
         )
-    separation = centre_to_centre - (tensioned_riser_od / 2.0) - (drilling_riser_od / 2.0)
-    is_clear = separation > min_gap
-    return bool(is_clear), float(separation)
+    # Compare the supplied decimals exactly. Subtracting two binary radii
+    # in sequence can turn contact into clearance or depend on riser order.
+    d1, d2, spacing, required = (
+        decimal_fraction(x) for x in (tensioned_riser_od, drilling_riser_od, centre_to_centre, min_gap)
+    )
+    separation = spacing - (d1 + d2) / 2
+    return separation > required, at_limit(separation, min_gap)
 
 
 def critical_damping_ratio(
@@ -247,6 +253,6 @@ def platform_set_down(
             f"magnitude of delta_horiz must be less than length, "
             f"got delta_horiz={delta_horiz}, length={length}"
         )
-    theta = math.asin(delta_horiz / length)
-    delta_z = length * (1.0 - math.cos(theta))
-    return float(delta_z)
+    # L - sqrt(L² - x²) = x² / (L + sqrt(L² - x²)).
+    vertical = math.sqrt((length - delta_horiz) * (length + delta_horiz))
+    return delta_horiz**2 / (length + vertical)

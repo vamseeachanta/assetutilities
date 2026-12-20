@@ -16,7 +16,8 @@ class TestLinearInterpolation:
 
     def test_extrapolation_allowed(self):
         from assetutilities.math_helpers import linear_interp
-        result = linear_interp(x=3.0, x0=1.0, y0=2.0, x1=2.0, y1=4.0, allow_extrapolation=True)
+        with pytest.warns(UserWarning, match="outside"):
+            result = linear_interp(x=3.0, x0=1.0, y0=2.0, x1=2.0, y1=4.0, allow_extrapolation=True)
         assert abs(result - 6.0) < 1e-10
 
 
@@ -43,7 +44,6 @@ class TestTableInterpolation:
 class TestLogLinearInterpolation:
     def test_log_linear(self):
         from assetutilities.math_helpers import log_linear_interp
-        import math
         # S-N curve: log10(N) = log10(a) - m*log10(S)
         # At S=100, N=1e6; at S=200, N=125000
         result = log_linear_interp(x=150.0, x0=100.0, y0=1e6, x1=200.0, y1=125000.0)
@@ -108,3 +108,69 @@ def test_table_interpolation_passes_nan_on():
     from assetutilities.math_helpers import table_interp_1d
 
     assert math.isnan(table_interp_1d(math.nan, [0, 1, 2], [5, 6, 7]))
+
+
+@pytest.mark.parametrize("kind", ["linear", "log", "table"])
+def test_strict_interpolation_bounds(kind):
+    import math
+    from assetutilities import math_helpers as mh
+
+    # All three representations of y = 2x agree on the closed interval.
+    def interpolate(x):
+        if kind == "table":
+            return mh.table_interp_1d(x, [1, 2, 3], [2, 4, 6])
+        fn = mh.linear_interp if kind == "linear" else mh.log_linear_interp
+        return fn(x, 3, 6, 1, 2)
+
+    for outside in [math.nextafter(1, 0), math.nextafter(3, 4)]:
+        with pytest.raises(ValueError, match="outside"):
+            interpolate(outside)
+    for x in [1, 1.000001, 1.999999, 2, 2.000001, 2.999999, 3]:
+        assert interpolate(x) == pytest.approx(2*x, rel=1e-14)
+
+
+def test_interpolation_matches_stored_points_exactly():
+    from assetutilities import math_helpers as mh
+
+    # Subtracting a large endpoint first can erase the small one.
+    assert mh.linear_interp(2, 1, 1e20, 2, 1) == 1
+    assert mh.table_interp_1d(2, [1, 2, 3], [1e20, 1, 2]) == 1
+
+
+def test_log_endpoint_avoids_round_trip():
+    from assetutilities.math_helpers import log_linear_interp
+
+    assert log_linear_interp(2, 1, 2, 2, 7) == 7
+
+
+@pytest.mark.parametrize("kind", ["linear", "log", "table"])
+def test_interpolation_refuses_ambiguous_knots(kind):
+    from assetutilities import math_helpers as mh
+
+    with pytest.raises(ValueError, match="distinct|strictly"):
+        if kind == "table":
+            mh.table_interp_1d(2, [1, 2, 2, 3], [1, 2, 5, 6])
+        else:
+            fn = mh.linear_interp if kind == "linear" else mh.log_linear_interp
+            fn(2, 2, 1, 2, 4)
+
+
+@pytest.mark.parametrize("kind", ["trapezoidal", "simpsons"])
+def test_integration_cannot_cancel_by_backtracking(kind):
+    from assetutilities import math_helpers as mh
+
+    integrate = getattr(mh, kind)
+    # The signed integral of 1 over a span of 4 has magnitude 4.
+    assert integrate([0, 1, 2, 3, 4], [1]*5) == pytest.approx(4)
+    assert integrate([4, 3, 2, 1, 0], [1]*5) == pytest.approx(-4)
+    for xs in ([0, 1, 2, 1, 0], [0, 1, 2, 2, 2]):
+        with pytest.raises(ValueError, match="strictly"):
+            integrate(xs, [1]*5)
+
+
+def test_interpolation_across_large_signed_values():
+    from assetutilities.math_helpers import linear_interp
+
+    # The origin is the midpoint of both lines; a difference of 2e308 overflows.
+    assert linear_interp(0, -1e308, -1, 1e308, 1) == 0
+    assert linear_interp(0, -1, -1e308, 1, 1e308) == 0

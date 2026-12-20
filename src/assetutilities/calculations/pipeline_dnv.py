@@ -19,8 +19,10 @@ wall thicknesses, strengths and factors must be positive and finite; other
 values raise ValueError.
 """
 import math
+from fractions import Fraction
 
 from assetutilities.calculations import _checks
+from assetutilities.calculations._precision import at_limit, decimal_fraction
 
 
 # ---------------------------------------------------------------------------
@@ -48,12 +50,21 @@ def _require_positive(**values: float) -> None:
             raise ValueError(f"{name} must be positive and finite, got {value}")
 
 
-def _characteristic_strength(f_y: float, f_u: float, alpha_U: float) -> float:
+def _characteristic_strength(f_y: float, f_u: float, alpha_U: float) -> Fraction:
     """Return the characteristic flow stress for pressure containment.
 
     f_cb = min(f_y * alpha_U, f_u * alpha_U / 1.15)
     """
-    return min(f_y * alpha_U, f_u * alpha_U / 1.15)
+    return decimal_fraction(alpha_U) * min(
+        decimal_fraction(f_y), decimal_fraction(f_u) / Fraction(115, 100)
+    )
+
+
+def _burst_capacity(D, t, f_y, f_u, alpha_U, alpha_fab) -> Fraction:
+    """Keep the unrounded resistance for the subsequent pressure comparison."""
+    _require_positive(D=D, t=t, f_y=f_y, f_u=f_u, alpha_U=alpha_U, alpha_fab=alpha_fab)
+    f_cb = _characteristic_strength(f_y, f_u, alpha_U)
+    return 2 * decimal_fraction(t) * f_cb * decimal_fraction(alpha_fab) / decimal_fraction(D)
 
 
 # ---------------------------------------------------------------------------
@@ -89,9 +100,7 @@ def burst_pressure_capacity(
     DNV-OS-F101 (2013) burst equation, and the factors have not been checked
     against it (issue #192).
     """
-    _require_positive(D=D, t=t, f_y=f_y, f_u=f_u, alpha_U=alpha_U, alpha_fab=alpha_fab)
-    f_cb = _characteristic_strength(f_y, f_u, alpha_U)
-    return (2.0 * t / D) * f_cb * alpha_fab
+    return float(_burst_capacity(D, t, f_y, f_u, alpha_U, alpha_fab))
 
 
 def pressure_containment_check(
@@ -135,10 +144,9 @@ def pressure_containment_check(
     """
     _checks.require_non_negative("P_li", P_li)
     _require_positive(gamma_m=gamma_m, gamma_SCPC=gamma_SCPC)
-    P_b = burst_pressure_capacity(D=D, t=t, f_y=f_y, f_u=f_u,
-                                  alpha_U=alpha_U, alpha_fab=alpha_fab)
-    allowable = P_b / (gamma_m * gamma_SCPC)
-    return float(P_li / allowable)
+    capacity = _burst_capacity(D, t, f_y, f_u, alpha_U, alpha_fab)
+    demand = decimal_fraction(P_li) * decimal_fraction(gamma_m) * decimal_fraction(gamma_SCPC)
+    return at_limit(demand / capacity)
 
 
 def local_buckling_combined_loading(
@@ -161,8 +169,8 @@ def local_buckling_combined_loading(
         p_c  = 2 * f_y * t / (D * gamma_m * gamma_SC)         (pressure, hoop yield)
         S_c  = pi * D * t * f_y / (gamma_m * gamma_SC)        (axial)
 
-    A negative delta_p (net external pressure) lowers the result. Collapse under
-    external pressure is not checked.
+    Net external pressure is outside this screen. Subtracting it could
+    hide overload, and the expression has no external collapse term.
 
     Args:
         D: Outer diameter [m].
@@ -170,7 +178,7 @@ def local_buckling_combined_loading(
         f_y: Yield strength [Pa].
         M: Applied bending moment [N·m].
         S: Applied effective axial force [N]. Only its magnitude is used.
-        delta_p: Net internal overpressure (pi - pe) [Pa].
+        delta_p: Net internal overpressure (pi - pe) [Pa], zero or more.
         gamma_m: Material resistance factor, dimensionless.
         gamma_SC: Safety-class resistance factor for local buckling,
             dimensionless.
@@ -185,17 +193,24 @@ def local_buckling_combined_loading(
     _checks.require_finite("M", M)
     _checks.require_finite("S", S)
     _checks.require_finite("delta_p", delta_p)
+    if delta_p < 0:
+        raise ValueError(
+            f"delta_p must be non-negative, got {delta_p!r}. "
+            "Net external pressure requires a separate collapse check."
+        )
     _require_positive(D=D, t=t, f_y=f_y, gamma_m=gamma_m, gamma_SC=gamma_SC)
-    # Characteristic resistances divided by safety factors
-    M_c = (math.pi / 4.0) * D**2 * t * f_y / (gamma_m * gamma_SC)
-    p_c = 2.0 * f_y * t / (D * gamma_m * gamma_SC)
-    S_c = math.pi * D * t * f_y / (gamma_m * gamma_SC)
-
-    term_M = (M / M_c) ** 2
-    term_p = delta_p / p_c
-    term_S = abs(S) / S_c
-
-    return float(term_M + term_p + term_S)
+    # Carry the shared resistance and all three load terms through the
+    # addition before converting the utilization to a float.
+    diameter = decimal_fraction(D)
+    resistance = (decimal_fraction(t) * decimal_fraction(f_y)
+                  / (decimal_fraction(gamma_m) * decimal_fraction(gamma_SC)))
+    S_c = decimal_fraction(math.pi) * diameter * resistance
+    M_c = S_c * diameter / 4
+    p_c = 2 * resistance / diameter
+    term_M = (decimal_fraction(M) / M_c) ** 2
+    term_p = decimal_fraction(delta_p) / p_c
+    term_S = abs(decimal_fraction(S)) / S_c
+    return at_limit(term_M + term_p + term_S)
 
 
 def von_mises_equivalent_stress(

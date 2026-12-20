@@ -17,6 +17,7 @@ All stress values in psi, forces in lbf, stiffness in consistent units.
 import math
 
 from assetutilities.calculations import _checks
+from assetutilities.calculations._precision import damage_sum
 from assetutilities.calculations import sn_curve as _sn_curve
 
 # Seconds in a year (365.25 days)
@@ -128,12 +129,12 @@ def accumulate_fatigue_damage(
     Reference: derived here, the linear Palmgren-Miner sum
     D = sum(n_i / N_fi), each term from :func:`annual_fatigue_damage`.
     """
-    total = 0.0
+    fractions = []
     for i, (n_applied, n_f) in enumerate(blocks):
         _checks.require_non_negative(f"blocks[{i}] n_applied", n_applied)
         _checks.require_positive(f"blocks[{i}] n_f", n_f)
-        total += annual_fatigue_damage(n_applied, n_f)
-    return total
+        fractions.append(annual_fatigue_damage(n_applied, n_f))
+    return damage_sum(fractions)
 
 
 def sweeney_effective_stress(

@@ -28,6 +28,9 @@ from importlib import metadata
 from typing import Any
 
 from .casing_pipe import (
+    MAX_TEMPERATURE_F,
+    MAX_YIELD_PSI,
+    MIN_YIELD_PSI,
     CasingPipeProperties,
     collapse_factors,
     collapse_regime,
@@ -46,13 +49,10 @@ FUNCTION_ADDRESS = (
 # Yield strength spans the specified minimum yield of API 5CT grades H40
 # (40,000 psi) to Q125 (125,000 psi); the collapse-factor equations are used
 # for grades in that span.
-MIN_YIELD_PSI = 40_000.0
-MAX_YIELD_PSI = 125_000.0
 MIN_OD_IN = 1.0
 MAX_OD_IN = 30.0
 # Above 400 degF the derating factor would be extrapolated past its last point.
 MIN_TEMPERATURE_F = 0.0
-MAX_TEMPERATURE_F = 400.0
 DEFAULT_TEMPERATURE_F = 70.0
 
 INPUT_SCHEMA: dict[str, Any] = {
@@ -128,11 +128,11 @@ def _in_range(key: str, value: float) -> None:
     spec = INPUT_SCHEMA["properties"][key]
     low, high = spec.get("minimum"), spec.get("maximum")
     if low is not None and value < low:
-        raise ToolInputError(key, f"must be at least {low:g}, got {value:g}")
+        raise ToolInputError(key, f"must be at least {low:g}, got {value!r}")
     if high is not None and value > high:
-        raise ToolInputError(key, f"must be at most {high:g}, got {value:g}")
+        raise ToolInputError(key, f"must be at most {high:g}, got {value!r}")
     if "exclusiveMinimum" in spec and value <= spec["exclusiveMinimum"]:
-        raise ToolInputError(key, f"must be greater than {spec['exclusiveMinimum']:g}, got {value:g}")
+        raise ToolInputError(key, f"must be greater than {spec['exclusiveMinimum']:g}, got {value!r}")
 
 
 def _validate(payload: Any) -> dict[str, float]:

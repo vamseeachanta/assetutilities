@@ -10,10 +10,10 @@ References:
 - OTC2001-13109 — SCR Fatigue at Low Keulegan-Carpenter Number.
 """
 
-import math
 from typing import List, Tuple
 
 from assetutilities.calculations import _checks
+from assetutilities.calculations._precision import damage_sum
 from assetutilities.calculations.sn_curve import SNCurve, sn_cycles_to_failure
 
 # Threshold reduced velocity for VIV onset (Brooks 1987)
@@ -131,14 +131,14 @@ def fatigue_damage_tdz(
         )
     for i, n_i in enumerate(cycle_counts):
         _checks.require_non_negative(f"cycle_counts[{i}]", n_i)
-    damage = 0.0
+    fractions = []
     for i, (sigma, n_i, kc) in enumerate(zip(stress_ranges, cycle_counts, kc_numbers)):
         _checks.require_positive(f"stress_ranges[{i}]", sigma)
         _checks.require_non_negative(f"kc_numbers[{i}]", kc)
         soil_factor = soil_interaction_fatigue_factor(kc)
         n_f = sn_cycles_to_failure(sigma, SNCurve(a_param, m_param))
-        damage += n_i / n_f * soil_factor
-    return float(damage)
+        fractions.append(n_i / n_f * soil_factor)
+    return damage_sum(fractions)
 
 
 def scr_sn_fatigue_life(
