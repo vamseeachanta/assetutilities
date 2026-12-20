@@ -120,7 +120,7 @@ def _is_number(value: Any) -> bool:
 def _number(payload: dict, key: str) -> float:
     value = payload[key]
     if not _is_number(value) or not math.isfinite(value):
-        raise ToolInputError(key, "must be a finite number")
+        raise ToolInputError(key, f"must be a finite number, got {value!r}")
     return float(value)
 
 
@@ -132,7 +132,7 @@ def _in_range(key: str, value: float) -> None:
     if high is not None and value > high:
         raise ToolInputError(key, f"must be at most {high:g}, got {value:g}")
     if "exclusiveMinimum" in spec and value <= spec["exclusiveMinimum"]:
-        raise ToolInputError(key, f"must be greater than {spec['exclusiveMinimum']:g}")
+        raise ToolInputError(key, f"must be greater than {spec['exclusiveMinimum']:g}, got {value:g}")
 
 
 def _validate(payload: Any) -> dict[str, float]:

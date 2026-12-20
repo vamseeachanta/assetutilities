@@ -1,9 +1,15 @@
 # ABOUTME: Unit conversion functions for engineering quantities.
 # ABOUTME: All conversions are exact or traceable to NIST / SI definitions.
 
+"""Finite conversions. Forces, distances and gauge pressures may be signed.
+
+Mass is non-negative. Temperatures are absolute readings with a lower limit
+of 0 K, -273.15 °C or -459.67 °F. Invalid inputs raise ValueError.
+"""
 import math
 import numbers
 
+from assetutilities.constants._numeric import check_magnitude as _check_magnitude
 from assetutilities.constants import RHO_SEAWATER, G
 
 # ---------------------------------------------------------------------------
@@ -35,6 +41,7 @@ def psi_to_mpa(psi: float) -> float:
     The factor is computed from those exact definitions (issue #332):
     145.03773773 psi per MPa.
     """
+    _check_magnitude("psi", psi)
     return psi * _MPA_PER_PSI
 
 
@@ -52,6 +59,7 @@ def mpa_to_psi(mpa: float) -> float:
     The factor is computed from those exact definitions (issue #332):
     145.03773773 psi per MPa.
     """
+    _check_magnitude("mpa", mpa)
     return mpa * _PSI_PER_MPA
 
 
@@ -66,6 +74,7 @@ def bar_to_mpa(bar: float) -> float:
 
     Reference: 1 bar = 1e5 Pa = 0.1 MPa (exact, SI definition of the bar).
     """
+    _check_magnitude("bar", bar)
     return bar * 0.1
 
 
@@ -80,6 +89,7 @@ def mpa_to_bar(mpa: float) -> float:
 
     Reference: 1 bar = 1e5 Pa = 0.1 MPa (exact, SI definition of the bar).
     """
+    _check_magnitude("mpa", mpa)
     return mpa * 10.0
 
 
@@ -97,6 +107,7 @@ def kpa_to_psi(kpa: float) -> float:
     The factor is computed from those exact definitions (issue #332):
     145.03773773 psi per MPa.
     """
+    _check_magnitude("kpa", kpa)
     return mpa_to_psi(kpa / 1000.0)
 
 
@@ -141,6 +152,7 @@ def ft_to_m(ft: float) -> float:
     Reference: 1 international foot = 0.3048 m (exact), ISO 31-1 as named in the
     section header above.
     """
+    _check_magnitude("ft", ft)
     return ft * _M_PER_FT
 
 
@@ -156,6 +168,7 @@ def m_to_ft(m: float) -> float:
     Reference: 1 international foot = 0.3048 m (exact), ISO 31-1 as named in the
     section header above.
     """
+    _check_magnitude("m", m)
     return m * _FT_PER_M
 
 
@@ -170,6 +183,7 @@ def inch_to_mm(inch: float) -> float:
 
     Reference: 1 inch = 25.4 mm (exact), the international inch.
     """
+    _check_magnitude("inch", inch)
     return inch * _MM_PER_INCH
 
 
@@ -184,6 +198,7 @@ def mm_to_inch(mm: float) -> float:
 
     Reference: 1 inch = 25.4 mm (exact), the international inch.
     """
+    _check_magnitude("mm", mm)
     return mm * _INCH_PER_MM
 
 
@@ -209,6 +224,7 @@ def n_to_kn(n: float) -> float:
 
     Reference: SI prefix k = 1000 (exact).
     """
+    _check_magnitude("n", n)
     return n / 1000.0
 
 
@@ -223,6 +239,7 @@ def kn_to_n(kn: float) -> float:
 
     Reference: SI prefix k = 1000 (exact).
     """
+    _check_magnitude("kn", kn)
     return kn * 1000.0
 
 
@@ -238,6 +255,7 @@ def n_to_lbf(n: float) -> float:
     Reference: 1 lbf = 4.4482216152605 N (exact), NIST as named in the section
     header above.
     """
+    _check_magnitude("n", n)
     return n * _LBF_PER_N
 
 
@@ -253,6 +271,7 @@ def lbf_to_n(lbf: float) -> float:
     Reference: 1 lbf = 4.4482216152605 N (exact), NIST as named in the section
     header above.
     """
+    _check_magnitude("lbf", lbf)
     return lbf * _N_PER_LBF
 
 
@@ -268,6 +287,7 @@ def kn_to_kip(kn: float) -> float:
     Reference: 1 lbf = 4.4482216152605 N (exact), NIST as named in the section
     header above. 1 kip = 1000 lbf.
     """
+    _check_magnitude("kn", kn)
     return kn / _KN_PER_KIP
 
 
@@ -283,6 +303,7 @@ def kip_to_kn(kip: float) -> float:
     Reference: 1 lbf = 4.4482216152605 N (exact), NIST as named in the section
     header above. 1 kip = 1000 lbf.
     """
+    _check_magnitude("kip", kip)
     return kip * _KN_PER_KIP
 
 
@@ -310,6 +331,7 @@ def kg_to_lb(kg: float) -> float:
     Reference: 1 lb = 0.45359237 kg (exact), NIST as named in the section header
     above.
     """
+    _check_magnitude("kg", kg, minimum=0)
     return kg * _LB_PER_KG
 
 
@@ -325,6 +347,7 @@ def lb_to_kg(lb: float) -> float:
     Reference: 1 lb = 0.45359237 kg (exact), NIST as named in the section header
     above.
     """
+    _check_magnitude("lb", lb, minimum=0)
     return lb * _KG_PER_LB
 
 
@@ -339,6 +362,7 @@ def kg_to_tonne(kg: float) -> float:
 
     Reference: 1 tonne = 1000 kg (exact).
     """
+    _check_magnitude("kg", kg, minimum=0)
     return kg / 1000.0
 
 
@@ -353,6 +377,7 @@ def tonne_to_kg(tonne: float) -> float:
 
     Reference: 1 tonne = 1000 kg (exact).
     """
+    _check_magnitude("tonne", tonne, minimum=0)
     return tonne * 1000.0
 
 
@@ -383,6 +408,7 @@ def short_ton_to_tonne(short_ton: float) -> float:
     Reference: 1 short ton = 2000 lb = 907.18474 kg (exact), from 1 lb = 0.45359237 kg
     (NIST, as named in the section header above).
     """
+    _check_magnitude("short_ton", short_ton, minimum=0)
     return short_ton * _KG_PER_SHORT_TON / 1000.0
 
 
@@ -403,6 +429,7 @@ def celsius_to_fahrenheit(celsius: float) -> float:
     Reference: T(°F) = T(°C) * 9/5 + 32, as stated in the section header above
     (definition of the Fahrenheit scale).
     """
+    _check_magnitude("celsius", celsius, minimum=-273.15)
     return celsius * 9.0 / 5.0 + 32.0
 
 
@@ -418,6 +445,7 @@ def fahrenheit_to_celsius(fahrenheit: float) -> float:
     Reference: T(°F) = T(°C) * 9/5 + 32, as stated in the section header above
     (definition of the Fahrenheit scale).
     """
+    _check_magnitude("fahrenheit", fahrenheit, minimum=-459.67)
     return (fahrenheit - 32.0) * 5.0 / 9.0
 
 
@@ -433,6 +461,7 @@ def celsius_to_kelvin(celsius: float) -> float:
     Reference: T(K) = T(°C) + 273.15, as stated in the section header above
     (definition of the Celsius scale).
     """
+    _check_magnitude("celsius", celsius, minimum=-273.15)
     return celsius + 273.15
 
 
@@ -448,6 +477,7 @@ def kelvin_to_celsius(kelvin: float) -> float:
     Reference: T(K) = T(°C) + 273.15, as stated in the section header above
     (definition of the Celsius scale).
     """
+    _check_magnitude("kelvin", kelvin, minimum=0)
     return kelvin - 273.15
 
 

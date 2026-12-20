@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+from numbers import Real
 from typing import Any, Optional
 
+from assetutilities.constants._numeric import check_magnitude
 from assetutilities.units.quantity import TrackedQuantity
 
 UNIT_SYSTEMS: dict[str, dict[str, str]] = {
@@ -93,28 +95,37 @@ def parse_config_value(
     TrackedQuantity or the raw value if no unit can be determined.
     """
     # bool is an int subclass, but a flag is never a physical magnitude.
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, Real):
         return value
-
-    if explicit_unit is not None:
-        return TrackedQuantity(value, explicit_unit, source=source)
 
     quantity_type = FIELD_QUANTITY_MAP.get(field_name)
-    if quantity_type is None:
+    if quantity_type is None and explicit_unit is None:
         return value
 
-    system = UNIT_SYSTEMS.get(unit_system)
-    if system is None:
-        raise ValueError(
-            f"Unknown unit system '{unit_system}'. "
-            f"Available systems: {list(UNIT_SYSTEMS.keys())}"
-        )
+    # Engineering dimensions and strengths are magnitudes. Stresses and
+    # gauge pressures can be signed.
+    if quantity_type in ("length", "mass") or field_name in (
+        "youngs_modulus", "yield_strength", "ultimate_strength",
+    ):
+        check_magnitude(field_name, value, minimum=0)
+    if explicit_unit is not None:
+        unit = explicit_unit
+    else:
+        system = UNIT_SYSTEMS.get(unit_system)
+        if system is None:
+            raise ValueError(
+                f"Unknown unit system '{unit_system}'. "
+                f"Available systems: {list(UNIT_SYSTEMS.keys())}"
+            )
 
-    unit = system.get(quantity_type)
-    if unit is None:
-        return value
+        unit = system.get(quantity_type)
+        if unit is None:
+            return value
 
-    return TrackedQuantity(value, unit, source=source)
+    try:
+        return TrackedQuantity(value, unit, source=source)
+    except ValueError as exc:
+        raise ValueError(f"{field_name}: {exc}") from exc
 
 
 def parse_config_section(

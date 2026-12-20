@@ -16,11 +16,12 @@ def _check_rate(discount_rate: float) -> None:
 
 
 def _check_stream(name: str, values: Sequence[float]) -> None:
-    """Refuse an empty or non-finite yearly stream."""
+    """Require finite cash flows and non-negative physical output."""
     if len(values) == 0:
         raise ValueError(f"{name} must hold at least one value")
-    if not all(math.isfinite(value) for value in values):
-        raise ValueError(f"{name} must hold finite numbers only")
+    check = _checks.require_non_negative if name == "outputs" else _checks.require_finite
+    for index, value in enumerate(values):
+        check(f"{name}[{index}]", value)
 
 
 def net_present_value(costs: Sequence[float], discount_rate: float) -> float:
@@ -66,7 +67,7 @@ def levelized_cost(
     Args:
         costs: Sequence of costs by year, each in one currency (for example
             USD).
-        outputs: Sequence of output quantities by year (same length as costs),
+        outputs: Sequence of non-negative output quantities by year (same length as costs),
             in any one unit of output (for example MW·h or bbl).
         discount_rate: Annual discount rate as a decimal fraction per year,
             above -1.
@@ -117,7 +118,7 @@ def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) ->
         payments at the end of years 1 to n.
 
     Raises:
-        ValueError: If npv is not finite, discount_rate <= -1 or life_years < 1.
+        ValueError: If any argument is non-finite, discount_rate <= -1 or life_years < 1.
 
     Reference: the capital recovery factor of standard discounted cash flow,
     derived here as above; the module header names ISO 15663-2:2001
@@ -126,6 +127,7 @@ def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) ->
     if not math.isfinite(npv):
         raise ValueError(f"npv must be a finite number; got {npv}")
     _check_rate(discount_rate)
+    _checks.require_finite("life_years", life_years)
     if not life_years >= 1:
         raise ValueError(f"life_years must be at least 1; got {life_years}")
     r = discount_rate
@@ -176,6 +178,7 @@ def marine_transport_cost(
 ) -> float:
     """Return the total marine transportation cost.
 
+    All charges, rates and durations must be finite and non-negative.
     total = mobilization + transit_day_rate * transit_days + demobilization
 
     Args:
@@ -196,6 +199,10 @@ def marine_transport_cost(
     USD). The module header names an internal marine transportation
     document, which is not public and was not opened here.
     """
+    _checks.require_non_negative("mobilization", mobilization)
+    _checks.require_non_negative("transit_day_rate", transit_day_rate)
+    _checks.require_non_negative("transit_days", transit_days)
+    _checks.require_non_negative("demobilization", demobilization)
     return mobilization + transit_day_rate * transit_days + demobilization
 
 
@@ -239,6 +246,7 @@ def total_installed_cost(
 ) -> float:
     """Return the Total Installed Cost (TIC) of an asset.
 
+    All budget items must be finite and non-negative.
     TIC = equipment + transport + installation + commissioning + contingency
 
     Args:
@@ -258,4 +266,9 @@ def total_installed_cost(
 
     Reference: derived here, the sum of the five cost items.
     """
+    _checks.require_non_negative("equipment", equipment)
+    _checks.require_non_negative("transport", transport)
+    _checks.require_non_negative("installation", installation)
+    _checks.require_non_negative("commissioning", commissioning)
+    _checks.require_non_negative("contingency", contingency)
     return equipment + transport + installation + commissioning + contingency

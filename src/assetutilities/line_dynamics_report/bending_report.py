@@ -19,6 +19,8 @@ import re
 from dataclasses import dataclass
 from typing import Optional, Tuple, Union
 
+from assetutilities.calculations import _checks
+
 
 Scalar = Union[float, str]
 FILENAME_VALUE_CHARACTERS = 4
@@ -65,6 +67,9 @@ class ReportAllowables:
 
     def summary_values(self) -> Tuple[Scalar, ...]:
         """Allowable row H:AA; blank direct references become numeric zero."""
+        for name in ("moonpool_minimum_bend_radius_m", "layspan_minimum_bend_radius_m",
+                     "tulip_contact_load_kn"):
+            _checks.require_non_negative(name, getattr(self, name))
         return (
             "/", "/", "/", "/", "/", "/",
             self.moonpool_minimum_bend_radius_m,
@@ -185,6 +190,20 @@ def reduce_dynamics_row(
         if delimiter not in raw.case_filename:
             raise ValueError(f"Missing filename token: {delimiter}")
         return raw.case_filename.split(delimiter, 1)[1][:FILENAME_VALUE_CHARACTERS]
+
+    # The workbook uses signed current, tension, clearance and angle readings.
+    # Validate the entire row before a comparison or extremum can hide a NaN.
+    for name, value in vars(raw).items():
+        if name == "case_filename":
+            continue
+        if name in ("current_factor_dimensionless", "contact_load_kn",
+                    "moonpool_minimum_bend_radius_m", "layspan_minimum_bend_radius_m"):
+            _checks.require_non_negative(name, value)
+        else:
+            _checks.require_finite(name, value)
+    _checks.require_positive("full_turn_deg", convention.full_turn_deg)
+    _checks.require_finite("north_offset_deg", convention.north_offset_deg)
+    _checks.require_positive("straight_angle_deg", convention.straight_angle_deg)
 
     current_speed = raw.reference_current_speed_m_per_s * raw.current_factor_dimensionless
     current_direction = convention.north_offset_deg - raw.reference_current_direction_deg

@@ -228,13 +228,13 @@ def mcp_tool(payload: dict) -> dict:
             raise ToolInputError(key, "is required")
     value = payload["value"]
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ToolInputError("value", "must be a finite number")
+        raise ToolInputError("value", f"must be a finite number, got {value!r}")
     try:
         value = float(value)
     except OverflowError:
         value = math.inf
     if not math.isfinite(value):
-        raise ToolInputError("value", "must be a finite number")
+        raise ToolInputError("value", f"must be a finite number, got {value!r}")
 
     ureg = get_registry()
     source = _parse_unit(ureg, "from_unit", payload["from_unit"])
@@ -263,7 +263,7 @@ def mcp_tool(payload: dict) -> dict:
             "use delta_degC or delta_degF for a difference",
         )
     if absolute_temperature and quantity.to("kelvin").magnitude < 0:
-        raise ToolInputError("value", "is below absolute zero")
+        raise ToolInputError("value", f"must be at or above absolute zero, got {value!r} {source}")
     result = float(quantity.to(target).magnitude)
     if not math.isfinite(result):
         raise ToolInputError("value", "gives a result outside the number range")

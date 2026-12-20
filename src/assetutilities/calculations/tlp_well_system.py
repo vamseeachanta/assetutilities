@@ -40,6 +40,8 @@ def tendon_effective_tension(
     delta_T_hull (N - N = N). The module header lists the TLP papers this
     module was written from; none is traced to this line.
     """
+    _checks.require_positive("t_pretension", t_pretension)
+    _checks.require_finite("delta_t_hull", delta_t_hull)
     t_eff = t_pretension - delta_t_hull
     if t_eff <= 0.0:
         raise ValueError(
@@ -76,8 +78,9 @@ def riser_tensioner_stroke(
     wellhead to the displaced tensioner, sqrt((L + dv)^2 + dh^2), minus the
     nominal length L, all in m.
     """
-    if length <= 0.0:
-        raise ValueError(f"length must be positive; got {length}")
+    _checks.require_positive("length", length)
+    _checks.require_finite("delta_vert", delta_vert)
+    _checks.require_finite("delta_horiz", delta_horiz)
     stroke = math.sqrt((length + delta_vert) ** 2 + delta_horiz ** 2) - length
     return float(stroke)
 
@@ -119,6 +122,8 @@ def wellhead_fatigue_accumulation(
     :mod:`assetutilities.calculations.sn_curve`. The intercept A is in the
     stress unit of ``stress_ranges`` raised to m, times cycles.
     """
+    _checks.require_positive("a_param", a_param)
+    _checks.require_positive("m_param", m_param)
     if len(stress_ranges) != len(annual_cycles):
         raise ValueError(
             "stress_ranges and annual_cycles must have the same length; "
@@ -128,7 +133,8 @@ def wellhead_fatigue_accumulation(
     for i, n_annual in enumerate(annual_cycles):
         _checks.require_non_negative(f"annual_cycles[{i}]", n_annual)
     damage = 0.0
-    for sigma, n_annual in zip(stress_ranges, annual_cycles):
+    for i, (sigma, n_annual) in enumerate(zip(stress_ranges, annual_cycles)):
+        _checks.require_positive(f"stress_ranges[{i}]", sigma)
         n_total = n_annual * service_years
         n_f = sn_cycles_to_failure(sigma, SNCurve(a_param, m_param))
         damage += n_total / n_f
@@ -157,14 +163,18 @@ def riser_interference_check(
         is_clear is True when gap > min_gap.
 
     Raises:
-        ValueError: If any outer diameter is non-positive.
+        ValueError: If either diameter is non-positive, the distance or gap
+            requirement is negative, or any input is non-finite.
 
     Reference: derived here from the geometry of two parallel circles: the
     clear gap is the centre distance minus both radii, in m.
     """
-    if tensioned_riser_od <= 0.0 or drilling_riser_od <= 0.0:
+    _checks.require_non_negative("centre_to_centre", centre_to_centre)
+    _checks.require_non_negative("min_gap", min_gap)
+    if not (math.isfinite(tensioned_riser_od) and tensioned_riser_od > 0
+            and math.isfinite(drilling_riser_od) and drilling_riser_od > 0):
         raise ValueError(
-            "outer diameter must be positive; "
+            "outer diameter must be positive and finite, "
             f"got tensioned_riser_od={tensioned_riser_od}, "
             f"drilling_riser_od={drilling_riser_od}"
         )
@@ -197,10 +207,9 @@ def critical_damping_ratio(
     freedom oscillator, zeta = C / C_cr with C_cr = 2 * sqrt(K * M);
     (N·s/m) / sqrt(N/m * kg) is dimensionless.
     """
-    if K <= 0.0:
-        raise ValueError(f"K must be positive; got {K}")
-    if M <= 0.0:
-        raise ValueError(f"M must be positive; got {M}")
+    _checks.require_positive("K", K)
+    _checks.require_positive("M", M)
+    _checks.require_non_negative("C", C)
     zeta = C / (2.0 * math.sqrt(K * M))
     return float(zeta)
 
@@ -226,16 +235,16 @@ def platform_set_down(
         Vertical set-down delta_z [m] (positive downward).
 
     Raises:
-        ValueError: If length is non-positive or delta_horiz >= length.
+        ValueError: If length is non-positive or abs(delta_horiz) >= length.
 
     Reference: derived here from the geometry of a rigid tendon of length L
     pivoting about its anchor: delta_z = L * (1 - cos(arcsin(dh / L))), in m.
     """
-    if length <= 0.0:
-        raise ValueError(f"length must be positive; got {length}")
-    if delta_horiz >= length:
+    _checks.require_positive("length", length)
+    _checks.require_finite("delta_horiz", delta_horiz)
+    if abs(delta_horiz) >= length:
         raise ValueError(
-            f"delta_horiz must be less than length; "
+            f"magnitude of delta_horiz must be less than length, "
             f"got delta_horiz={delta_horiz}, length={length}"
         )
     theta = math.asin(delta_horiz / length)

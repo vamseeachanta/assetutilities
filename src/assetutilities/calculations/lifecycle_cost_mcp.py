@@ -153,7 +153,7 @@ def _stream(payload: dict, key: str) -> list[float]:
     for index, value in enumerate(values):
         field = f"{key}[{index}]"
         if not _is_number(value):
-            raise ToolInputError(field, "must be a finite number")
+            raise ToolInputError(field, f"must be a finite number, got {value!r}")
         problem = _range_error(field, float(value), spec["items"])
         if problem:
             raise ToolInputError(field, problem)
@@ -184,7 +184,7 @@ def _validate(payload: Any) -> dict[str, Any]:
 
     rate = payload["discount_rate"]
     if not _is_number(rate):
-        raise ToolInputError("discount_rate", "must be a finite number")
+        raise ToolInputError("discount_rate", f"must be a finite number, got {rate!r}")
     problem = _range_error(
         "discount_rate", float(rate), INPUT_SCHEMA["properties"]["discount_rate"]
     )
@@ -194,7 +194,7 @@ def _validate(payload: Any) -> dict[str, Any]:
 
     life = payload["life_years"]
     if isinstance(life, bool) or not isinstance(life, int):
-        raise ToolInputError("life_years", "must be a whole number of years")
+        raise ToolInputError("life_years", f"must be a whole number of years, got {life!r}")
     problem = _range_error("life_years", life, INPUT_SCHEMA["properties"]["life_years"])
     if problem:
         raise ToolInputError("life_years", problem)

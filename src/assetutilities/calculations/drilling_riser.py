@@ -55,6 +55,10 @@ def gardner_bottom_tension(
     Returns:
         Bottom tension in lbf.
     """
+    _checks.require_non_negative("w_air_lbf_per_ft", w_air_lbf_per_ft)
+    _checks.require_non_negative("w_buoyancy_lbf_per_ft", w_buoyancy_lbf_per_ft)
+    _checks.require_non_negative("length_ft", length_ft)
+    _checks.require_non_negative("bop_weight_lbf", bop_weight_lbf)
     return (w_air_lbf_per_ft - w_buoyancy_lbf_per_ft) * length_ft - bop_weight_lbf
 
 
@@ -78,6 +82,10 @@ def gardner_top_tension(
     The module header lists Gardner et al. (1982) for the drilling riser
     tension method; this sum has not been checked against that paper.
     """
+    _checks.require_finite("bottom_tension_lbf", bottom_tension_lbf)
+    # Submerged weight can be negative for buoyant segments.
+    for i, weight in enumerate(segment_weights_lbf):
+        _checks.require_finite(f"segment_weights_lbf[{i}]", weight)
     return bottom_tension_lbf + sum(segment_weights_lbf)
 
 
@@ -189,8 +197,7 @@ def grant_faired_drag_coefficient(
     Raises:
         ValueError: If cd_bare < 0 or reduction_factor is outside (0, 1].
     """
-    if cd_bare < 0.0:
-        raise ValueError(f"cd_bare must be non-negative, got {cd_bare}")
+    _checks.require_non_negative("cd_bare", cd_bare)
     if not 0.0 < reduction_factor <= 1.0:
         raise ValueError(
             f"reduction_factor must be in (0, 1], got {reduction_factor}"
@@ -246,6 +253,8 @@ def dsouza_flex_riser_effective_weight(
     Returns:
         Effective submerged weight per foot (lbf/ft).
     """
+    _checks.require_non_negative("weight_in_air_lbf_per_ft", weight_in_air_lbf_per_ft)
+    _checks.require_non_negative("displaced_fluid_weight_lbf_per_ft", displaced_fluid_weight_lbf_per_ft)
     return weight_in_air_lbf_per_ft - displaced_fluid_weight_lbf_per_ft
 
 
@@ -269,12 +278,11 @@ def vandiver_lock_in_velocity(
         Critical current velocity for lock-in onset in ft/s.
 
     Raises:
-        ValueError: If strouhal_number is not positive.
+        ValueError: If the frequency, diameter or Strouhal number is not positive and finite.
     """
-    if strouhal_number <= 0.0:
-        raise ValueError(
-            f"strouhal_number must be positive, got {strouhal_number}"
-        )
+    _checks.require_positive("natural_frequency_hz", natural_frequency_hz)
+    _checks.require_positive("diameter_ft", diameter_ft)
+    _checks.require_positive("strouhal_number", strouhal_number)
     return natural_frequency_hz * diameter_ft / strouhal_number
 
 
@@ -305,10 +313,8 @@ def miller_mud_column_pressure(
     Raises:
         ValueError: If mud_weight_ppg < 0 or depth_ft < 0.
     """
-    if mud_weight_ppg < 0.0:
-        raise ValueError(f"mud_weight_ppg must be non-negative, got {mud_weight_ppg}")
-    if depth_ft < 0.0:
-        raise ValueError(f"depth_ft must be non-negative, got {depth_ft}")
+    _checks.require_non_negative("mud_weight_ppg", mud_weight_ppg)
+    _checks.require_non_negative("depth_ft", depth_ft)
     return _MUD_PRESSURE_FACTOR * mud_weight_ppg * depth_ft
 
 
@@ -337,17 +343,18 @@ def imas_scr_response_amplification(
         Response amplification factor, dimensionless.
 
     Raises:
-        ValueError: If current_velocity is negative.
+        ValueError: If any input is non-finite, speed or A is negative, or B is negative at zero speed.
 
     Reference: Imas et al., "Sensitivity of SCR Response and Fatigue" (OTC),
     as listed in the module header without a year; A and B are the caller's
     fitted coefficients, and the power-law form has not been checked against
     the paper.
     """
-    if current_velocity < 0.0:
-        raise ValueError(
-            f"current_velocity must be non-negative, got {current_velocity}"
-        )
+    _checks.require_non_negative("current_velocity", current_velocity)
+    _checks.require_non_negative("A", A)
+    _checks.require_finite("B", B)
+    if current_velocity == 0 and B < 0:
+        raise ValueError(f"B must be non-negative at zero current_velocity, got {B!r}")
     return A * current_velocity ** B
 
 
@@ -374,6 +381,10 @@ def berner_riser_effective_tension(
     Returns:
         Effective tension in lbf at the base of the riser.
     """
+    _checks.require_non_negative("top_tension_lbf", top_tension_lbf)
+    _checks.require_non_negative("riser_length_ft", riser_length_ft)
+    _checks.require_finite("submerged_weight_lbf_per_ft", submerged_weight_lbf_per_ft)
+    _checks.require_finite("vessel_offset_tension_delta_lbf", vessel_offset_tension_delta_lbf)
     return (
         top_tension_lbf
         - submerged_weight_lbf_per_ft * riser_length_ft

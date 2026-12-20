@@ -28,9 +28,8 @@ def equivalent_diameter(n: int, diameter: float) -> float:
     of diameter D (n * pi * D² / 4 = pi * D_eq² / 4), in m.
     """
     if not isinstance(n, int) or n < 1:
-        raise ValueError("n must be a positive integer")
-    if diameter <= 0.0:
-        raise ValueError("diameter must be positive")
+        raise ValueError(f"n must be a positive integer, got {n!r}")
+    _checks.require_positive("diameter", diameter)
     return math.sqrt(n) * diameter
 
 
@@ -55,7 +54,7 @@ def de_equivalencing_factor(n: int) -> float:
     inverse of the sqrt(n) of :func:`equivalent_diameter`.
     """
     if not isinstance(n, int) or n < 1:
-        raise ValueError("n must be a positive integer")
+        raise ValueError(f"n must be a positive integer, got {n!r}")
     return 1.0 / math.sqrt(n)
 
 

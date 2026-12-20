@@ -138,7 +138,7 @@ td,th{padding:10px;text-align:left;border-bottom:1px solid var(--hairline)}
 <li>Restrict this example to deterministic, annually dated cost arithmetic.
 <ul><li>Supply a complete cost register, a stated currency and price date, consistent escalation and discounting, and comparable service before selecting an asset alternative. This follows the study-basis and discounting treatment in <a href="#ref-nist">Reference 1</a>, chapters 2 and 3.</li></ul></li>
 <li>Check input domains before using the cost utilities.
-<ul><li>The annual-cost function divides by zero for a zero discount rate or zero duration. Levelized cost divides by zero for zero discounted output and does not reject unequal stream lengths. Event-based maintenance refuses a zero, negative or non-finite mean time between failures (issue 328). Add explicit domain handling and tests before exposing these inputs to an unattended decision tool.</li></ul></li>
+<ul><li>At zero discount, annual cost equals present cost divided by service life. Use a finite life of at least one year. Costs may include receipts. Output quantities must be non-negative and at least one must be positive. Event-based maintenance requires a positive, finite mean time between failures.</li></ul></li>
 <li>Resolve the structural calculation basis before design use.
 <ul><li>The buckle-arrest expression is dimensionally inconsistent with its stated output unit; the natural-frequency expression was corrected and the cross-flow response routine withdrawn in issues 317 and 318. Casing collapse includes approximate regime selection. These routines require dimensional correction, edition-specific source checking and reference cases before their outputs are used as design evidence. Source locations are given in <a href="#s9-2">Section 9.2</a>.</li></ul></li>
 </ul>
@@ -178,12 +178,12 @@ annual_cost = annual_equivalent_cost(present_cost, rate, {{ number('years') }})<
 <h3 id="s10-contract">10.2 Input and output contracts</h3>
 <p>The selected functions consume caller-defined cash streams and return scalar values. No unit conversion, price-date reconciliation or source lookup is performed by those functions.</p>
 <div class="table-wrap"><table><thead><tr><th>Function</th><th>Inputs</th><th>Output and domain concern</th></tr></thead><tbody>
-<tr><td>Present cost</td><td>Annual cost list, base-date element first; decimal annual rate</td><td>Caller currency. An empty list returns zero; the caller establishes valid finite rates and costs.</td></tr>
-<tr><td>Annual equivalent cost</td><td>Present cost, decimal annual rate, integer duration in years</td><td>Currency/year. Zero rate and zero duration are not handled.</td></tr>
-<tr><td>Levelized output cost</td><td>Costs, outputs and annual rate</td><td>Currency/output unit. Equal timing and nonzero discounted output are caller obligations.</td></tr>
+<tr><td>Present cost</td><td>Annual cost list, base-date element first; decimal annual rate</td><td>Caller currency. Supply at least one finite cost and a finite rate above −1.</td></tr>
+<tr><td>Annual equivalent cost</td><td>Present cost, decimal annual rate, integer duration in years</td><td>Currency/year. Service life must be finite and at least one year.</td></tr>
+<tr><td>Levelized output cost</td><td>Costs, outputs and annual rate</td><td>Currency/output unit. Supply equal-length streams and positive total discounted output.</td></tr>
 <tr><td>Event-based maintenance</td><td>Cost per event, mean time between failures in years, elapsed years</td><td>Currency. Positive mean time between failures and an appropriate event-rate model are required.</td></tr>
-<tr><td>Transport and installed cost</td><td>Cost components, day rate and days where applicable</td><td>Currency. Matching currency and price date are required.</td></tr>
-<tr><td>Effective transit duration</td><td>Nominal days and downtime fraction</td><td>Days. A fraction below zero or at least unity is rejected; a negative nominal duration is not rejected.</td></tr>
+<tr><td>Transport and installed cost</td><td>Cost components, day rate and days where applicable</td><td>Currency. Use finite, non-negative inputs with matching currency and price date.</td></tr>
+<tr><td>Effective transit duration</td><td>Nominal days and downtime fraction</td><td>Days. Nominal days must be non-negative. Downtime must be at least zero and less than one.</td></tr>
 </tbody><caption>Table 3. Lifecycle-cost input contracts and enforced or caller-supplied restrictions.</caption></table></div>
 <h3>10.3 Cash-flow detail and data register</h3>
 <p>The dated payments and their present values are presented below. True zero entries represent the absence of a payment in this illustration, without describing omitted asset costs.</p>

@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import functools
 import inspect
+from numbers import Number
 from typing import Any, Callable
 
-from assetutilities.units.quantity import ProvenanceEntry, TrackedQuantity
+import numpy as np
+
+from assetutilities.units.quantity import ProvenanceEntry, TrackedQuantity, _check_quantity
+from assetutilities.units.registry import get_registry
 
 
 def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -18,9 +22,9 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
 
     When a parameter is a ``TrackedQuantity`` it is converted to the expected
     unit (recording provenance), and its magnitude is extracted before the
-    function body runs.  Raw ``float`` / ``int`` arguments pass through
-    unchanged for backward compatibility.  Mixed arguments (some tracked, some
-    raw) are supported.
+    function body runs.  Raw magnitudes with declared units must be finite
+    and absolute temperatures must be at least 0 K. Raw and tracked inputs
+    may be mixed. Raw values pass through unchanged.
 
     The return value is wrapped in a ``TrackedQuantity`` if ``_return`` is
     specified **and** at least one input was a ``TrackedQuantity``.
@@ -47,6 +51,8 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
             for name, value in list(bound.arguments.items()):
                 expected_unit = unit_specs.get(name)
 
+                if expected_unit is not None and isinstance(value, (Number, list, tuple, np.ndarray)):
+                    _check_quantity(name, get_registry().Quantity(value, expected_unit))
                 if isinstance(value, TrackedQuantity):
                     had_tracked = True
 
@@ -55,6 +61,7 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
                         provenance_entries.extend(converted.provenance)
                         bound.arguments[name] = converted.magnitude
                     else:
+                        _check_quantity(name, value._quantity)
                         provenance_entries.extend(value.provenance)
                         bound.arguments[name] = value.magnitude
 

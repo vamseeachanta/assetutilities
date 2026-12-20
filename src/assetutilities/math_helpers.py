@@ -2,6 +2,14 @@
 import math
 from typing import List
 
+from assetutilities.calculations import _checks
+
+
+def _check_samples(xs: List[float], ys: List[float]) -> None:
+    for name, values in (("xs", xs), ("ys", ys)):
+        for i, value in enumerate(values):
+            _checks.require_finite(f"{name}[{i}]", value)
+
 
 def linear_interp(
     x: float,
@@ -12,6 +20,8 @@ def linear_interp(
     allow_extrapolation: bool = False,
 ) -> float:
     """Linear interpolation between two points."""
+    for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1)):
+        _checks.require_finite(name, value)
     if not allow_extrapolation:
         lo, hi = min(x0, x1), max(x0, x1)
         if x < lo - 1e-12 or x > hi + 1e-12:
@@ -29,6 +39,7 @@ def table_interp_1d(
 
     Outside the table the first or last value is returned. NaN gives NaN.
     """
+    _check_samples(xs, ys)
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     if len(xs) < 2:
@@ -40,6 +51,7 @@ def table_interp_1d(
     # NaN fails every comparison below and would come out as the last value.
     if math.isnan(x):
         return math.nan
+    _checks.require_finite("x", x)
 
     # Clamp to table bounds
     if x <= xs[0]:
@@ -59,8 +71,8 @@ def log_linear_interp(
     x: float, x0: float, y0: float, x1: float, y1: float
 ) -> float:
     """Log-log interpolation (linear in log-log space)."""
-    if x0 <= 0 or x1 <= 0 or y0 <= 0 or y1 <= 0 or x <= 0:
-        raise ValueError("All values must be positive for log interpolation")
+    for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1)):
+        _checks.require_positive(name, value)
     log_x = math.log10(x)
     log_x0 = math.log10(x0)
     log_x1 = math.log10(x1)
@@ -72,6 +84,7 @@ def log_linear_interp(
 
 def trapezoidal(xs: List[float], ys: List[float]) -> float:
     """Composite trapezoidal rule for numerical integration."""
+    _check_samples(xs, ys)
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     if len(xs) < 2:
@@ -89,6 +102,7 @@ def simpsons(xs: List[float], ys: List[float]) -> float:
     The two intervals of each pair must have the same width; the rule is wrong
     otherwise, so uneven spacing raises ``ValueError``.
     """
+    _check_samples(xs, ys)
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     n = len(xs)
@@ -113,10 +127,8 @@ def simpsons(xs: List[float], ys: List[float]) -> float:
 
 def _validate_pipe_dims(od_m: float, wt_m: float) -> None:
     """Validate outer diameter and wall thickness for pipe geometry calculations."""
-    if od_m <= 0:
-        raise ValueError(f"od_m must be positive, got {od_m}")
-    if wt_m <= 0:
-        raise ValueError(f"wt_m must be positive, got {wt_m}")
+    _checks.require_positive("od_m", od_m)
+    _checks.require_positive("wt_m", wt_m)
     if wt_m >= od_m / 2:
         raise ValueError(
             f"wt_m ({wt_m}) must be less than od_m/2 ({od_m / 2})"

@@ -119,6 +119,7 @@ class CasingPipeProperties:
     @property
     def id_in(self) -> float:
         """Inside diameter, inches: ID = OD - 2*t."""
+        _require_geometry(self.od_in, self.wall_thickness_in, "id_in")
         return self.od_in - 2.0 * self.wall_thickness_in
 
     @property
@@ -129,6 +130,7 @@ class CasingPipeProperties:
     @property
     def dt_ratio(self) -> float:
         """Diameter-to-thickness ratio: OD / t."""
+        _require_geometry(self.od_in, self.wall_thickness_in, "dt_ratio")
         return self.od_in / self.wall_thickness_in
 
 
@@ -175,6 +177,9 @@ def burst_pressure_rating(pipe: CasingPipeProperties) -> float:
     Returns:
         Burst pressure rating in psi.
     """
+    # The caller can edit the record after construction.
+    _require_geometry(pipe.od_in, pipe.wall_thickness_in, "burst_pressure_rating")
+    _require_positive_in("yield_strength_psi", pipe.yield_strength_psi, "burst_pressure_rating")
     yp = pipe.yield_strength_psi
     t = pipe.wall_thickness_in
     od = pipe.od_in
@@ -323,15 +328,14 @@ def axial_tensile_yield_strength(pipe: CasingPipeProperties) -> float:
         pipe: Casing/tubing geometric and material properties.
 
     Returns:
-        Axial tensile yield force in lbf (psi * in² = lbf). The pipe geometry
-        is not checked, so a wall of OD/2 or more, or a negative wall, still
-        gives a number (issue #330).
+        Axial tensile yield force in lbf (psi * in² = lbf).
 
     Reference: derived here, pipe-body yield F = Yp * pi / 4 * (OD² - ID²),
     the same expression the ``casing_rating`` MCP tool states. The module
     header names API TR 5C3 (2008) and ISO TR 10400 (2007) for the casing
     ratings; the clause has not been checked.
     """
+    _require_positive_in("yield_strength_psi", pipe.yield_strength_psi, "axial_tensile_yield_strength")
     return pipe.yield_strength_psi * pipe.cross_sectional_area_in2
 
 
@@ -402,6 +406,8 @@ def temperature_derating_factor(temperature_f: float) -> float:
     Returns:
         Dimensionless derating factor in the range (0, 1].
     """
+    if not math.isfinite(temperature_f) or temperature_f < -459.67:
+        raise ValueError(f"temperature_f must be finite and at least -459.67 °F, got {temperature_f!r}")
     if temperature_f <= 200.0:
         return 1.0
     # Linear reduction: 1% per 33.3 °F above 200 °F (approximately)

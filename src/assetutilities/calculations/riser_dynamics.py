@@ -106,12 +106,15 @@ def hydrodynamic_damping_ratio(
         Hydrodynamic damping ratio zeta_h (dimensionless).
 
     Raises:
-        ValueError: If mass_per_unit_length or natural_frequency are not positive.
+        ValueError: If any input is non-finite, drag or speed is negative,
+            or mass, frequency, density or diameter is not positive.
     """
-    if mass_per_unit_length <= 0.0:
-        raise ValueError("mass_per_unit_length must be positive")
-    if natural_frequency <= 0.0:
-        raise ValueError("natural_frequency must be positive")
+    _checks.require_positive("mass_per_unit_length", mass_per_unit_length)
+    _checks.require_positive("natural_frequency", natural_frequency)
+    _checks.require_positive("fluid_density", fluid_density)
+    _checks.require_positive("diameter", diameter)
+    _checks.require_non_negative("drag_coefficient", drag_coefficient)
+    _checks.require_non_negative("current_velocity", current_velocity)
     return (
         drag_coefficient * fluid_density * diameter * current_velocity
         / (4.0 * math.pi * mass_per_unit_length * natural_frequency)
@@ -143,10 +146,8 @@ def viv_fatigue_correction_factor(
     attributes the correction to Huse, but no paper or year is given in the
     repository, so it is not cited.
     """
-    if correlation_length <= 0.0:
-        raise ValueError("correlation_length must be positive")
-    if span_length <= 0.0:
-        raise ValueError("span_length must be positive")
+    _checks.require_positive("correlation_length", correlation_length)
+    _checks.require_positive("span_length", span_length)
     return min(correlation_length / span_length, 1.0)
 
 
@@ -169,8 +170,7 @@ def norton_drag_coefficient(reynolds_number: float) -> float:
     Raises:
         ValueError: If reynolds_number is not positive.
     """
-    if reynolds_number <= 0.0:
-        raise ValueError("reynolds_number must be positive")
+    _checks.require_positive("reynolds_number", reynolds_number)
     RE_SUBCRITICAL = 2.0e5
     RE_SUPERCRITICAL = 5.0e5
     CD_SUBCRITICAL = 1.2

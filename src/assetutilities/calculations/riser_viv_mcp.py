@@ -122,7 +122,7 @@ def _number(payload: dict, key: str) -> float:
         or isinstance(value, bool)
         or not math.isfinite(value)
     ):
-        raise ToolInputError(key, "must be a finite number")
+        raise ToolInputError(key, f"must be a finite number, got {value!r}")
     return float(value)
 
 
