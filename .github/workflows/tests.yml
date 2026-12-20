@@ -32,6 +32,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  UV_PYTHON: "3.12"
+
 jobs:
   # Source hygiene, repo-structure contract, the wheel-package-data guard
   # (assetutilities#88) and the selected tests. The tests used to fan out into
@@ -39,6 +42,7 @@ jobs:
   # whole tree runs in under a minute on one runner, so the extra jobs only
   # added start-up time.
   gates:
+    timeout-minutes: 20
     name: Gates
     runs-on: >-
       ${{ vars.PR_GATE_RUNNER == 'self-hosted-arm64'
@@ -49,7 +53,7 @@ jobs:
               || github.event_name == 'workflow_dispatch')
           && fromJSON('["self-hosted", "Linux", "ARM64"]') || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
@@ -107,13 +111,13 @@ jobs:
           echo "tested=$tested first_parent=${parents[0]} second_parent=${parents[1]} tip=$tip event_base=$EVENT_BASE_SHA tree=$tree"
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
 
       # uv keeps its download cache between runs, keyed on uv.lock.
       - name: Install uv (with cache)
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
