@@ -115,6 +115,16 @@ jobs:
       - name: Install dependencies
         run: uv sync --group test --python 3.12
 
+      # Share the hosted runner and test environment. These checks must run
+      # even when the changed files select only smoke tests.
+      - name: Test PDF workflow, Word output and converter behavior
+        id: pdf_checks
+        if: github.event_name == 'pull_request'
+        run: >-
+          uv run python -m pytest -q -p no:cacheprovider --timeout=60
+          tests/workflows/test_pdf_integration_triggers.py
+          tests/modules/reportgen/test_standard_report.py
+
       # Runs before and apart from the selected tests: a broken selector must
       # not be able to deselect its own tests.
       - name: Test the gate itself (triggers, release tooling, selector)
@@ -166,6 +176,10 @@ jobs:
         shell: bash
         env:
           TARGETS: ${{ steps.select.outputs.xdist_targets }}
+          # Main and manual runs still collect both files in the fast suite.
+          PYTEST_ADDOPTS: >-
+            ${{ steps.pdf_checks.outcome == 'success' &&
+            '--deselect=tests/workflows/test_pdf_integration_triggers.py:: --deselect=tests/modules/reportgen/test_standard_report.py::' || '' }}
         run: |
           set -euo pipefail
           # Known-broken tests listed in scripts/ci/quarantine.txt are skipped.
