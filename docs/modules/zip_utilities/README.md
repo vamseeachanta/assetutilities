@@ -14,9 +14,16 @@ The ZIP Utilities module provides powerful tools for creating ZIP archives from 
 
 ## Overview
 
-The ZIP utilities module creates ZIP archives by grouping files based on their stem (common filename prefix). It supports:
+Each input file goes into the ZIP for the longest matching marker stem across
+all configured marker extensions. For example, with markers `caseA.yml` and
+`caseA_mod.yml`, only `caseA_mod.zip` receives `caseA_mod.csv`. The file
+`caseA_part2.csv` still goes into `caseA.zip`. If two matching stems have the
+same length, the first in the marker list wins.
 
-- **Stem-based grouping**: Groups files with common prefixes into single ZIP files
+A stem can occur anywhere in the filename. A digit at either end of the stem
+must match the edge of a number, so `run_1` matches `old_run_1_part2.csv`
+but skips `run_10.csv`.
+
 - **Parallel processing**: Processes multiple stems simultaneously for high performance
 - **Flexible directory structure**: Separates stem directories from files to be zipped
 - **Multiple file extensions**: Can process different file types simultaneously
