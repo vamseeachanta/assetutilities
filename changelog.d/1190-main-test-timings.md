@@ -1,0 +1,1 @@
+- Main pushes keep the selected tests and their durations in a separate timing report.
