@@ -2,8 +2,7 @@
 
 | Path | Purpose | Owner | Rules |
 | --- | --- | --- | --- |
-| .claude/ | Holds repository instructions, settings, hooks and skill guides for Claude. |  |  |
-| .claude/hooks/ | Contains scripts for pre-task readiness checks and recording corrections. |  |  |
+| .claude/ | Holds repository instructions, settings and skill guides for Claude. |  |  |
 | .claude/skills/ | Indexes skill guides for tabular data, PDF processing and visualization. |  |  |
 | .claude/skills/data-management/ | Explains how to load, filter and transform tabular data using YAML configuration. |  |  |
 | .claude/skills/pdf-utilities/ | Explains how to extract tables, edit pages and work with forms and comments in PDFs. |  |  |
@@ -151,7 +150,6 @@
 | scripts/git/ | Provides Git utilities for branch maintenance and daily repository operations. |  |  |
 | scripts/hygiene/ | Checks the source tree for layout and Python style violations. |  |  |
 | scripts/maintenance/ | Verifies the repository structure and checks package data in built wheels. |  |  |
-| scripts/monitoring/ | Provides scripts for checking Claude usage and suggesting a model. |  |  |
 | scripts/powershell/ | Contains a PowerShell script that checks multiple Git repositories for changes. |  |  |
 | scripts/release/ | Builds Python distributions and validates release artifacts. |  |  |
 | scripts/reporting/ | Builds the developer tools HTML report and its change data from public API calls. |  |  |

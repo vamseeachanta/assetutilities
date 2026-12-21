@@ -1,7 +1,7 @@
 # AssetUtilities workflow registry schema (`schema_version: 2`)
 
-> Canonical schema-of-record: `workspace-hub/docs/standards/WORKFLOW_REGISTRY_SCHEMA.md`
-> (workspace-hub#3295). This file is the assetutilities-local companion. It documents the
+> This file is the schema of record for this registry. It follows the cross-repository schema
+> agreed in workspace-hub#3295 (that repository is retired). It documents the
 > `result:` descriptor owned by workspace-hub#3282 and the invocation/resolver contract.
 
 `docs/registry/workflows.yaml` declares `schema_version: 2` — one documented **additive

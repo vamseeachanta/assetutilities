@@ -2,9 +2,7 @@ version: 1
 depth: 3
 entries:
   - path: .claude/
-    purpose: "Holds repository instructions, settings, hooks and skill guides for Claude."
-  - path: .claude/hooks/
-    purpose: "Contains scripts for pre-task readiness checks and recording corrections."
+    purpose: "Holds repository instructions, settings and skill guides for Claude."
   - path: .claude/skills/
     purpose: "Indexes skill guides for tabular data, PDF processing and visualization."
   - path: .claude/skills/data-management/
@@ -299,8 +297,6 @@ entries:
     purpose: "Checks the source tree for layout and Python style violations."
   - path: scripts/maintenance/
     purpose: "Verifies the repository structure and checks package data in built wheels."
-  - path: scripts/monitoring/
-    purpose: "Provides scripts for checking Claude usage and suggesting a model."
   - path: scripts/powershell/
     purpose: "Contains a PowerShell script that checks multiple Git repositories for changes."
   - path: scripts/release/
