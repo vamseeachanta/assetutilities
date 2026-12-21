@@ -39,7 +39,9 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
+      # The nightly full suite installs the converter and includes pdf_integration.
       - name: Install LibreOffice Writer and Liberation Sans
+        if: github.event_name != 'pull_request'
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libreoffice-writer fonts-liberation
@@ -54,4 +56,5 @@ jobs:
         run: uv run python -m pytest tests/modules/reportgen/test_standard_report.py -q -p no:cacheprovider
 
       - name: Run PDF integration test
+        if: github.event_name != 'pull_request'
         run: uv run python -m pytest tests/modules/reportgen/test_standard_report.py -q -p no:cacheprovider -m pdf_integration

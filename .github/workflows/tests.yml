@@ -154,25 +154,21 @@ jobs:
       # tests/ci) plus the tests of the modules it touches. A change to shared
       # code (pyproject, uv.lock, conftest, pytest.ini, common/base modules, CI
       # files) selects the whole tree: it runs in about a minute with xdist, so
-      # there is no need to guess at importers. Main tests the push range.
-      # Manual runs and missing bases take the full tree. The nightly adds the
-      # slow LibreOffice PDF tests and the benchmark timings.
+      # there is no need to guess at importers. Main and manual runs cover
+      # the full fast suite. Nightly adds slow tests and benchmark timings.
       - name: Select tests for the changed files
         id: select
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            # HEAD is the local merge built above: parent 1 is the base tip.
-            git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
-          elif [[ "$EVENT_NAME" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            git diff --no-renames --name-only "$BEFORE" HEAD > "$RUNNER_TEMP/changed-files.txt"
-          else
-            echo pyproject.toml > "$RUNNER_TEMP/changed-files.txt"  # core path -> whole tree
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "xdist_targets=tests" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # HEAD is the local merge built above: parent 1 is the base tip.
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
           echo "Changed files:"; cat "$RUNNER_TEMP/changed-files.txt"
           python3 scripts/ci/select_test_targets.py --files-from "$RUNNER_TEMP/changed-files.txt" | tee -a "$GITHUB_OUTPUT"
 

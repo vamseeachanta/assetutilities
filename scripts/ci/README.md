@@ -1,8 +1,8 @@
 # Main health and workflow times
 
-The Tests workflow always ran the full fast suite on main by substituting a packaging change for the actual diff. The PR selector missed several report templates and published files. Both events now exercise the same routes. An unavailable push base expands to the full tree. The gallery and strict docs build run once per merge. The hygiene workflow checks the pushed tree and PR head. Gates also checks the PR merge tree.
+Pull requests run smoke tests and tests for changed modules. Core changes, main pushes and manual runs cover the full fast suite. Nightly runs include slow tests and benchmark timings. The PDF job checks Word output and converter behavior on every PR. Actual conversion runs on main, nightly and on manual PDF runs.
 
-Expect ordinary PRs around 1–2 minutes, with the full suite once nightly. Core changes still expand to the whole test tree.
+All four PR workflows cancel superseded runs. The docs build caches dependencies by `uv.lock`. The hygiene workflow checks the pushed tree and PR head. Gates also checks the PR merge tree.
 
 Run `python3.12 scripts/ci/main_health.py` with GitHub CLI access. The command prints one JSON record. Exit 0 requires successful push workflows at the current main commit and a successful scheduled run started within 36 hours. This allows 12 hours for scheduling delays. Exit 1 includes incomplete checks and lookup errors. Both normal and `--dry-run` modes are read-only. The log lists test identifiers found in failed job logs, which can be incomplete after a timeout or log expiry. The nightly commit may differ from the current commit.
 

@@ -1,0 +1,2 @@
+- Cancel superseded PR checks and cache documentation dependencies by `uv.lock`.
+- Run the full fast suite on main and keep PDF conversion on main, nightly and manual PDF runs.
