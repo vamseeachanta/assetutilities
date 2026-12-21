@@ -20,6 +20,7 @@ from tests.gallery_checks import (
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/build_gallery.py"
+BUILD_ENV = {"SOURCE_DATE_EPOCH": "0", "GITHUB_SHA": "a" * 40}
 PAGES = {
     "index",
     "pipeline_dnv",
@@ -103,10 +104,16 @@ def source_status(root):
     return status, diff, head, fingerprints
 
 
-@pytest.fixture(scope="module")
-def built(tmp_path_factory):
-    # The CLI build and source snapshots took up to 7.05 s on the runner.
-    # All consumers run nightly. In-process builds still run on PRs.
+@pytest.fixture(
+    scope="module",
+    # The CLI build and two source snapshots took up to 7.46 s on GitHub.
+    params=["in-process", pytest.param("cli", marks=pytest.mark.slow)],
+)
+def built(request, tmp_path_factory):
+    if request.param == "in-process":
+        out, _ = request.getfixturevalue("rendered_gallery")
+        return out
+
     out = tmp_path_factory.mktemp("gallery")
     before = source_status(ROOT)
     env = {
@@ -114,7 +121,7 @@ def built(tmp_path_factory):
         for key, value in os.environ.items()
         if key not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
     }
-    env.update(SOURCE_DATE_EPOCH="0", GITHUB_SHA="a" * 40)
+    env.update(BUILD_ENV)
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--out", str(out)],
         cwd=out,
@@ -133,7 +140,6 @@ def payload(out, name):
     return json.loads(Results((out / f"{name}.html").read_text(encoding="utf-8")).value)
 
 
-@pytest.mark.slow
 def test_complete_self_contained_gallery(built, gallery):
     assert {p.stem for p in built.glob("*.html")} == PAGES
     for page in built.glob("*.html"):
@@ -203,7 +209,6 @@ def test_no_caveats_cli_fails(tmp_path):
     assert not list(tmp_path.glob("*.html"))
 
 
-@pytest.mark.slow
 def test_pipeline_discloses_simplified_expressions(built):
     html = (built / "pipeline_dnv.html").read_text(encoding="utf-8")
     guide = (ROOT / "docs/api/gallery-guide.md").read_text(encoding="utf-8")
@@ -256,21 +261,32 @@ def test_workflow_input_echo_is_utf8(gallery, monkeypatch, tmp_path):
     assert yaml.safe_load(echo) == runner.build_cfg(row, None)
 
 
-def test_gallery_writes_utf8_and_lf(gallery, monkeypatch, tmp_path):
+@pytest.fixture(scope="module")
+def rendered_gallery(gallery, tmp_path_factory):
+    """Share one in-process build across the page and file encoding checks."""
+    out = tmp_path_factory.mktemp("rendered-gallery")
     original_open = Path.open
     writes = []
 
     def record_open(path, *args, **kwargs):
-        if path.parent == tmp_path and path.suffix == ".html":
+        if path.parent == out and path.suffix == ".html":
             writes.append(kwargs)
         return original_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", record_open)
-    gallery.build(tmp_path)
+    with pytest.MonkeyPatch.context() as patch:
+        for key, value in BUILD_ENV.items():
+            patch.setenv(key, value)
+        patch.setattr(Path, "open", record_open)
+        gallery.build(out)
+    return out, writes
+
+
+def test_gallery_writes_utf8_and_lf(rendered_gallery):
+    out, writes = rendered_gallery
     assert len(writes) == len(PAGES)
     assert all(w.get("encoding") == "utf-8" for w in writes)
     assert all(w.get("newline") == "\n" for w in writes)
-    for page in tmp_path.glob("*.html"):
+    for page in out.glob("*.html"):
         data = page.read_bytes()
         assert b"\r" not in data
         assert "·" in data.decode("utf-8")
@@ -343,29 +359,24 @@ def test_lifecycle_cost_designation(gallery):
         assert "BS 15663-2 (2001)" not in text
 
 
-@pytest.mark.slow
 def test_low_kc_damage_requires_qualified_soil_coefficient(built):
     result = payload(built, "scr_fatigue")
     assert result["damage"][0] == pytest.approx(0.1)
     assert str(result["damage"][1]).startswith("NOT_EVALUATED:")
 
 
-@pytest.mark.slow
-def test_pipeline_cli_payload(built):
+def test_pipeline_hand_calculation(built):
     check_pipeline(payload(built, "pipeline_dnv"))
 
 
-@pytest.mark.slow
-def test_fatigue_cli_payload(built):
+def test_fatigue_hand_calculation(built):
     check_fatigue(payload(built, "scr_fatigue"))
 
 
-@pytest.mark.slow
-def test_units_cli_payload(built):
+def test_units_hand_calculation(built):
     check_units(payload(built, "units_traceability"))
 
 
-@pytest.mark.slow
 def test_workflow_is_real_and_unchecked(built):
     result = payload(built, "workflow_envelope")
     assert result["status"] == "ok"
@@ -398,7 +409,6 @@ def test_workflow_error_fails_closed(gallery, monkeypatch):
         gallery.workflow_page()
 
 
-@pytest.mark.slow
 def test_additional_calculations_by_hand(built):
     check_additional_calculations(
         payload(built, "riser_viv"),
@@ -407,7 +417,6 @@ def test_additional_calculations_by_hand(built):
     )
 
 
-@pytest.mark.slow
 def test_template_gallery_has_embedded_images(built):
     html = (built / "visualization_templates.html").read_text(encoding="utf-8")
     assert html.count("data:image/png;base64,") >= 3
