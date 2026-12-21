@@ -156,9 +156,17 @@ def provenance():
 def code_links(references, evidence):
     links = []
     for function in references:
-        path = Path(inspect.getsourcefile(function)).resolve().relative_to(ROOT)
+        source = Path(inspect.getsourcefile(function)).resolve()
+        repository = evidence["repository"]
+        revision = evidence["git_sha"]
+        if function.__module__.startswith("digitalmodel."):
+            repository = "vamseeachanta/digitalmodel"
+            revision = "bbcc38728f33ef1da278bd6e321013fccde2c21d"
+            path = Path("src", *function.__module__.split(".")).with_suffix(".py")
+        else:
+            path = source.relative_to(ROOT)
         line = inspect.getsourcelines(function)[1]
-        url = f"https://github.com/{evidence['repository']}/blob/{evidence['git_sha']}/{path.as_posix()}#L{line}"
+        url = f"https://github.com/{repository}/blob/{revision}/{path.as_posix()}#L{line}"
         label = f"{function.__module__}.{function.__qualname__}"
         links.append(
             f"<li><a href='{escape(url, quote=True)}'>{escape(label)}</a></li>"

@@ -1,0 +1,1 @@
+- Move riser and pipeline calculations to digitalmodel. The previous Python imports forward to the corresponding digitalmodel functions and emit a deprecation warning. See the [function map and numerical comparisons](docs/audits/riser-pipeline-347.md).
