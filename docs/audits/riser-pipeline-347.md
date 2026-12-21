@@ -1,0 +1,126 @@
+# Riser and pipeline calculations before the move
+
+Digitalmodel already covers parts of the calculation set. Its pipeline
+checks, default lock-in band and fatigue curve near the knee give different
+answers. Keep those methods separate.
+
+The inventory compares [assetutilities e4712de](https://github.com/vamseeachanta/assetutilities/tree/e4712de8df4b3258f8267df001b639efaf9c8cf3/src/assetutilities/calculations)
+with [digitalmodel d28bf0239](https://github.com/vamseeachanta/digitalmodel/tree/d28bf0239fae441a7765cf08872ff8d55380aed7/src/digitalmodel)
+before migration. Each heading gives the old file under `src/assetutilities/calculations`
+and destination under `src/digitalmodel`. Function names stay the same.
+Other digitalmodel paths are also relative to `src/digitalmodel`.
+
+Differences are digitalmodel minus assetutilities on the stated synthetic
+inputs in Python 3.12. Zero applies only to the example. "Partial" identifies
+a shared calculation with a different interface or range. "No" means no
+equivalent calculation was found. A dash in the difference column means
+**not established** because there is no like-for-like result.
+These observations describe compatibility. They do not qualify a method.
+
+## drilling_riser.py → drilling_riser/screening.py
+
+| Function | Already in digitalmodel | Comparison |
+|---|---|---|
+| `gardner_bottom_tension` | No, submerged weight less BOP | — |
+| `gardner_top_tension` | No, signed segment sum from the bottom | — |
+| `kim_natural_frequency_with_pressure` | No, pressure adjustment using weight divided by π² | — |
+| `grant_faired_drag_coefficient` | No | — |
+| `jacobsen_suppression_damage_ratio` | No | — |
+| `dsouza_flex_riser_effective_weight` | Partial, `subsea/catenary_riser/effective_weight.py` · `EffectiveWeightCalculator.calculate` | Dry weight 3938.054877994654 less buoyancy 1974.343720625548 in consistent force/length units. Δ 0 |
+| `vandiver_lock_in_velocity` | Yes, `wind/vortex.py` · `critical_speed` | 1 Hz, diameter 2 ft, St 0.2 give 10 ft/s. Δ 0 |
+| `miller_mud_column_pressure` | Yes, `well/drilling/dual_gradient.py` · `DualGradientScreen.bhp_conventional` | 10 ppg at 1000 ft gives 520 psi. Δ 0 |
+| `imas_scr_response_amplification` | No | — |
+| `berner_riser_effective_tension` | Partial, `drilling_riser/stackup.py` · `effective_tension` omits offset | 10 − 2 × 3 + 1 lbf gives 5 lbf. Δ 0 after adding offset to the full-depth result |
+
+## drilling_riser_integrity.py → drilling_riser/integrity.py
+
+| Function | Already in digitalmodel | Comparison |
+|---|---|---|
+| `riser_effective_tension` | Yes, `drilling_riser/stackup.py` · `effective_tension` | 10 kN top, 200 N/m, 10 m down a 20 m string. 4 kN total at fraction 0.5 gives 8 kN. Δ 0 |
+| `riser_collapse_pressure` | Yes, `code_checks/dnv_os_f101.py` · `elastic_collapse_pressure` | 200 GPa, 0.020 m wall, 0.5 m OD, ν 0.3. Δ 0 Pa |
+| `minimum_top_tension` | Partial, `drilling_riser/stackup.py` · `top_tension_required` takes total weight | (200 N/m × 10 m + 1000 N) × 1.25 gives 3750 N. Δ 0 |
+| `tensile_utilization` | Partial, `subsea/pipeline/calculations/stress_calculations.py` · `calculate_utilization` | 1 MN over 0.01 m² × 400 MPa, zero moment, pressure factor 1. Δ 0 |
+| `bending_moment_from_offset` | No scalar offset screen found | — |
+| `combined_loading_utilization` | Yes, `subsea/pipeline/calculations/stress_calculations.py` · `calculate_utilization`, method1 | 1/4 axial + 1/2 bending, pressure factor 1. Δ 0 |
+| `annual_fatigue_damage` | No direct count/endurance interface. `fatigue/damage.py` · `miner_damage` needs a curve | — |
+
+## pipeline_dnv.py → subsea/pipeline/simplified_checks.py
+
+The common pipe has OD 0.5 m, wall 0.020 m, yield 400 MPa, ultimate
+500 MPa and internal pressure 10 MPa against zero external pressure.
+The old burst screen uses OD and a 0.85 fabrication multiplier. The
+digitalmodel pressure method uses OD less wall and a 2/√3 multiplier.
+Both apply 0.96 to strength. Neither the simplified screen nor the arrest
+coefficient establishes code compliance.
+
+| Function | Already in digitalmodel | Comparison |
+|---|---|---|
+| `burst_pressure_capacity` | Different, `subsea/pipeline/pipeline_pressure.py` · `dnv_burst_resistance` | 26.112 → 36.950417228 MPa. Δ +10.838417228 MPa |
+| `pressure_containment_check` | Different, `subsea/pipeline/pipeline_pressure.py` · `dnv_pressure_containment_check` | Defaults (1.05 vs 1.138) give 0.462431066 → 0.354177327. Δ −0.108253739. With 1.138 both sides, 0.501187194 → 0.354177327. Δ −0.147009867 |
+| `local_buckling_combined_loading` | Different, `code_checks/dnv_os_f101.py` · `local_buckling_lcc` | Zero moment and axial force, factors 1.15 and 1.138, digitalmodel capacities from `plastic_moment_capacity`, `plastic_axial_capacity`, `pressure_containment_resistance`. Linear vs squared pressure term. 0.408968750 → 0.115606959. Δ −0.293361791 |
+| `von_mises_equivalent_stress` | Yes, `structural/structural_analysis/panel_buckling.py` · `StiffenedPanelBucklingAnalyzer._von_mises` | 3 MPa each normal stress, zero shear. Δ 0 Pa |
+| `buckle_arrest_capacity` | No. `subsea/pipeline/pipeline_pressure.py` · `api_arrestor_limit` concerns pressure. The old result is force | — |
+
+## riser_array.py → subsea/riser/array.py
+
+| Function | Already in digitalmodel | Comparison |
+|---|---|---|
+| `equivalent_diameter` | No area-equivalent bundle screen | — |
+| `de_equivalencing_factor` | No | — |
+| `hydrodynamic_shadow_factor` | No matching exponential fit | — |
+| `check_minimum_spacing` | No strict decimal spacing multiplier | — |
+
+## riser_dynamics.py → subsea/riser/dynamics.py
+
+| Function | Already in digitalmodel | Comparison |
+|---|---|---|
+| `tow_out_catenary_tension` | No angle-input equivalent. `subsea/catenary_riser/simple_catenary.py` · `SimpleCatenaryAnalyzer.analyze_riser` takes tension or geometry | — |
+| `hydrodynamic_damping_ratio` | No matching drag linearisation | — |
+| `viv_fatigue_correction_factor` | No | — |
+| `norton_drag_coefficient` | No matching two-plateau fit | — |
+| `vandiver_added_mass_coefficient` | Partial, `subsea/viv_analysis/models.py` · `ADDED_MASS_COEFFICIENTS["infinite_fluid"]` is a constant | Circular cylinder, unbounded fluid, 1.0. Δ 0 |
+| `smith_residual_collapse_factor` | Different, `subsea/pipeline/pipeline_pressure.py` · `api_ovality_reduction_factor` | With nominal diameter the mean, diameter spread 1% of nominal gives inputs 0.01 and 0.005. 0.98 → 0.909090909. Δ −0.070909091 |
+| `crossflow_psd_amplitude` | Withdrawn in assetutilities #318. Retain the exception | Displacement not established |
+
+## riser_viv.py → subsea/viv_analysis/riser.py
+
+Paths in this table start at `src/digitalmodel/subsea/viv_analysis` unless
+marked with a leading `../`. The air comparison uses the citation metadata
+fixture from `tests/subsea/viv_analysis/conftest.py`.
+
+| Function | Already in digitalmodel | Comparison |
+|---|---|---|
+| `drag_coefficient_smooth_cylinder` | No matching drag crisis and recovery fit | — |
+| `drag_coefficient_bundle` | No matching pitch correction | — |
+| `strouhal_frequency` | Yes, `vortex_shedding.py` · `VortexSheddingAnalyzer.shedding_frequency` | 2 m/s, 0.5 m, St 0.2 give 0.8 Hz. Δ 0 |
+| `reduced_velocity` | Yes, `screening.py` · `VIVScreening.reduced_velocity`, different rounding | 0.04 m/s, 0.1 Hz, 0.1 m. 4 → 3.999999999999999. Δ −8.88e−16 |
+| `viv_lock_in` | Yes, `screening.py` · `VIVScreening.check_lock_in` with explicit bounds 4 and 8 | At 3 and 9, false → true under digitalmodel defaults [3,16]. At 4 and 8 both true |
+| `viv_amplitude_response` | No matching Gaussian envelope | — |
+| `sn_d_curve_cycles` | Partial, `fatigue.py` · `VIVFatigueCalculator.calculate_allowable_cycles` and `../pipeline/free_span/_bilinear_sn.py` · `BilinearSNCurve.get_allowable_cycles` | Air at 100 MPa, Δ 0. At 52.65 MPa, 9984661.209 → 9995508.054 cycles, Δ +10846.845 from the shorter-life cap. Seawater with protection at 100 MPa, Δ −1.16e−10 cycles, at 30 MPa, Δ 0 |
+| `viv_fatigue_damage` | Partial, `fatigue.py` · `VIVFatigueCalculator.calculate_damage` | Air, 1 Hz for 1 million s. At 100 MPa, Δ 0. At 52.65 MPa, 0.100153624 → 0.100044940. Δ −0.000108684 |
+| `effective_tension` | Yes, `../../riser/effective_tension.py` · `Pipe.effective_tension_n`, different summation | 100 kN, internal 20 MPa, external 1 MPa, OD 0.12 m, wall 0.010 m, ID computed as OD − 2t. Δ 0 N |
+| `riser_natural_frequency` | Partial, `frequency_calculator.py` · `FrequencyCalculator.calculate_natural_frequency` | First pinned mode, length 10 m, OD 0.5 m, wall 0.020 m, E 207 GPa, density 7850 kg/m³, no added mass. Δ −1.78e−15 Hz |
+
+## scr_fatigue.py → subsea/catenary_riser/scr_fatigue.py
+
+| Function | Already in digitalmodel | Comparison |
+|---|---|---|
+| `keulegan_carpenter_number` | Yes, `wave_loads/coefficients.py` · `keulegan_carpenter` | 1 m/s, 3 s, 0.5 m give 6. Δ 0 |
+| `soil_interaction_fatigue_factor` | No | — |
+| `fatigue_damage_tdz` | No matching KC-weighted sum | — |
+| `scr_sn_fatigue_life` | Yes, `structural/fatigue/sn_curves.py` · `PowerLawSNCurve.get_allowable_cycles` after doubling amplitude | Amplitude 2, A 640, m 3 give 10 cycles. Δ 0 |
+| `allen_viv_amplitude_ratio` | No matching ramp | — |
+| `brooks_viv_screening` | No matching onset and amplitude | — |
+
+## tlp_well_system.py → subsea/riser/tlp.py (riser functions only)
+
+| Function | Already in digitalmodel | Comparison |
+|---|---|---|
+| `riser_tensioner_stroke` | Partial, `subsea/riser/ttr_screening.py` · `screen_ttr` | 100 m riser, zero heave, 5 m offset. Δ 0 m. The old function also handles heave |
+| `riser_interference_check` | Partial, `subsea/riser/trajectory_clearance.py` · `minimum_surface_gap` | Parallel axes 0.4 m apart, diameters 0.2 and 0.4 m. 0.1 → 0.09999999999999998 m. Δ −2.78e−17 m. Only the old function compares against a required gap |
+| `critical_damping_ratio` | Partial, `marine_ops/marine_analysis/hydrodynamic_coefficients/coefficients.py` · `CoefficientDatabase.calculate_critical_damping_ratio` | Damping 2 N s/m, stiffness 4 N/m, mass 1 kg give 0.5. Δ 0 |
+
+The tendon, platform set-down and wellhead functions have separate subjects.
+They remain in assetutilities along with casing, shared S-N utilities and
+the `riser_viv_mcp.mcp_tool` JSON adapter. The adapter calls the three VIV
+functions above. It adds no independent engineering calculation.
