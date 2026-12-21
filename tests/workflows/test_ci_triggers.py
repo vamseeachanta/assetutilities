@@ -154,9 +154,9 @@ def test_expression_evaluator_grouping_and_literals(
 @pytest.mark.parametrize(
     "event,head_repository,draft,action,eligible",
     [
-        ("pull_request", "target/repository", False, "opened", True),
-        ("pull_request", "target/repository", True, "opened", True),
-        ("pull_request", "target/repository", True, "edited", True),
+        ("pull_request", "target/repository", False, "opened", False),
+        ("pull_request", "target/repository", True, "opened", False),
+        ("pull_request", "target/repository", True, "edited", False),
         ("pull_request", "fork/repository", False, "opened", False),
         ("pull_request", "fork/repository", True, "opened", False),
         ("pull_request", "", False, "opened", False),
@@ -212,6 +212,27 @@ def test_gates_runner_routing(
         _evaluate_expression(_workflow()["jobs"]["gates"]["runs-on"], context)
         == expected
     )
+
+
+@pytest.mark.parametrize("event", ["pull_request", "pull_request_target", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_nightly_runner_requires_qualified_pool(event, enabled):
+    nightly = yaml.safe_load((WORKFLOW_PATH.parent / "nightly-full.yml").read_text())
+    jobs = nightly["jobs"]
+    assert jobs["report"]["runs-on"] == "ubuntu-latest"
+    context = {
+        "github.event_name": event,
+        "github.ref": "refs/heads/main",
+        "vars.NIGHTLY_RUNNER": "self-hosted-arm64" if enabled else "",
+    }
+    expected = "ubuntu-latest"
+    if enabled and event in {"schedule", "workflow_dispatch"}:
+        expected = ["self-hosted", "Linux", "ARM64"]
+    route = jobs["full-tests"]["runs-on"]
+    assert _evaluate_expression(route, context) == expected
+    for step in jobs["full-tests"]["steps"]:
+        if "sudo " in step.get("run", ""):
+            assert step["if"] == "runner.environment == 'github-hosted'"
 
 
 def test_runner_json_is_a_fixed_label_list() -> None:

@@ -1,6 +1,8 @@
 name: Nightly full run
 
-# One full test run on main every night, on GitHub-hosted runners.
+# Set NIGHTLY_RUNNER to self-hosted-arm64 only after the Linux ARM64 pool
+# passes the locked install and has LibreOffice Writer and Liberation Sans.
+# Without a qualified pool, keep the full suite running on GitHub.
 #
 # Pull requests only run the tests for the modules they touch plus a small smoke
 # set (see tests.yml and scripts/ci/select_test_targets.py), so this run is what
@@ -30,7 +32,10 @@ env:
 jobs:
   full-tests:
     name: Full test suite (Python 3.12)
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+          && github.ref == 'refs/heads/main' && vars.NIGHTLY_RUNNER == 'self-hosted-arm64'
+          && fromJSON('["self-hosted", "Linux", "ARM64"]') || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -50,7 +55,14 @@ jobs:
         run: uv sync --group test --python 3.12
 
       # LibreOffice is needed by the PDF integration tests.
+      - name: Check the pool has the PDF dependencies
+        if: runner.environment == 'self-hosted'
+        run: |
+          command -v libreoffice
+          fc-list : family | grep -F "Liberation Sans"
+
       - name: Install LibreOffice Writer and Liberation Sans
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libreoffice-writer fonts-liberation
