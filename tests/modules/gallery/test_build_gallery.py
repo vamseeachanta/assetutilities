@@ -14,6 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/build_gallery.py"
+BUILD_ENV = {"SOURCE_DATE_EPOCH": "0", "GITHUB_SHA": "a" * 40}
 PAGES = {
     "index",
     "pipeline_dnv",
@@ -97,8 +98,16 @@ def source_status(root):
     return status, diff, head, fingerprints
 
 
-@pytest.fixture(scope="module")
-def built(tmp_path_factory):
+@pytest.fixture(
+    scope="module",
+    # The CLI build and two source snapshots took up to 7.46 s on GitHub.
+    params=["in-process", pytest.param("cli", marks=pytest.mark.slow)],
+)
+def built(request, tmp_path_factory):
+    if request.param == "in-process":
+        out, _ = request.getfixturevalue("rendered_gallery")
+        return out
+
     out = tmp_path_factory.mktemp("gallery")
     before = source_status(ROOT)
     env = {
@@ -106,7 +115,7 @@ def built(tmp_path_factory):
         for key, value in os.environ.items()
         if key not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
     }
-    env.update(SOURCE_DATE_EPOCH="0", GITHUB_SHA="a" * 40)
+    env.update(BUILD_ENV)
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--out", str(out)],
         cwd=out,
@@ -246,21 +255,32 @@ def test_workflow_input_echo_is_utf8(gallery, monkeypatch, tmp_path):
     assert yaml.safe_load(echo) == runner.build_cfg(row, None)
 
 
-def test_gallery_writes_utf8_and_lf(gallery, monkeypatch, tmp_path):
+@pytest.fixture(scope="module")
+def rendered_gallery(gallery, tmp_path_factory):
+    """Share one in-process build across the page and file encoding checks."""
+    out = tmp_path_factory.mktemp("rendered-gallery")
     original_open = Path.open
     writes = []
 
     def record_open(path, *args, **kwargs):
-        if path.parent == tmp_path and path.suffix == ".html":
+        if path.parent == out and path.suffix == ".html":
             writes.append(kwargs)
         return original_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", record_open)
-    gallery.build(tmp_path)
+    with pytest.MonkeyPatch.context() as patch:
+        for key, value in BUILD_ENV.items():
+            patch.setenv(key, value)
+        patch.setattr(Path, "open", record_open)
+        gallery.build(out)
+    return out, writes
+
+
+def test_gallery_writes_utf8_and_lf(rendered_gallery):
+    out, writes = rendered_gallery
     assert len(writes) == len(PAGES)
     assert all(w.get("encoding") == "utf-8" for w in writes)
     assert all(w.get("newline") == "\n" for w in writes)
-    for page in tmp_path.glob("*.html"):
+    for page in out.glob("*.html"):
         data = page.read_bytes()
         assert b"\r" not in data
         assert "·" in data.decode("utf-8")
