@@ -606,7 +606,8 @@ def test_uv_cache_and_environment_use_the_same_lockfile(file, job) -> None:
     assert uv["with"]["enable-cache"] is True
     assert uv["with"]["cache-dependency-glob"] == "uv.lock"
     assert workflow["env"]["UV_LOCKED"] == "true"
-    if "pull_request" in workflow[True]:
+    # PDF still shares the test cache after its PR checks moved into Gates.
+    if job != "full-tests":
         assert workflow["env"]["UV_NO_DEV"] == "true"
         assert uv["with"]["cache-suffix"] == ("docs" if job == "docs" else "test")
     if job == "docs":
