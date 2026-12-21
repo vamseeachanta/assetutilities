@@ -1,0 +1,1 @@
+- Pull request tests always use GitHub-hosted runners. The nightly suite can use a qualified ARM64 pool with the PDF tools already present.
