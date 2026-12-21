@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import sys
 from pathlib import Path
 from typing import Iterable
+
+# File-rendering tests and their subprocesses do not need a desktop or Tcl/Tk.
+os.environ["MPLBACKEND"] = "Agg"
 
 import pytest
 from loguru import logger
