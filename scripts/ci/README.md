@@ -6,6 +6,12 @@ All four PR workflows cancel superseded runs. Gates and PDF share a test cache k
 
 Run `python3.12 scripts/ci/main_health.py` with GitHub CLI access. The command prints one JSON record. Exit 0 requires successful push workflows at the current main commit and a successful scheduled run started within 36 hours. This allows 12 hours for scheduling delays. Exit 1 includes incomplete checks and lookup errors. Both normal and `--dry-run` modes are read-only. The log lists test identifiers found in failed job logs, which can be incomplete after a timeout or log expiry. The nightly commit may differ from the current commit.
 
+## Calculation source
+
+Gates, nightly tests and both documentation builds use the pinned checkout in `.github/actions/calculation-source/action.yml`. Keep that step on the PR branch when updating from main. A local merge updates the files under test after GitHub has already selected the workflow.
+
+For local checks, put the same revision in `.cache/digitalmodel` or add its `src` directory to `PYTHONPATH`. Keep the checkout's root `pyproject.toml` for version lookup. Smoke tests check the pipeline, fatigue and units page results in process. Nightly repeats the same arithmetic on the generated HTML.
+
 ## Pull request measurements on 21 December 2026
 
 Before this change, the latest 30 PR heads took 82 s at p50 and 186 s at p95. The targets are below 120 s and 180 s respectively. Hosted results after the change are **not established**.

@@ -62,6 +62,11 @@ def test_module_change_is_module_scoped_not_full():
     assert all(t in r["xdist"] for t in ALWAYS_XDIST if (REPO_ROOT / t).is_dir())
 
 
+def test_calculation_source_change_exercises_all_importers():
+    result = select([".github/actions/calculation-source/action.yml"], REPO_ROOT)
+    assert result["scope"] == "full"
+
+
 def test_gallery_builder_runs_gallery_tests_and_smoke():
     result = select(["scripts/build_gallery.py"], REPO_ROOT)
     assert result["scope"] == "modules"

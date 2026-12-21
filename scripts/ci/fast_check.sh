@@ -7,6 +7,10 @@
 set -euo pipefail
 export UV_PYTHON=3.12 UV_LOCKED=true UV_NO_DEV=true
 cd "$(git rev-parse --show-toplevel)"
+# Reuse the calculation-source checkout when running the gate locally.
+if [[ -d .cache/digitalmodel/src/digitalmodel ]]; then
+  export PYTHONPATH="$PWD/.cache/digitalmodel/src${PYTHONPATH:+:$PYTHONPATH}"
+fi
 base="${1:-origin/main}"
 if [[ "$base" == origin/main ]]; then git fetch -q origin main; fi
 if ! git rev-parse --verify -q "$base" >/dev/null; then

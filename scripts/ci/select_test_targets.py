@@ -76,6 +76,7 @@ CORE_EXACT = {
     "uv.lock",
     "pytest.ini",
     "tests/conftest.py",
+    ".github/actions/calculation-source/action.yml",
     ".github/workflows/tests.yml",
 }
 CORE_PREFIXES = (

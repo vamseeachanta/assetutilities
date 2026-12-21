@@ -326,6 +326,34 @@ def test_non_pull_request_runs_have_unique_groups(event: str) -> None:
     assert first[0] != second[0]
 
 
+@pytest.mark.parametrize(
+    "file, job, consumer",
+    [
+        ("tests.yml", "gates", "pytest"),
+        ("nightly-full.yml", "full-tests", "pytest"),
+        ("docs.yml", "docs", "mkdocs build"),
+        ("pages.yml", "build", "mkdocs build"),
+    ],
+)
+def test_calculation_source_precedes_consumers(file, job, consumer):
+    workflow = yaml.safe_load(WORKFLOW_PATH.with_name(file).read_text())
+    steps = workflow["jobs"][job]["steps"]
+    source = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("uses") == "./.github/actions/calculation-source"
+    )
+    assert "if" not in steps[source]
+    assert not steps[source].get("continue-on-error", False)
+    first_use = next(
+        i for i, step in enumerate(steps) if consumer in step.get("run", "")
+    )
+    assert source < first_use
+    if job == "gates":
+        merge = next(i for i, s in enumerate(steps) if s.get("id") == "local_merge")
+        assert merge < source
+
+
 def test_gate_contracts_run_before_the_selector() -> None:
     """These suites run on every PR, whatever the selector later chooses."""
     commands = [step.get("run", "") for step in _workflow()["jobs"]["gates"]["steps"]]

@@ -10,5 +10,10 @@ runs:
         path: .cache/digitalmodel
         sparse-checkout: src/digitalmodel
         persist-credentials: false
-    - shell: bash
-      run: echo "PYTHONPATH=$GITHUB_WORKSPACE/.cache/digitalmodel/src${PYTHONPATH:+:$PYTHONPATH}" >> "$GITHUB_ENV"
+    - name: Expose the calculation source and its version metadata
+      shell: bash
+      run: |
+        source_root="$GITHUB_WORKSPACE/.cache/digitalmodel"
+        test -f "$source_root/pyproject.toml"
+        test -f "$source_root/src/digitalmodel/__init__.py"
+        echo "PYTHONPATH=$source_root/src${PYTHONPATH:+:$PYTHONPATH}" >> "$GITHUB_ENV"
