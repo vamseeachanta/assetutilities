@@ -546,3 +546,53 @@ def test_local_merge_behaviour(tmp_path: Path, case: str) -> None:
     assert (tmp_path / "output").read_text() == f"tip={tip}\n"
     if case == "shallow":
         assert _git(runner, "merge-base", tip, head) == event_base
+
+
+@pytest.mark.parametrize("file", ["docs.yml", "source-hygiene.yml"])
+def test_auxiliary_prs_cancel_only_superseded_runs(file: str) -> None:
+    workflow = yaml.safe_load(WORKFLOW_PATH.with_name(file).read_text())
+    assert workflow["concurrency"] == _workflow()["concurrency"]
+
+
+def test_docs_cache_tracks_the_lockfile() -> None:
+    workflow = yaml.safe_load(WORKFLOW_PATH.with_name("docs.yml").read_text())
+    steps = workflow["jobs"]["docs"]["steps"]
+    uv = next(s for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv@"))
+    assert uv["with"]["enable-cache"] is True
+    assert uv["with"]["cache-dependency-glob"] == "uv.lock"
+
+
+def test_main_runs_the_whole_fast_suite(tmp_path: Path) -> None:
+    steps = _workflow()["jobs"]["gates"]["steps"]
+    select = next(step for step in steps if step.get("id") == "select")
+    selected = next(step for step in steps if step.get("name") == "Run selected tests")
+    assert select["env"]["EVENT_NAME"] == "${{ github.event_name }}"
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-c", select["run"]],
+        cwd=tmp_path,
+        env={**os.environ, "EVENT_NAME": "push", "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+    assert output.read_text() == "xdist_targets=tests\n"
+    assert selected["env"]["TARGETS"] == "${{ steps.select.outputs.xdist_targets }}"
+
+
+def test_nightly_includes_pdf_conversion() -> None:
+    workflow = yaml.safe_load(WORKFLOW_PATH.with_name("nightly-full.yml").read_text())
+    assert workflow[True]["schedule"]
+    steps = workflow["jobs"]["full-tests"]["steps"]
+    assert any("libreoffice-writer" in step.get("run", "") for step in steps)
+    assert any(
+        "pytest tests " in step.get("run", "") and '-m "not live_data"' in step["run"]
+        for step in steps
+    )
+    pdf = yaml.safe_load(WORKFLOW_PATH.with_name("pdf-integration.yml").read_text())
+    steps = pdf["jobs"]["pdf-integration"]["steps"]
+    unit = next(
+        s for s in steps if s.get("name") == "Run Word output and converter unit tests"
+    )
+    assert "if" not in unit
+    for needle in ("libreoffice-writer", "-m pdf_integration"):
+        step = next(step for step in steps if needle in step.get("run", ""))
+        assert step["if"] == "github.event_name != 'pull_request'"
