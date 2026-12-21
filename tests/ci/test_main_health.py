@@ -48,12 +48,24 @@ elif endpoint.endswith("jobs/2/logs"):
     print("FAIL tests/js/sample.test.js")
 else:
     sys.exit(1)
-"""
+""",
+        encoding="utf-8",
+        newline="\n",
     )
-    gh.chmod(0o700)
-    ssh = tmp_path / "ssh"
-    ssh.write_text("#!/bin/sh\nexit 1\n")
-    ssh.chmod(0o700)
+    # Route only the external CLI dependency through this interpreter. Windows
+    # cannot execute a Python shebang; a batch shim would parse '&' in API URLs.
+    launcher = tmp_path / "run_health.py"
+    launcher.write_text(
+        "import runpy, subprocess, sys\n"
+        "real_run = subprocess.run\n"
+        "def run(args, **kwargs):\n"
+        "    assert args[0] == 'gh'\n"
+        f"    return real_run([sys.executable, {str(gh)!r}, *args[1:]], **kwargs)\n"
+        "subprocess.run = run\n"
+        f"sys.argv = [{str(SCRIPT)!r}, '--dry-run']\n"
+        f"runpy.run_path({str(SCRIPT)!r}, run_name='__main__')\n",
+        encoding="utf-8",
+    )
     for case in (
         "success",
         "failure",
@@ -65,13 +77,21 @@ else:
         "error",
     ):
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--dry-run"],
-            env={**os.environ, "CASE": case, "PATH": str(tmp_path)},
+            [sys.executable, str(launcher)],
+            env={
+                **os.environ,
+                "CASE": case,
+                "PATH": str(tmp_path),
+                "TMPDIR": str(tmp_path),
+                "TEMP": str(tmp_path),
+                "TMP": str(tmp_path),
+            },
             cwd=tmp_path,
             capture_output=True,
             text=True,
             timeout=15,
         )
+        assert result.stdout, result.stderr
         data = json.loads(result.stdout)
         assert result.returncode == int(case != "success")
         assert data["healthy"] == (case == "success")
@@ -82,3 +102,47 @@ else:
                 "tests/js/sample.test.js",
                 "tests/test_value.py::test_case[2]",
             ]
+
+
+def test_health_lock_contends_and_releases(tmp_path):
+    """A second process fails closed while locked and succeeds after close."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("main_health", SCRIPT)
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+    lock_path = tmp_path / "assetutilities-main-health.lock"
+    env = {
+        **os.environ,
+        "TMPDIR": str(tmp_path),
+        "TEMP": str(tmp_path),
+        "TMP": str(tmp_path),
+        "PATH": str(tmp_path),
+    }
+    with lock_path.open("a+b") as lock:
+        health.acquire_lock(lock)
+        # Any API call proves the competing process got past the lock.
+        probe = (
+            "import runpy, sys\n"
+            f"module = runpy.run_path({str(SCRIPT)!r})\n"
+            "def unexpected_api(*args):\n"
+            "    raise AssertionError('API reached while another process holds lock')\n"
+            "module['main'].__globals__['api'] = unexpected_api\n"
+            "sys.argv = ['main_health.py', '--dry-run']\n"
+            "sys.exit(module['main']())\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert result.returncode == 1
+        data = json.loads(result.stdout)
+        assert data["commit"] is None
+        assert data["healthy"] is False
+        assert len(data["problems"]) == 1
+        assert "verification error" in data["problems"][0]
+    with lock_path.open("a+b") as lock:
+        health.acquire_lock(lock)

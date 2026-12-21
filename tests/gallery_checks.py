@@ -35,6 +35,7 @@ def check_fatigue(result):
     """
     assert result["life_cycles"][0] == pytest.approx(20)
     assert result["damage"][0] == pytest.approx(0.1)
+    assert str(result["damage"][1]).startswith("NOT_EVALUATED:")
 
 
 def check_units(result):
@@ -45,3 +46,18 @@ def check_units(result):
     assert result["outputs"]["area"]["magnitude"] == pytest.approx(1)
     operations = [p["operation"] for p in result["outputs"]["area"]["provenance"]]
     assert "converted" in operations and "multiply" in operations
+
+
+def check_additional_calculations(riser, well, cost):
+    """Repo function algebra with synthetic inputs (not published design data).
+
+    Strouhal: f=St*U/D=0.25*2/0.5=1 Hz; Vr=2/(1*0.5)=4.
+    Wellhead: N=8000/20**2=20; life=20/2=10 years; damage=2/20=0.1.
+    NPV at r=0.1: 100+110/1.1=200; output PV=10+11/1.1=20;
+    levelized cost=200/20=10 currency units per output unit.
+    """
+    assert riser["frequency_Hz"] == pytest.approx(1)
+    assert riser["reduced_velocity"] == pytest.approx(4)
+    assert well == pytest.approx({"life_years": 10, "damage": 0.1, "life_cycles": 20})
+    assert cost["npv"] == pytest.approx(200)
+    assert cost["levelized"] == pytest.approx(10)

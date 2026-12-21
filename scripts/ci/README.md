@@ -1,8 +1,8 @@
 # Main health and workflow times
 
-Pull requests run smoke tests and tests for changed modules. Core changes, main pushes and manual runs cover the full fast suite. Nightly runs include slow tests and benchmark timings. The PDF job checks Word output and converter behavior on every PR. Actual conversion runs on main, nightly and on manual PDF runs.
+Pull requests run smoke tests and tests for changed modules. Core changes, main pushes and manual runs cover the full fast suite. Nightly runs include slow tests and benchmark timings. Gates checks PDF workflow triggers, Word output and converter behavior before test selection on every PR. Actual conversion runs on main, nightly and on manual PDF runs.
 
-All four PR workflows cancel superseded runs. Gates and PDF share a test cache keyed by `uv.lock`. The main and PR docs builds share a separate cache keyed by the same lockfile. These jobs omit the default development group. Nightly keeps it. The hygiene workflow checks the pushed tree and PR head. Gates also checks the PR merge tree.
+All three PR workflows cancel superseded runs. See the [runner wait analysis and p95 calculation](pr-wait.md). Gates and the separate PDF integration runs share a test cache keyed by `uv.lock`. The main and PR docs builds share a separate cache keyed by the same lockfile. These jobs omit the default development group. Nightly keeps it. The hygiene workflow checks the pushed tree and PR head. Gates also checks the PR merge tree.
 
 Run `python3.12 scripts/ci/main_health.py` with GitHub CLI access. The command prints one JSON record. Exit 0 requires successful push workflows at the current main commit and a successful scheduled run started within 36 hours. This allows 12 hours for scheduling delays. Exit 1 includes incomplete checks and lookup errors. Both normal and `--dry-run` modes are read-only. The log lists test identifiers found in failed job logs, which can be incomplete after a timeout or log expiry. The nightly commit may differ from the current commit.
 
@@ -10,7 +10,7 @@ Run `python3.12 scripts/ci/main_health.py` with GitHub CLI access. The command p
 
 Gates, nightly tests and both documentation builds use the pinned checkout in `.github/actions/calculation-source/action.yml`. Keep that step on the PR branch when updating from main. A local merge updates the files under test after GitHub has already selected the workflow.
 
-For local checks, put the same revision in `.cache/digitalmodel` or add its `src` directory to `PYTHONPATH`. Keep the checkout's root `pyproject.toml` for version lookup. Smoke tests check the pipeline, fatigue and units page results in process. Nightly repeats the same arithmetic on the generated HTML.
+For local checks, put the same revision in `.cache/digitalmodel` or add its `src` directory to `PYTHONPATH`. Keep the checkout's root `pyproject.toml` for version lookup. Smoke tests check pipeline, fatigue, units, riser, wellhead and lifecycle cost results in process. Nightly repeats the same arithmetic on the generated HTML.
 
 ## Pull request measurements on 21 December 2026
 
