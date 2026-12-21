@@ -1,0 +1,14 @@
+name: Calculation source
+description: Make the paired digitalmodel sources available without a circular package dependency.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        repository: vamseeachanta/digitalmodel
+        ref: bbcc38728f33ef1da278bd6e321013fccde2c21d
+        path: .cache/digitalmodel
+        sparse-checkout: src/digitalmodel
+        persist-credentials: false
+    - shell: bash
+      run: echo "PYTHONPATH=$GITHUB_WORKSPACE/.cache/digitalmodel/src${PYTHONPATH:+:$PYTHONPATH}" >> "$GITHUB_ENV"

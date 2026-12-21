@@ -30,14 +30,6 @@ import math
 from importlib import metadata
 from typing import Any
 
-from .riser_viv import (
-    _VR_LOCK_IN_HIGH,
-    _VR_LOCK_IN_LOW,
-    reduced_velocity,
-    strouhal_frequency,
-    viv_lock_in,
-)
-
 TOOL_NAME = "riser_viv_screen"
 TOOL_VERSION = "1.0.0"
 FUNCTION = (
@@ -181,6 +173,14 @@ def mcp_tool(payload: dict) -> dict:
     Reference: the method section of this module's docstring (Strouhal
     relation, reduced velocity, lock-in band attributed to Blevins (1990)).
     """
+    from .riser_viv import (
+        _VR_LOCK_IN_HIGH,
+        _VR_LOCK_IN_LOW,
+        reduced_velocity,
+        strouhal_frequency,
+        viv_lock_in,
+    )
+
     inputs = _validate(payload)
     u = inputs["current_m_s"]
     d = inputs["outside_diameter_m"]

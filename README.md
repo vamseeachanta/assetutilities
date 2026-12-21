@@ -16,6 +16,22 @@ uv run python -m assetutilities input.yml
 
 Each workflow is one YAML file. Its `basename` key picks the runner, and the block under that key holds the inputs. The run writes `logs/` and `results/` next to the input file. `examples/workflows/` has one worked input per runner (CSV, Excel, PDF, Word, YAML, zip, plots, Git and more).
 
+## Riser and pipeline calculations
+
+The [function map](docs/audits/riser-pipeline-347.md) lists the digitalmodel
+imports and compares the existing methods. Old imports emit a
+`DeprecationWarning`. Calling a moved calculation or the VIV screen requires
+the [paired digitalmodel revision](https://github.com/vamseeachanta/digitalmodel/commit/bbcc38728f33ef1da278bd6e321013fccde2c21d)
+or a version containing it. Other utilities work independently.
+
+With both source trees available, put digitalmodel's `src` on the Python
+path before running the tests, gallery or calculations. For adjacent
+checkouts on Python 3.12, run this from the assetutilities root.
+
+```bash
+export PYTHONPATH="$PWD/../digitalmodel/src${PYTHONPATH:+:$PYTHONPATH}"
+```
+
 ## Package layout
 
 The package is under `src/assetutilities/`.
@@ -23,7 +39,7 @@ The package is under `src/assetutilities/`.
 | Area | What it holds |
 |---|---|
 | `engine.py`, `engine_registry.py` | Reads the YAML input and dispatches it to the registered runner |
-| `calculations/`, `math_helpers.py` | Engineering calculations: drilling riser, pipeline (DNV), casing, SCR and wellhead fatigue, life-cycle cost |
+| `calculations/`, `math_helpers.py` | Casing, wellhead fatigue, life-cycle cost and compatibility imports for riser and pipeline screens |
 | `units/`, `constants/` | Unit conversion, quantities, materials, casing grades, seawater properties |
 | `modules/` | Workflow runners: CSV, Excel, PDF, Git, YAML, zip, data exploration |
 | `common/` | File management, data, YAML, visualization, report generation |

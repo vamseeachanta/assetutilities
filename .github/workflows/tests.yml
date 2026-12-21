@@ -98,6 +98,8 @@ jobs:
           echo "tip=$tip" >> "$GITHUB_OUTPUT"
           echo "tested=$tested first_parent=${parents[0]} second_parent=${parents[1]} tip=$tip event_base=$EVENT_BASE_SHA tree=$tree"
 
+      - uses: ./.github/actions/calculation-source
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:

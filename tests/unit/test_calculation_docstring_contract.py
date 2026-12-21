@@ -338,11 +338,15 @@ def public_callables():
             if info.name.startswith("_"):
                 continue
             module = importlib.import_module(f"{package.__name__}.{info.name}")
-            for name, obj in sorted(vars(module).items()):
-                if (
-                    name.startswith("_")
-                    or getattr(obj, "__module__", None) != module.__name__
-                ):
+            # Keep checking transferred functions under their public import paths.
+            exports = (
+                getattr(module, "__all__", ())
+                if package is assetutilities.calculations else ()
+            )
+            for name in sorted(set(vars(module)).union(exports)):
+                obj = getattr(module, name)
+                defined_here = getattr(obj, "__module__", None) == module.__name__
+                if name.startswith("_") or not (defined_here or name in exports):
                     continue
                 if inspect.isfunction(obj):
                     yield f"{module.__name__}:{name}", obj
