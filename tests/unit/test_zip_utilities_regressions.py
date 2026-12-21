@@ -81,6 +81,42 @@ class TestZipByStem:
         ZipUtilities().unzip_files(results[0]["zip_file_path"], str(tmp_path / "out"))
         assert [p.name for p in (tmp_path / "out").iterdir()] == ["one.csv"]
 
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_longest_matching_stem_owns_each_file(self, tmp_path, parallel):
+        stems = ["caseA", "caseA_mod", "caseA_mod_1"]
+        cfg = self.cfg(tmp_path, stems, enabled=parallel, max_workers=2)
+        source = Path(cfg["analysis"]["input_directory"])
+        for name in ("caseA_part2.csv", "old_caseA_mod_1.csv", "caseA_mod_10.csv"):
+            (source / name).write_text(name)
+
+        results = ZipUtilities().router(cfg)["zip_utilities"]
+        expected = {
+            "caseA": ["caseA.csv", "caseA_part2.csv"],
+            "caseA_mod": ["caseA_mod.csv", "caseA_mod_10.csv"],
+            "caseA_mod_1": ["caseA_mod_1.csv", "old_caseA_mod_1.csv"],
+        }
+        assert sorted(item["stem"] for item in results) == stems
+        for item in results:
+            with zipfile.ZipFile(item["zip_file_path"]) as archive:
+                assert sorted(archive.namelist()) == expected[item["stem"]]
+
+    def test_stems_compete_across_marker_extensions_in_input_order(self, tmp_path):
+        cfg = self.cfg(tmp_path, ["ab", "cd", "ab_mod"], enabled=False)
+        markers = cfg["file_management"]
+        markers["filename"]["extension"] = ["yml", "txt"]
+        markers["input_files"] = {
+            "yml": [Path("cd.yml"), Path("ab.yml")],
+            "txt": [Path("ab_mod.txt"), Path("cd.txt")],
+        }
+        (tmp_path / "in" / "ab_cd.csv").touch()
+        results = ZipUtilities().router(cfg)["zip_utilities"]
+        assert [item["stem"] for item in results] == ["cd", "ab", "ab_mod"]
+        assert [sorted(Path(p).name for p in item["files"]) for item in results] == [
+            ["ab_cd.csv", "cd.csv"],
+            ["ab.csv"],
+            ["ab_mod.csv"],
+        ]
+
     @pytest.mark.parametrize(
         ("stem", "expected"),
         [
@@ -113,6 +149,13 @@ class TestZipByStem:
         cfg["Analysis"]["result_folder"] = str(tmp_path / "absent")
         assert ZipUtilities().router(cfg)["zip_utilities"] == []
 
+    def test_parallel_failure_does_not_reassign_files_to_shorter_stem(self, tmp_path):
+        cfg = self.cfg(tmp_path, ["caseA", "caseA_mod"], enabled=True)
+        (tmp_path / "caseA_mod.zip").mkdir()  # Block only the longer stem's output.
+        (result,) = ZipUtilities().router(cfg)["zip_utilities"]
+        with zipfile.ZipFile(result["zip_file_path"]) as archive:
+            assert archive.namelist() == ["caseA.csv"]
+
     @pytest.mark.parametrize("requested", ["auto", 500, -1])
     def test_worker_count_stays_within_the_windows_limit(
         self, tmp_path, monkeypatch, requested
@@ -122,7 +165,7 @@ class TestZipByStem:
         monkeypatch.setattr(
             ZipUtilities,
             "_process_stems_parallel",
-            lambda self, cfg, stems, folder, extensions, workers: asked.append(workers) or [],
+            lambda self, cfg, groups, workers: asked.append(workers) or [],
         )
         stems = [f"s{i:03d}" for i in range(100)]
         ZipUtilities().router(self.cfg(tmp_path, stems, max_workers=requested))

@@ -11,8 +11,15 @@ from assetutilities.modules.zip_utilities.zip_utilities import ZipUtilities
 def test_compact_tables_preserve_archive_members_and_rows(tmp_path):
     root = Path(__file__).resolve().parents[2]
     source = root / "tests/modules/zip_utilities/compact"
-    cfg = {"Analysis": {"result_folder": str(tmp_path)}}
-    result = ZipUtilities._process_single_stem(cfg, "response", str(source), ["csv"])
+    cfg = {
+        "basename": "zip_utilities",
+        "Analysis": {"analysis_root_folder": str(tmp_path), "result_folder": str(tmp_path)},
+        "analysis": {"input_directory": str(source), "filename": {"extension": ["csv"]}},
+        "file_management": {"input_files": {"yml": [source / "response.yml"]}},
+    }
+    ZipUtilities().zip_files_by_file_extension(cfg, "yml")
+    (result,) = cfg["zip_utilities"]
+    assert result["stem"] == "response"
     assert result["error"] is None
     with ZipFile(result["zip_file_path"]) as archive:
         assert sorted(archive.namelist()) == [
