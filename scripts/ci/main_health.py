@@ -2,16 +2,23 @@
 """Report main and its latest nightly run as JSON. 20 Dec 2026.
 
 Usage: python3.12 scripts/ci/main_health.py [--dry-run]
-Both modes read only. The UTC log goes to stdout. Exit 0 only for verified green.
+Both modes only read remote state. A temporary lock serializes local runs.
+The UTC log goes to stdout. Exit 0 only for verified green.
 """
 
-import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 REPO = "vamseeachanta/assetutilities"
 REQUIRED = set("tests.yml source-hygiene.yml pdf-integration.yml".split())
@@ -53,15 +60,26 @@ def inspect_run(run, problems, tests):
         tests.update(a or b.strip() for a, b in FAILED.findall(clean))
 
 
+def acquire_lock(lock):
+    """Acquire a nonblocking process lock; closing the handle releases it."""
+    lock.seek(0)
+    if os.name == "nt":
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def main():
     now = datetime.now(UTC)
     report = {"time": now.isoformat(), "commit": None, "nightly_commit": None}
     problems, tests = [], set()
-    with open(__file__) as lock:
+    with open(
+        Path(tempfile.gettempdir()) / "assetutilities-main-health.lock", "a+b"
+    ) as lock:
         try:
             if sys.argv[1:] not in ([], ["--dry-run"]):
                 raise ValueError
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquire_lock(lock)
             head = api("commits/main", "--jq", ".sha").strip()
             if not re.fullmatch("[0-9a-f]{40}", head):
                 raise ValueError

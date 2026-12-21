@@ -1,0 +1,1 @@
+- Make the health command lock portable, run plotting tests without a desktop, and preserve literal CRLF bytes in changelog fixtures.
