@@ -1,0 +1,1 @@
+- Gallery checks reuse one in-process build on pull requests. Nightly runs also check the command-line build and verify that it leaves the source tree unchanged.
