@@ -89,6 +89,7 @@ CORE_PREFIXES = (
 # Exact non-module paths that should run a specific contract suite.
 CONTRACT_ROUTES = {
     "config/repo_structure.yml": "tests/repo_structure",
+    "scripts/build_gallery.py": "tests/modules/gallery",
     "MODULE_STRUCTURE.md": "tests/docs",
     "docs/maps/assetutilities-operator-map.md": "tests/docs",
     "docs/registry/module-routing.yaml": "tests/docs",

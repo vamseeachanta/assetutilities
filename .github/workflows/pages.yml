@@ -21,6 +21,8 @@ concurrency:
 
 env:
   UV_PYTHON: "3.12"
+  UV_LOCKED: "true"
+  UV_NO_DEV: "true"
 
 jobs:
   build:
@@ -40,6 +42,10 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: docs
 
       - name: Build docs
         run: uv run --group docs mkdocs build --strict

@@ -99,6 +99,8 @@ def source_status(root):
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
+    # The CLI build and source snapshots took up to 7.05 s on the runner.
+    # All consumers run nightly. In-process builds still run on PRs.
     out = tmp_path_factory.mktemp("gallery")
     before = source_status(ROOT)
     env = {
@@ -125,6 +127,7 @@ def payload(out, name):
     return json.loads(Results((out / f"{name}.html").read_text(encoding="utf-8")).value)
 
 
+@pytest.mark.slow
 def test_complete_self_contained_gallery(built, gallery):
     assert {p.stem for p in built.glob("*.html")} == PAGES
     for page in built.glob("*.html"):
@@ -194,6 +197,7 @@ def test_no_caveats_cli_fails(tmp_path):
     assert not list(tmp_path.glob("*.html"))
 
 
+@pytest.mark.slow
 def test_pipeline_discloses_simplified_expressions(built):
     html = (built / "pipeline_dnv.html").read_text(encoding="utf-8")
     guide = (ROOT / "docs/api/gallery-guide.md").read_text(encoding="utf-8")
@@ -333,12 +337,14 @@ def test_lifecycle_cost_designation(gallery):
         assert "BS 15663-2 (2001)" not in text
 
 
+@pytest.mark.slow
 def test_low_kc_damage_requires_qualified_soil_coefficient(built):
     result = payload(built, "scr_fatigue")
     assert result["damage"][0] == pytest.approx(0.1)
     assert str(result["damage"][1]).startswith("NOT_EVALUATED:")
 
 
+@pytest.mark.slow
 def test_pipeline_hand_calculation(built):
     """Repo pipeline_dnv.burst_pressure_capacity algebra, synthetic inputs.
 
@@ -361,6 +367,7 @@ def test_pipeline_hand_calculation(built):
     assert result["local_buckling"]["utilization"] == pytest.approx(expected_combined)
 
 
+@pytest.mark.slow
 def test_fatigue_hand_calculation(built):
     """Repo scr_sn_fatigue_life and fatigue_damage_tdz, synthetic S-N inputs.
 
@@ -373,6 +380,7 @@ def test_fatigue_hand_calculation(built):
     assert result["damage"][0] == pytest.approx(0.1)
 
 
+@pytest.mark.slow
 def test_units_hand_calculation(built):
     """SI milli prefix: 500 mm=0.5 m; 2 m*0.5 m=1 m**2 (exact algebra).
 
@@ -384,6 +392,7 @@ def test_units_hand_calculation(built):
     assert "converted" in operations and "multiply" in operations
 
 
+@pytest.mark.slow
 def test_workflow_is_real_and_unchecked(built):
     result = payload(built, "workflow_envelope")
     assert result["status"] == "ok"
@@ -416,6 +425,7 @@ def test_workflow_error_fails_closed(gallery, monkeypatch):
         gallery.workflow_page()
 
 
+@pytest.mark.slow
 def test_additional_calculations_by_hand(built):
     """Repo function algebra with synthetic inputs (not published design data).
 
@@ -433,6 +443,7 @@ def test_additional_calculations_by_hand(built):
     assert cost["levelized"] == pytest.approx(10)
 
 
+@pytest.mark.slow
 def test_template_gallery_has_embedded_images(built):
     html = (built / "visualization_templates.html").read_text(encoding="utf-8")
     assert html.count("data:image/png;base64,") >= 3

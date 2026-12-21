@@ -15,6 +15,8 @@ permissions:
 
 env:
   UV_PYTHON: "3.12"
+  UV_LOCKED: "true"
+  UV_NO_DEV: "true"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -42,6 +44,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
+          cache-suffix: docs
 
       - name: Build docs
         run: uv run --group docs mkdocs build --strict

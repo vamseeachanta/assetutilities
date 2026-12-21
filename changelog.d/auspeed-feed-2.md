@@ -1,0 +1,2 @@
+- Run pull request checks with locked test or documentation dependencies and run the gate contracts once.
+- Select gallery tests when the builder changes. Run the slow gallery build and its checks nightly.
