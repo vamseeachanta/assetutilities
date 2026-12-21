@@ -1,0 +1,1 @@
+- Run the PDF workflow, Word output and converter checks inside Gates on pull requests, saving one hosted runner request per update. PDF conversion still runs on main, nightly and on manual PDF runs.
