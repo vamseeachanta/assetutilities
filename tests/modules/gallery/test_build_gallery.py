@@ -216,7 +216,7 @@ def test_code_links_use_posix_paths(gallery, monkeypatch):
         gallery.inspect, "getsourcefile", lambda _: "src/calculations/example.py"
     )
     evidence = {"repository": "example/library", "git_sha": "a" * 40}
-    html = gallery.code_links([gallery.riser_viv.strouhal_frequency], evidence)
+    html = gallery.code_links([gallery.lifecycle_cost.net_present_value], evidence)
     assert "/src/calculations/example.py#L" in html
     assert "\\" not in html
 
@@ -464,3 +464,10 @@ def test_ci_build_order():
                 if "upload-pages-artifact" in s.get("uses", "")
             )
             assert build < upload
+
+
+def test_gallery_points_to_moved_calculation(gallery):
+    evidence = {"repository": "example/library", "git_sha": "a" * 40}
+    html = gallery.code_links([gallery.riser_viv.strouhal_frequency], evidence)
+    assert "vamseeachanta/digitalmodel/blob/" in html
+    assert "/src/digitalmodel/subsea/viv_analysis/riser.py#L" in html

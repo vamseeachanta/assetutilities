@@ -57,7 +57,9 @@ def cases():
                    for p in sorted(Path(casing_pipe.__file__).parent.glob("[!_]*.py")))
     for module in modules:
         for name, fn in inspect.getmembers(module, inspect.isfunction):
-            if fn.__module__ != module.__name__ or name.startswith("_") or name in {
+            if fn.__module__ != module.__name__ and name not in getattr(module, "__all__", ()):
+                continue
+            if name.startswith("_") or name in {
                 "crossflow_psd_amplitude", "kim_natural_frequency_with_pressure",  # #318, #325
                 "dnv_rp_c203_2011_d_curve", "excel_int_of_text",  # text only
             }:
