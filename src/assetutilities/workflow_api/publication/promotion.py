@@ -463,6 +463,7 @@ class PromotionMachine:
         publication_record = {
             "run_id": self.projection.run_id,
             "algorithm_id": self.projection.algorithm_id,
+            "terminal_status": self.projection.terminal_status,
             "hf_revision": self.candidate_revision,
             "report_commit": self._source_report_commit,
         }

@@ -1,0 +1,1 @@
+- Keep accepted run outcomes in the publication ledger, preserve observations supplied as iterators, and reject failed-run metrics and unverified claims in rolling reports.

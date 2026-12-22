@@ -1,0 +1,1 @@
+- Check the names and versions inside release wheels and source distributions against the tagged project before publishing.

@@ -50,10 +50,14 @@ rows, accepted = fixtures()
 section = render_comparison(compare(*rows, accepted), accepted)
 ```
 
-The rolling report checks the algorithm and the final revision against
-the publication ledger when those fields are present. A reproducible
-failure may include only diagnostics and run health in optional sections.
-Unknown statuses cannot appear among successful runs.
+The publication ledger records the terminal status from the accepted run.
+The rolling report checks that status, the algorithm and the final revision
+against the ledger when those fields are present. Older entries without a
+status can still support display. A reproducible failure can carry diagnostics
+and run health, but cannot publish metric observations. The generic optional
+sections reject `metric_observations`, `insights` and `decision_briefs` even
+for successes because that formatter cannot verify their derivation or review.
+Only the offline example above renders a comparison.
 
 ## Publication boundary
 

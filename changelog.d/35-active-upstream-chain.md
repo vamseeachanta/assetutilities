@@ -1,0 +1,1 @@
+- Protect transitive upstream chains of active branches and resolve chained remote HEAD symbolic refs in `scripts/git/branch_hygiene.py` (refs #35).

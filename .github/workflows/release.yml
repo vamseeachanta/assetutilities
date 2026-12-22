@@ -64,3 +64,48 @@ jobs:
           name: python-package-distributions
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  verify:
+    needs: publish
+    permissions: {}
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-package-distributions
+          path: dist/
+      - name: Verify the PyPI wheel and install it as a consumer
+        shell: bash
+        run: |
+          python -m venv consumer
+          version="${GITHUB_REF_NAME#v}"
+          # Allow for the public package index to catch up after upload.
+          downloaded=false
+          for delay in 0 10 30 60; do
+            sleep "$delay"
+            if consumer/bin/python -m pip download --no-cache-dir --no-deps \
+              --only-binary=:all: --index-url https://pypi.org/simple "assetutilities==$version"; then
+              downloaded=true
+              break
+            fi
+          done
+          if [[ "$downloaded" != true ]]; then
+            echo "PyPI download failed for assetutilities==$version" >&2
+            exit 1
+          fi
+          wheel=(assetutilities-*.whl)
+          cmp "dist/${wheel[0]}" "${wheel[0]}"
+          consumer/bin/python -m pip install "${wheel[0]}"
+          consumer/bin/python -m pip check
+          consumer/bin/python -I - "$version" <<'PY'
+          import sys
+          import assetutilities
+          from assetutilities.workflow_api import run_workflow
+
+          if assetutilities.__version__ != sys.argv[1] or not callable(run_workflow):
+              raise SystemExit("Installed package does not match the release")
+          PY

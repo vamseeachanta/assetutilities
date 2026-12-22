@@ -1,0 +1,1 @@
+- Document which advisory commands may edit the checkout and how to check for changes during a trial (#84).

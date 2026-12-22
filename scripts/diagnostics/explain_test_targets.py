@@ -32,15 +32,22 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SELECTOR = REPO_ROOT / "scripts/ci/select_test_targets.py"
 
 
-def _reason(path: str, root: Path, selector: dict) -> str:
+def _reason(path: str, scope: str, selector: dict) -> str:
     """Classify a path using the selector's own predicates in precedence order."""
-    if selector["_is_core"](path):
+    if scope == "full":
         return "core"
-    if path in selector["CONTRACT_ROUTES"]:
+    if path in selector["CONTRACT_ROUTES"] or path.startswith(
+        tuple(selector["CONTRACT_PREFIX_ROUTES"])
+    ):
         return "contract"
     if selector["_MODULE_TEST_RE"].match(path):
         return "module-test"
-    if selector["source_targets"](path, root):
+    if selector["_ROOT_TEST_FILE_RE"].match(path):
+        return "root-test"
+    # An existing suite can be selected even if it adds no extra targets.
+    if scope == "modules":
+        if selector["_TEST_SUITE_DIR_RE"].match(path):
+            return "test-suite"
         return "source-with-test-home"
     if any(pattern.match(path) for pattern in selector["_MODULE_SRC_RES"]):
         return "source-without-test-home"
@@ -53,17 +60,17 @@ def explain(changed: list[str], root: Path) -> dict:
     # The selection root must never determine which Python code is executed.
     selector = runpy.run_path(str(SELECTOR))
     select = selector["select"]
-    return {
-        "selection": select(changed, root),
-        "paths": [
+    rows = []
+    for path in changed:
+        selection = select([path], root)
+        rows.append(
             {
                 "path": path,
-                "reason": _reason(path, root, selector),
-                "selection": select([path], root),
+                "reason": _reason(path, selection["scope"], selector),
+                "selection": selection,
             }
-            for path in changed
-        ],
-    }
+        )
+    return {"selection": select(changed, root), "paths": rows}
 
 
 def main(argv: list[str] | None = None) -> int:

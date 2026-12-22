@@ -444,3 +444,103 @@ def test_pressure_sweep_flags_silent_fallbacks(monkeypatch, capsys):
     assert ("riser_length_ft", 0.0) in probes
     assert ("riser_weight_lbf", 0.0) in probes
     assert ("internal_pressure_psi", 3.0) in probes
+
+
+def test_compression_rounded_to_the_reference_force_is_still_refused():
+    # #325, legacy arithmetic (docs/audits/riser-pipeline-347.md).
+    # W/pi² = 1 lbf. The next float above 1/3 psi gives
+    # 0.33333333333333337 * 3 = 1.00000000000000011 lbf in decimal,
+    # but the binary product rounds to exactly one.
+    above = math.nextafter(1 / 3, math.inf)
+    assert above * 3 == 1.0
+    with pytest.raises(ValueError, match="internal_pressure_psi.*buckled"):
+        kim_natural_frequency_with_pressure(1, above, 0, 3, 2, math.pi**2)
+
+
+def test_pressure_roundoff_cannot_erase_a_positive_radicand():
+    # W/pi² = 1 lbf. At 0.3333333333333333 psi the compression
+    # is 0.9999999999999999 lbf, leaving 1e-16 under the root.
+    assert kim_natural_frequency_with_pressure(
+        1, 1 / 3, 0, 3, 2, math.pi**2
+    ) == pytest.approx(1e-8, rel=1e-12, abs=0)
+
+
+def test_compression_rounded_below_the_reference_force_is_still_refused():
+    # #325, positive-frequency overload. W/pi² = 1 lbf. In decimal,
+    # (1024.3383333333334 - 1024.005) psi * 3 in² = 1.0000000000002 lbf,
+    # so the riser is buckled. The binary difference and product give
+    # 0.9999999999997726 lbf, and the engine alone returns about 4.8e-7 Hz.
+    internal, external = 1024.3383333333334, 1024.005
+    assert (internal - external) * 3 < 1.0
+    with pytest.raises(ValueError, match="internal_pressure_psi.*buckled"):
+        kim_natural_frequency_with_pressure(1, internal, external, 3, 2, math.pi**2)
+
+
+def test_compression_rounded_above_the_reference_force_keeps_a_frequency():
+    # Mirror case. W/pi² = 1 lbf. In decimal,
+    # (2445.0650333333333 - 2444.7317) psi * 3 in² = 0.9999999999999 lbf,
+    # leaving 1e-13 under the root, while the binary product exceeds
+    # 1 lbf and the engine alone refuses the call.
+    internal, external = 2445.0650333333333, 2444.7317
+    assert (internal - external) * 3 > 1.0
+    assert kim_natural_frequency_with_pressure(
+        1, internal, external, 3, 2, math.pi**2
+    ) == pytest.approx(math.sqrt(1e-13), rel=1e-9, abs=0)
+
+
+def test_exact_decimal_cancellation_returns_zero():
+    # W/pi² = 1 lbf. In decimal (1.4 - 0.9) psi * 2 in² = 1 lbf exactly,
+    # so the radicand is zero. The binary product is 0.9999999999999998,
+    # and the engine alone returns about 1.49e-8 Hz.
+    assert (1.4 - 0.9) * 2 < 1.0
+    frequency = kim_natural_frequency_with_pressure(1, 1.4, 0.9, 2, 2, math.pi**2)
+    assert frequency == 0.0
+    assert math.copysign(1.0, frequency) == 1.0
+
+
+def test_pressure_guard_keeps_input_validation():
+    with pytest.raises(ValueError, match="riser_weight_lbf"):
+        kim_natural_frequency_with_pressure(1, 2, 0, 3, 2, 0)
+    with pytest.raises(ValueError, match="internal_pressure_psi"):
+        kim_natural_frequency_with_pressure(1, -1, 0, 3, 2, math.pi**2)
+
+
+def test_pressure_boundary_with_external_pressure():
+    # 1 lbf at 2 in² means a 0.5 psi difference. Test both sides of
+    # 1.5 psi internal against 1 psi external and exact cancellation.
+    def frequency(pressure):
+        return kim_natural_frequency_with_pressure(
+            fn_vacuum_hz=1, internal_pressure_psi=pressure, external_pressure_psi=1,
+            pipe_cross_section_in2=2, riser_length_ft=2, riser_weight_lbf=math.pi**2,
+        )
+
+    assert frequency(math.nextafter(1.5, 0)) > 0
+    assert frequency(1.5) == 0
+    with pytest.raises(ValueError, match="buckled"):
+        frequency(math.nextafter(1.5, math.inf))
+
+
+def test_serialized_pressure_screen_keeps_the_boundary_guard():
+    import pickle
+
+    restored = pickle.loads(pickle.dumps(kim_natural_frequency_with_pressure))
+    assert restored is kim_natural_frequency_with_pressure
+    with pytest.raises(ValueError, match="buckled"):
+        restored(1, math.nextafter(1 / 3, math.inf), 0, 3, 2, math.pi**2)
+
+
+def test_legacy_pressure_limit_differs_from_uniform_pinned_beam():
+    # Independent comparison only. Irvine (2011), Eq. (2), fundamental
+    # pinned mode: critical force = pi² EI / L². For L=2 ft and
+    # EI=16/pi² lbf ft² this is 4 lbf. Under 1 lbf of compression the
+    # squared frequency ratio is 3/4. The legacy reference is only 1 lbf.
+    length_ft = 2
+    stiffness_lbf_ft2 = 16 / math.pi**2
+    critical_lbf = math.pi**2 * stiffness_lbf_ft2 / length_ft**2
+    beam_ratio_squared = 1 - 1 / critical_lbf
+    assert beam_ratio_squared == pytest.approx(0.75)
+    legacy_ratio = kim_natural_frequency_with_pressure(
+        1, 1, 0, 1, length_ft, math.pi**2
+    )
+    assert legacy_ratio == 0
+    assert legacy_ratio**2 != pytest.approx(beam_ratio_squared)

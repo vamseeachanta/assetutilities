@@ -56,7 +56,12 @@ The helper first requires the exact tag `v` followed by the static project
 version. This prefix is a repository convention, not a PyPI requirement.
 Earlier repository tags omitted the prefix; new releases use `vX.Y.Z`.
 Dynamic versions are rejected by this helper. Then `uv build --no-sources`
-builds a source distribution and a wheel, and
+builds a source distribution and a wheel. Before running Twine, the helper
+checks each wheel's `METADATA` and the source archive's root `PKG-INFO`.
+Each archive must identify the same project and exact version as the tag
+and checkout. Missing archives, ambiguous metadata and unexpected files in
+the output directory stop the build. The helper allows uv's hidden
+`.gitignore` file. Finally,
 `uv run --no-project --with twine python -m twine check --strict` checks both.
 Use the helper's isolated Twine environment for this step. For example,
 Twine 5.1.1 with pkginfo 1.10.0 reports missing name and version for a valid
@@ -135,9 +140,16 @@ and [updating actions with Dependabot](https://docs.github.com/en/code-security/
 online editions checked on 2026-10-22. These controls retain the requirement
 for protected tags and maintainer approval of the `pypi` environment.
 
-After approving the protected job, confirm the workflow succeeded and that
-PyPI lists the intended version. Test installation of that version in a clean
-consumer environment. These live acceptance steps have not been run here.
+After publication, a separate job without publishing permissions downloads
+the exact tagged version from the public PyPI index. It waits briefly for the
+index to update, compares the wheel byte for byte with the approved artifact,
+then installs it in a fresh Python 3.12 environment. It checks dependencies,
+the imported package version and the workflow API without a source checkout.
+
+A failed verification means the upload may already be live. Inspect the
+published files and the verification log before retrying. For a transient
+index failure, rerun only the failed verification job. A local build cannot
+confirm publisher registration or a live installation from PyPI.
 
 ## Failure recovery and reuse
 

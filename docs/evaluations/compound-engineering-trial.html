@@ -66,12 +66,13 @@ plan, implementation, tests, review, and protected-main behavior;
 <tr><td><code>compound_capture</code></td><td>NOT_EVALUATED</td><td>Plugin-produced
 solution and glossary entries, followed by a reuse assessment on a subsequent
 occurrence; the pipeline issue and epic.</td></tr>
-<tr><td><code>rollout_recommendation</code></td><td>NOT_EVALUATED</td><td>An
-evidence-backed adopt/adopt-partial/drop judgment, skill keep-list, and approved
-scope; <a href="https://github.com/vamseeachanta/assetutilities/issues/86">decision issue</a>.</td></tr>
+<tr><td><code>rollout_recommendation</code></td><td>Drop proposed candidate</td><td>
+<a href="../decisions/compound-engineering-rollout.md">Source comparison and boundaries</a>.
+No skills selected. A live evaluation and maintainer decision remain pending in
+<a href="https://github.com/vamseeachanta/assetutilities/issues/86">the decision issue</a>.</td></tr>
 </tbody>
 </table>
-<p>Table 2. The epic criteria are pending; validator tests are not substituted for trial evidence.</p>
+<p>Table 2. The source comparison supports a no-go recommendation. Live observations are pending.</p>
 <h2>Worked example: inputs, method, answer</h2>
 <p>The input is
 <a href="../../examples/compound-engineering/deferred-trial.json">deferred-trial.json</a>.
@@ -101,21 +102,24 @@ Each criterion contains exactly <code>status</code>, nonempty
 <code>PASS</code>, <code>FAIL</code>, or <code>NOT_EVALUATED</code>.</p>
 <p>Each evidence item contains exactly <code>path</code> and
 <code>sha256</code>. Paths use repository-relative forward slashes, remain within
-the selected root after symlink resolution, and identify regular files. Digests
-use lowercase hexadecimal. Repeated paths within a criterion, duplicate JSON
+the selected root after symlink resolution, and identify nonempty regular files.
+One report can support several criteria. Within a criterion, listing one file
+twice through hard links or symbolic links invalidates the record.
+Digests use lowercase hexadecimal. Repeated paths within a criterion, duplicate JSON
 keys, unsupported formats, missing criteria, and unknown fields are rejected.
 An observation with PASS or FAIL requires evidence; PASS also requires a pinned
 plugin revision. Any FAIL governs the disposition; otherwise any pending criterion
 defers readiness.</p>
 <h3>Check the recorded plugin version</h3>
-<p>For any record with a passing criterion, supply an existing local copy of
-the upstream plugin repository. Use the exact version string from the
+<p>For any record with a passing criterion, supply the root of an existing local
+plugin repository. Use the exact version string from the
 plugin manifest. The marketplace has a separate version.</p>
 <pre><code>uv run --no-project python scripts/evaluation/compound_trial.py \
   trial.json --root evidence --plugin-repo "$PLUGIN_REPO"</code></pre>
 <p>The validator asks Git for
 <code>plugins/compound-engineering/.claude-plugin/plugin.json</code> at
-the recorded commit. It checks the plugin name and version. An unavailable
+the recorded commit. It checks for a regular file in the Git tree and verifies
+the plugin name and version. An unavailable
 commit, missing manifest or mismatch makes the record invalid. Local edits
 do not change the result. The check runs offline and does not check out,
 install or execute the plugin. Records without passing observations still
@@ -128,9 +132,10 @@ Verify user-scoped installation authority separately from repository write autho
 health and before/after repository state. Confirm local configuration is ignored.
 Follow the <a href="https://github.com/vamseeachanta/assetutilities/issues/83">worktree issue</a>;
 never copy credentials into evidence.</li>
-<li>Run the advisory skills in report-only mode against a named revision.
-Classify useful findings and noise individually. Record elapsed time and judgment
-without inventing a numerical acceptance threshold.</li>
+<li>Check the <a href="advisory-review.md">write behavior of each advisory skill</a>
+at the chosen revision before invoking it. Exclude commands that may apply edits.
+Compare branch, commits and status before and after each run. Record useful
+findings, noise, elapsed time and judgment separately for each skill.</li>
 <li>Run the complete plan/work/review/compound sequence on a bounded real task.
 Record protected-main checks and the resulting reusable knowledge. Evaluate the
 knowledge on the next occurrence before claiming a measured time saving.</li>
@@ -154,12 +159,12 @@ pull-request skills remain excluded; artifact retention follows its own policy.<
 </tbody>
 </table>
 <p>Table 3. Proposed boundaries from the decision issue; no rollout is authorized by this document.</p>
-<p>The current keep-list is empty pending evidence. All advisory and pipeline
-skills remain conditional candidates. The named artifact roots in the epic are
+<p>The current keep-list is empty. See the
+<a href="advisory-review.md">skill-specific findings</a>. The named artifact roots in the epic are
 <code>docs/plans/</code>, <code>docs/brainstorms/</code>,
 <code>docs/solutions/</code>, <code>CONCEPTS.md</code>, and
 <code>STRATEGY.md</code>. Their behavior has not been verified against an installed
-version. This preparation adds no root glossary or strategy file.</p>
+version. The <a href="../../CONCEPTS.md">test selection glossary</a> was written manually.</p>
 <h2>Limitations and next checkpoint</h2>
 <p>Hashes establish agreement with recorded bytes, not the truth, completeness,
 authorship, or quality of an observation. The script does not query installation

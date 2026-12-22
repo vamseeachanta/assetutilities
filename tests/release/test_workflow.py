@@ -193,3 +193,70 @@ def test_release_contract_is_run_by_existing_ci():
     ]
     assert len(steps) == 1
     assert "if" not in steps[0]
+
+
+def test_release_verifies_public_wheel_in_clean_environment():
+    jobs = workflow()["jobs"]
+    verify = jobs["verify"]
+    assert verify["needs"] == "publish"
+    assert verify["permissions"] == {}
+    assert "environment" not in verify
+    setup, download, check = verify["steps"]
+    assert setup["uses"].startswith("actions/setup-python@")
+    assert download["uses"].startswith("actions/download-artifact@")
+    assert download["with"] == jobs["publish"]["steps"][0]["with"]
+    assert "python -m venv" in check["run"]
+    assert "https://pypi.org/simple" in check["run"]
+    assert "pip check" in check["run"]
+    assert "from assetutilities.workflow_api import run_workflow" in check["run"]
+
+
+@pytest.mark.parametrize("state", ["match", "mismatch", "unavailable"])
+def test_only_matching_published_wheel_is_installed(tmp_path, state):
+    """Run the verification step offline with a stand-in for venv and pip."""
+    check = workflow()["jobs"]["verify"]["steps"][-1]
+    matching = state == "match"
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    name = "assetutilities-1.2.3-py3-none-any.whl"
+    (dist / name).write_bytes(b"approved")
+    (tmp_path / "published.whl").write_bytes(b"approved" if matching else b"other")
+    sleep = tmp_path / "sleep"
+    sleep.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
+    sleep.chmod(0o755)
+    python = tmp_path / "python"
+    python.write_text(
+        """#!/usr/bin/env bash
+set -eu
+case "$*" in
+  "-m venv "*) mkdir -p "$3/bin"; cp "$0" "$3/bin/python" ;;
+  *"pip download "*)
+    [[ "$*" == *"assetutilities==1.2.3"* ]] || exit 10
+    [[ "$STATE" != unavailable ]] || exit 1
+    cp published.whl "$WHEEL" ;;
+  *"pip install "*) [[ "$*" == *"$WHEEL"* ]] || exit 11; touch installed ;;
+  "-m pip check") test -f installed ;;
+  "-I -"*) test -f installed; touch imported ;;
+  *) exit 12 ;;
+esac
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+    python.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", check["run"]],
+        cwd=tmp_path,
+        env=dict(
+            os.environ,
+            PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            GITHUB_REF_NAME="v1.2.3",
+            WHEEL=name,
+            STATE=state,
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is matching, result.stderr
+    assert (tmp_path / "installed").exists() is matching
+    assert (tmp_path / "imported").exists() is matching

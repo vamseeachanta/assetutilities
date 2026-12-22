@@ -281,27 +281,36 @@ def test_shipped_example_has_no_observed_plugin_results(tmp_path):
     }
 
 
-def test_local_plugin_config_is_ignored_without_ignoring_evidence():
+def test_local_plugin_config_is_ignored_without_ignoring_evidence(tmp_path):
     """The setup issue requires local config exclusion, not exclusion of trial docs."""
     env = {
         key: value
         for key, value in os.environ.items()
         if key not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
     }
+    # Exercise the committed rules in isolation from the user's global excludes.
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, env=env, check=True)
+    (tmp_path / ".gitignore").write_bytes((SCRIPT.parents[2] / ".gitignore").read_bytes())
     result = subprocess.run(
         ["git", "check-ignore", "--no-index", "--stdin"],
         # Bytes: in text mode Windows adds a carriage return to every name.
         input=(
             b".compound-engineering/config.local.yaml\n"
+            b".compound-engineering/config.local.example.yaml\n"
+            b".compound-engineering/shared.yaml\n"
             b"examples/compound-engineering/deferred-trial.json\n"
         ),
-        cwd=SCRIPT.parents[2],
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         check=False,
     )
     assert result.returncode == 0
-    assert result.stdout.splitlines() == [b".compound-engineering/config.local.yaml"]
+    assert result.stdout.splitlines() == [
+        b".compound-engineering/config.local.yaml",
+        b".compound-engineering/config.local.example.yaml",
+    ]
 
 
 def test_symlink_cycle_is_an_invalid_record_without_path_disclosure(
@@ -348,3 +357,76 @@ def test_passing_observation_requires_the_pinned_plugin_manifest(
     assert "plugin" in result.stderr
     assert str(plugin_repo[0]) not in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_matching_empty_file_is_not_trial_evidence(tmp_path, plugin_repo):
+    record = observed_record(tmp_path, plugin_repo)
+    empty = tmp_path / "empty.txt"
+    empty.touch()
+    record["criteria"]["advisory_value"]["evidence"] = [
+        {"path": empty.name, "sha256": hashlib.sha256(b"").hexdigest()}
+    ]
+    result = run_trial(tmp_path, record, plugin_repo)
+    assert result.returncode == 2
+    assert "empty" in result.stderr and not result.stdout
+
+
+@pytest.mark.parametrize("alias", ["symbolic", "hard"])
+def test_repeated_observation_via_alias_is_rejected(tmp_path, plugin_repo, alias):
+    record = observed_record(tmp_path, plugin_repo)
+    original = tmp_path / "observation.txt"
+    other = tmp_path / "other.txt"
+    if alias == "symbolic":
+        other.symlink_to(original)
+    else:
+        os.link(original, other)
+    evidence = record["criteria"]["advisory_value"]["evidence"]
+    evidence.append(dict(evidence[0], path=other.name))
+    result = run_trial(tmp_path, record, plugin_repo)
+    assert result.returncode == 2
+    assert "duplicate" in result.stderr and not result.stdout
+
+
+def test_wrong_source_directory_cannot_borrow_parent_plugin(tmp_path, plugin_repo):
+    record = observed_record(tmp_path, plugin_repo)
+    result = run_trial(tmp_path, record, (plugin_repo[0] / "plugins",))
+    assert result.returncode == 2
+    assert "plugin" in result.stderr and not result.stdout
+
+
+def test_manifest_must_be_a_regular_file_in_the_pinned_tree(tmp_path):
+    """Git stores a symlink destination as a blob, even if it looks like JSON."""
+    repo = tmp_path / "linked"
+    repo.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args, data=None):
+        return subprocess.check_output(
+            ["git", *args], input=data, cwd=repo, text=True, env=env
+        ).strip()
+
+    git("init", "-b", "main", "--template=")
+    manifest = "plugins/compound-engineering/.claude-plugin/plugin.json"
+    blob = git(
+        "hash-object",
+        "-w",
+        "--stdin",
+        data='{"name":"compound-engineering","version":"2.3.4"}',
+    )
+    git("update-index", "--add", "--cacheinfo", "120000", blob, manifest)
+    revision = git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit-tree",
+        git("write-tree"),
+        "-m",
+        "fixture",
+    )
+    linked = (repo, revision)
+    result = run_trial(tmp_path, observed_record(tmp_path, linked), linked)
+    assert result.returncode == 2
+    assert "manifest" in result.stderr and not result.stdout
