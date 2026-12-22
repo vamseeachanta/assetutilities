@@ -109,15 +109,20 @@ def inspect(repo, base, month=None):
         current = None
     # An occupied branch can point at the base before its first commit. Ask
     # Git for a flag so local paths never enter the report or its parser.
+    # Ask Git for the upstream's full ref. Its branch name can differ from
+    # the local one, and a second remote may carry the same short name.
     listing = git(repo, "for-each-ref",
-                  "--format=%(refname)%09%(symref)%09%(if)%(worktreepath)%(then)active%(end)",
+                  "--format=%(refname)%09%(symref)%09%(upstream)%09"
+                  "%(if)%(worktreepath)%(then)active%(end)",
                   "refs/heads/", "refs/remotes/")
     refs = []
     checked_out = set()
     for line in listing.splitlines():
-        ref, symbolic, active = line.split("\t")
+        ref, symbolic, upstream, active = line.split("\t")
         if active:
             checked_out.add(ref)
+            if upstream.startswith("refs/remotes/"):
+                checked_out.add(upstream)
         if not symbolic:
             refs.append(ref)
     merged = git(repo, "for-each-ref", "--merged", base_commit,
