@@ -187,12 +187,17 @@ def render_report(
         if not isinstance(run, dict):
             raise OutputContractError("each run entry must be a dict")
         run_id = run.get("run_id")
-        publication = publications.get(run_id)
-        if publication is None:
-            continue
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise OutputContractError("each run entry must have a nonempty string run_id")
         if run_id in seen_run_ids:
             raise OutputContractError(f"duplicate run_id {run_id!r} in report runs")
         seen_run_ids.add(run_id)
+        raw_optional = run.get("optional")
+        if raw_optional is not None and not isinstance(raw_optional, dict):
+            raise OutputContractError("run optional sections must be a dict")
+        publication = publications.get(run_id)
+        if publication is None:
+            continue
         if publication.get("terminal_status", run.get("status")) != run.get("status"):
             raise OutputContractError("run status differs from the accepted publication")
         for source in (publication, run):

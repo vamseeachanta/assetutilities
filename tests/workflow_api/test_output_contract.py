@@ -526,3 +526,36 @@ def test_non_dict_optional_sections_raise_contract_error(bad_optional):
     run = _run(status="succeeded", optional=bad_optional)
     with pytest.raises(output_contract.OutputContractError, match="optional"):
         report.render_report(algorithm="alpha", runs=[run], ledger=_ledger("r-1"), pinned=True)
+
+
+def test_duplicate_unpublished_run_id_is_rejected():
+    runs = [
+        _run(run_id="r-1", outputs=[{"name": "score", "value": "1.0"}]),
+        _run(run_id="r-1", outputs=[{"name": "score", "value": "9.9"}]),
+    ]
+    with pytest.raises(output_contract.OutputContractError, match="duplicate"):
+        report.render_report(algorithm="alpha", runs=runs, ledger=[], pinned=True)
+
+
+@pytest.mark.parametrize("bad_optional", ["diagnostics", ["diagnostics"], 7])
+def test_non_dict_optional_sections_rejected_even_when_unpublished(bad_optional):
+    run = _run(run_id="r-unpub", status="succeeded", optional=bad_optional)
+    with pytest.raises(output_contract.OutputContractError, match="optional"):
+        report.render_report(algorithm="alpha", runs=[run], ledger=[], pinned=True)
+
+
+@pytest.mark.parametrize("bad_id", [None, "", 123, ["r-1"]])
+def test_invalid_run_id_rejected_even_when_unpublished(bad_id):
+    run = _run(run_id=bad_id)
+    with pytest.raises(output_contract.OutputContractError, match="run_id"):
+        report.render_report(algorithm="alpha", runs=[run], ledger=[], pinned=True)
+
+
+def test_valid_unpublished_run_stays_out_of_html():
+    runs = [
+        _run(run_id="r-pub"),
+        _run(run_id="r-unpub", optional={"notes": "draft"}),
+    ]
+    html = report.render_report(algorithm="alpha", runs=runs, ledger=_ledger("r-pub"), pinned=True)
+    assert "r-pub" in html
+    assert "r-unpub" not in html
