@@ -218,6 +218,7 @@ def test_wheel_regular_or_permission_only_metadata_accepted(validator, tmp_path,
         "//sample_package-1.2.3/PKG-INFO",
         "///sample_package-1.2.3/PKG-INFO",
         r"\\sample_package-1.2.3\PKG-INFO",
+        "sample_package-1.2.3/PKG-\u0131NFO",  # dotless i upper-cases to I
     ],
 )
 def test_sdist_conflicting_root_or_alias_pkg_info_rejected(validator, tmp_path, rogue_name):
@@ -358,4 +359,69 @@ def test_sdist_legitimate_nested_pkg_info_allowed(validator, tmp_path, nested_na
             member = tarfile.TarInfo(member_name)
             member.size = len(body)
             archive.addfile(member, io.BytesIO(body))
+    assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"
+
+
+def _link(name, kind, target):
+    member = tarfile.TarInfo(name)
+    member.type = kind
+    member.linkname = target
+    return member
+
+
+@pytest.mark.parametrize(
+    ("extra", "rogue_name"),
+    [
+        # r4 #1: a directory symlink aliases the root, so a later write lands on PKG-INFO.
+        (
+            [_link("sample_package-1.2.3/alias", tarfile.SYMTYPE, ".")],
+            "sample_package-1.2.3/alias/PKG-INFO",
+        ),
+        # r4 #1: a hard link to PKG-INFO, then a regular file written through it.
+        (
+            [_link("sample_package-1.2.3/alias", tarfile.LNKTYPE, "sample_package-1.2.3/PKG-INFO")],
+            "sample_package-1.2.3/alias",
+        ),
+        # r4 #2: on POSIX "a\b" is one segment, so ".." returns to the root.
+        ([], r"sample_package-1.2.3/a\b/../PKG-INFO"),
+    ],
+)
+def test_sdist_link_or_parent_alias_cannot_overwrite_pkg_info(
+    validator, tmp_path, extra, rogue_name
+):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    rogue = b"Name: other-pkg\nVersion: 9.9.9\n"
+    with tarfile.open(sdist, "w:gz") as archive:
+        member = tarfile.TarInfo("sample_package-1.2.3/PKG-INFO")
+        member.size = len(metadata)
+        archive.addfile(member, io.BytesIO(metadata))
+        for link in extra:
+            archive.addfile(link)
+        member = tarfile.TarInfo(rogue_name)
+        member.size = len(rogue)
+        archive.addfile(member, io.BytesIO(rogue))
+    with pytest.raises(ValueError, match="sdist|PKG-INFO|link"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+def test_sdist_with_directories_and_ordinary_files_passes(validator, tmp_path):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for name in ("sample_package-1.2.3", "sample_package-1.2.3/src"):
+            directory = tarfile.TarInfo(name)
+            directory.type = tarfile.DIRTYPE
+            archive.addfile(directory)
+        for name in (
+            "sample_package-1.2.3/PKG-INFO",
+            "sample_package-1.2.3/src/my module~v2 (copy).py",
+        ):
+            member = tarfile.TarInfo(name)
+            member.size = len(metadata)
+            archive.addfile(member, io.BytesIO(metadata))
     assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"

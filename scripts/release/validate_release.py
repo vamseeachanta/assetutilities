@@ -85,30 +85,42 @@ def _is_dist_info_metadata(member_name: str) -> bool:
     return False
 
 
-def _is_root_pkg_info(member_name: str) -> bool:
-    """Match root or top-level PKG-INFO members under POSIX and Windows path rules."""
-    has_prefix, tail = _strip_root_and_drive(member_name)
-    normalized = posixpath.normpath(tail)
-    parts = tuple(part for part in normalized.split("/") if part)
-    if not parts:
-        return False
-    win_parts = tuple(
-        cleaned
-        for part in parts
-        if part != "."
-        and (cleaned := part.split(":", 1)[0].rstrip(" .").casefold())
-    )
-    if not win_parts or win_parts[-1] != "pkg-info":
-        return False
-    has_dot_space_segment = any(
-        part != "." and part.rstrip(" .") == "" for part in parts
-    )
-    return (
-        len(win_parts) <= 2
-        or ".." in parts
-        or has_dot_space_segment
-        or has_prefix
-    )
+_SDIST_UNSAFE_CHARS = re.compile(r'[\\:<>|"?*\x00-\x1f]')
+
+
+def _name_key(member_name: str) -> str:
+    """Compare names the way case-insensitive filesystems might (upper, then casefold)."""
+    return member_name.upper().casefold()
+
+
+def _root_pkg_info(archive: tarfile.TarFile, prefix: str, source: Path) -> tarfile.TarInfo:
+    """Return the one root PKG-INFO after checking every sdist member.
+
+    Every member must be a regular file or a directory under prefix/, with plain
+    slash-separated segments. With no links, no parent or empty segments and no
+    backslash, colon or trailing dot/space, no other member can reach the
+    canonical path on extraction; only a case variant could, so names are also
+    compared case-insensitively.
+    """
+    canonical = f"{prefix}/PKG-INFO"
+    found = []
+    for member in archive:
+        parts = member.name.split("/")
+        if (
+            not (member.isfile() or member.isdir())
+            or parts[0] != prefix
+            or _SDIST_UNSAFE_CHARS.search(member.name)
+            or any(part in ("", ".", "..") or part != part.rstrip(" .") for part in parts)
+        ):
+            raise ValueError(
+                f"{source.name} member {member.name!r} could alias PKG-INFO: "
+                f"only plain files and directories under {prefix}/ are allowed"
+            )
+        if _name_key(member.name) == _name_key(canonical):
+            found.append(member)
+    if len(found) != 1 or found[0].name != canonical or not found[0].isfile():
+        raise ValueError(f"{source.name} needs one regular root PKG-INFO file")
+    return found[0]
 
 
 def _check_distributions(output: Path, name: str, version: str) -> None:
@@ -145,14 +157,7 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
                 raise ValueError(f"{wheel.name} needs one matching regular METADATA file")
             _check_metadata(archive.read(members[0]), name, version, wheel)
     with tarfile.open(source, "r:gz") as archive:
-        members = [m for m in archive if _is_root_pkg_info(m.name)]
-        if (
-            len(members) != 1
-            or members[0].name != f"{prefix}/PKG-INFO"
-            or not members[0].isfile()
-        ):
-            raise ValueError(f"{source.name} needs one regular root PKG-INFO file")
-        with archive.extractfile(members[0]) as stream:
+        with archive.extractfile(_root_pkg_info(archive, prefix, source)) as stream:
             _check_metadata(stream.read(), name, version, source)
 
 
