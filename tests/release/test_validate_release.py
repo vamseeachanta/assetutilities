@@ -215,6 +215,9 @@ def test_wheel_regular_or_permission_only_metadata_accepted(validator, tmp_path,
         "sample_package-1.2.3/PKG-INFO.",
         r"C:\sample_package-1.2.3\PKG-INFO",
         r"sample_package-1.2.3\foo\..\pkg-info",
+        "//sample_package-1.2.3/PKG-INFO",
+        "///sample_package-1.2.3/PKG-INFO",
+        r"\\sample_package-1.2.3\PKG-INFO",
     ],
 )
 def test_sdist_conflicting_root_or_alias_pkg_info_rejected(validator, tmp_path, rogue_name):
@@ -266,6 +269,8 @@ def test_sdist_non_canonical_sole_pkg_info_rejected(validator, tmp_path, sole_na
         "sample_package-1.2.3.dist-info/foo/../metadata",
         "sample_package-1.2.3.dist-info/../METADATA",
         "other_pkg-9.9.9.dist-info/metadata",
+        "//sample_package-1.2.3.dist-info/METADATA",
+        r"\\sample_package-1.2.3.dist-info\METADATA",
     ],
 )
 def test_wheel_conflicting_or_aliased_metadata_rejected(validator, tmp_path, rogue_name):
@@ -282,17 +287,41 @@ def test_wheel_conflicting_or_aliased_metadata_rejected(validator, tmp_path, rog
 @pytest.mark.parametrize(
     "sole_name",
     [
-        "sample_package-1.2.3.dist-info/metadata",
-        r"sample_package-1.2.3.dist-info\METADATA",
+        b"sample_package-1.2.3.dist-info/metadata",
+        b"sample_package-1.2.3.dist-info\\METADATA",
     ],
 )
 def test_wheel_non_canonical_sole_metadata_rejected(validator, tmp_path, sole_name):
     _write_project(tmp_path)
     output = tmp_path / "dist"
     wheel, _ = _build_valid_distributions(output)
-    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
-    with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr(sole_name, metadata)
+    path = b"sample_package-1.2.3.dist-info/METADATA"
+    data = wheel.read_bytes()
+    assert len(sole_name) == len(path)
+    assert data.count(path) == 2
+    wheel.write_bytes(data.replace(path, sole_name))
+    with pytest.raises(ValueError, match="METADATA"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+def test_wheel_windows_sanitized_backslash_sole_metadata_rejected(
+    validator, tmp_path, monkeypatch
+):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    path = b"sample_package-1.2.3.dist-info/METADATA"
+    data = wheel.read_bytes()
+    assert data.count(path) == 2
+    wheel.write_bytes(data.replace(path, path.replace(b"/", b"\\")))
+
+    orig_init = zipfile.ZipInfo.__init__
+
+    def _win_zipinfo_init(self, filename="NoName", *args, **kwargs):
+        orig_init(self, filename, *args, **kwargs)
+        self.filename = self.filename.replace("\\", "/")
+
+    monkeypatch.setattr(zipfile.ZipInfo, "__init__", _win_zipinfo_init)
     with pytest.raises(ValueError, match="METADATA"):
         validator.validate(tmp_path, "v1.2.3", output, built=True)
 

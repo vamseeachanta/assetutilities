@@ -8,19 +8,19 @@ online edition retrieved 2026-10-20. See docs/sub_release/pypi.md for sources.
 
 import argparse
 from email.parser import BytesHeaderParser
-import ntpath
 import posixpath
 import re
 import stat
 import sys
 import tarfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import zipfile
 
 import tomllib
 
 # PEP 508 distribution name grammar.
 _VALID_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _WINDOWS_ILLEGAL_TRANS = str.maketrans(':<>|"?*', "_______")
 
 
@@ -48,30 +48,34 @@ def _is_regular_zip_member(info: zipfile.ZipInfo) -> bool:
     return file_type in (0, stat.S_IFREG)
 
 
-def _windows_zip_parts(member_name: str) -> tuple[str, ...]:
-    """Mirror ZipFile Windows extraction path normalization for collision checks."""
-    _, _, tail = ntpath.splitroot(member_name.replace("/", "\\"))
-    parts = []
-    for raw in tail.split("\\"):
-        if raw in ("", ".", ".."):
-            continue
-        cleaned = raw.translate(_WINDOWS_ILLEGAL_TRANS).rstrip(" .")
-        if cleaned:
-            parts.append(cleaned.casefold())
-    return tuple(parts)
+def _strip_root_and_drive(member_name: str) -> tuple[bool, str]:
+    """Normalize separators and strip leading slashes or a Windows drive prefix."""
+    unified = member_name.replace("\\", "/")
+    tail = unified.lstrip("/")
+    has_root = len(tail) != len(unified)
+    has_drive = bool(_WINDOWS_DRIVE_RE.match(tail))
+    if has_drive:
+        tail = tail[2:].lstrip("/")
+    return has_root or has_drive, tail
 
 
 def _is_dist_info_metadata(member_name: str) -> bool:
     """Match wheel .dist-info/METADATA members under POSIX and Windows path rules."""
-    _, _, tail = ntpath.splitroot(member_name.replace("\\", "/"))
+    _, tail = _strip_root_and_drive(member_name)
     normalized = posixpath.normpath(tail)
     posix_parts = tuple(
         cleaned
-        for part in PurePosixPath(normalized).parts
-        if part not in ("", ".", "/", "//")
+        for part in normalized.split("/")
+        if part not in ("", ".")
         and (cleaned := part.rstrip(" .").casefold())
     )
-    for parts in (posix_parts, _windows_zip_parts(member_name)):
+    win_parts = tuple(
+        cleaned
+        for raw in tail.split("/")
+        if raw not in ("", ".", "..")
+        and (cleaned := raw.translate(_WINDOWS_ILLEGAL_TRANS).rstrip(" .").casefold())
+    )
+    for parts in (posix_parts, win_parts):
         if (
             len(parts) >= 2
             and parts[-2].endswith(".dist-info")
@@ -83,29 +87,27 @@ def _is_dist_info_metadata(member_name: str) -> bool:
 
 def _is_root_pkg_info(member_name: str) -> bool:
     """Match root or top-level PKG-INFO members under POSIX and Windows path rules."""
-    unified = member_name.replace("\\", "/")
-    drive, root, tail = ntpath.splitroot(unified)
+    has_prefix, tail = _strip_root_and_drive(member_name)
     normalized = posixpath.normpath(tail)
-    parts = PurePosixPath(normalized).parts
+    parts = tuple(part for part in normalized.split("/") if part)
     if not parts:
         return False
     win_parts = tuple(
         cleaned
         for part in parts
-        if part not in ("", ".", "/", "//")
+        if part != "."
         and (cleaned := part.split(":", 1)[0].rstrip(" .").casefold())
     )
     if not win_parts or win_parts[-1] != "pkg-info":
         return False
     has_dot_space_segment = any(
-        part.rstrip(" .") == "" for part in parts if part not in ("/", "//", ".")
+        part != "." and part.rstrip(" .") == "" for part in parts
     )
     return (
         len(win_parts) <= 2
         or ".." in parts
         or has_dot_space_segment
-        or bool(drive)
-        or bool(root)
+        or has_prefix
     )
 
 
@@ -126,15 +128,18 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
         raise ValueError("release requires both a wheel and a source distribution")
 
     for wheel in wheels:
+        expected_metadata = f"{prefix}.dist-info/METADATA"
         with zipfile.ZipFile(wheel) as archive:
             members = [
                 info
                 for info in archive.infolist()
                 if _is_dist_info_metadata(info.filename)
+                or _is_dist_info_metadata(info.orig_filename)
             ]
             if (
                 len(members) != 1
-                or members[0].filename != f"{prefix}.dist-info/METADATA"
+                or members[0].orig_filename != expected_metadata
+                or members[0].filename != expected_metadata
                 or not _is_regular_zip_member(members[0])
             ):
                 raise ValueError(f"{wheel.name} needs one matching regular METADATA file")
