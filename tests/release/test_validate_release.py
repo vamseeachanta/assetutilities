@@ -450,3 +450,91 @@ def test_sdist_root_that_is_a_regular_file_fails(validator, tmp_path):
     _write_sdist_with_root(sdist, "file")
     with pytest.raises(ValueError, match="root"):
         validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+# r6 #1: a child of the root PKG-INFO makes extraction create PKG-INFO as a directory.
+@pytest.mark.parametrize(
+    "child_name",
+    ["sample_package-1.2.3/PKG-INFO/notes.txt", "sample_package-1.2.3/pkg-info/notes.txt"],
+)
+@pytest.mark.parametrize("child_first", [True, False])
+def test_sdist_child_under_root_pkg_info_rejected(
+    validator, tmp_path, child_name, child_first
+):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    with tarfile.open(sdist, "w:gz") as archive:
+        child = tarfile.TarInfo(child_name)
+        if child_first:
+            archive.addfile(child)
+        member = tarfile.TarInfo("sample_package-1.2.3/PKG-INFO")
+        member.size = len(metadata)
+        archive.addfile(member, io.BytesIO(metadata))
+        if not child_first:
+            archive.addfile(child)
+    with pytest.raises(ValueError, match="PKG-INFO"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+def _rewrite_wheel(wheel, extra_names, *, extra_first=True):
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        if not extra_first:
+            archive.writestr("sample_package-1.2.3.dist-info/METADATA", metadata)
+        for extra in extra_names:
+            archive.writestr(extra, b"")
+        if extra_first:
+            archive.writestr("sample_package-1.2.3.dist-info/METADATA", metadata)
+
+
+# r6 #2: a file at the METADATA parent, or a child under METADATA, blocks extraction.
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "sample_package-1.2.3.dist-info/METADATA/notes.txt",
+        "sample_package-1.2.3.dist-info/metadata/notes.txt",
+        "sample_package-1.2.3.dist-info",
+        "SAMPLE_PACKAGE-1.2.3.DIST-INFO",
+        "sample_package-1.2.3.dist-info.",
+    ],
+)
+@pytest.mark.parametrize("extra_first", [True, False])
+def test_wheel_conflict_on_metadata_path_rejected(validator, tmp_path, extra, extra_first):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    _rewrite_wheel(wheel, [extra], extra_first=extra_first)
+    with pytest.raises(ValueError, match="METADATA"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+def test_wheel_explicit_parent_directory_and_sibling_pass(validator, tmp_path):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    _rewrite_wheel(
+        wheel,
+        ["sample_package-1.2.3.dist-info/", "sample_package-1.2.3.dist-info/licenses/LICENSE"],
+    )
+    assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"
+    with zipfile.ZipFile(wheel) as archive:
+        archive.extractall(tmp_path / "unpacked")
+    assert (tmp_path / "unpacked" / "sample_package-1.2.3.dist-info" / "METADATA").is_file()
+
+
+def test_sdist_child_under_src_still_extracts(validator, tmp_path):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    with tarfile.open(sdist, "w:gz") as archive:
+        archive.addfile(tarfile.TarInfo("sample_package-1.2.3/src/notes.txt"))
+        member = tarfile.TarInfo("sample_package-1.2.3/PKG-INFO")
+        member.size = len(metadata)
+        archive.addfile(member, io.BytesIO(metadata))
+    assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"
+    with tarfile.open(sdist) as archive:
+        archive.extractall(tmp_path / "unpacked", filter="data")
+    assert (tmp_path / "unpacked" / "sample_package-1.2.3" / "PKG-INFO").is_file()

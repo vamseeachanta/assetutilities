@@ -59,8 +59,8 @@ def _strip_root_and_drive(member_name: str) -> tuple[bool, str]:
     return has_root or has_drive, tail
 
 
-def _is_dist_info_metadata(member_name: str) -> bool:
-    """Match wheel .dist-info/METADATA members under POSIX and Windows path rules."""
+def _zip_name_variants(member_name: str) -> tuple[tuple[str, ...], ...]:
+    """Casefolded path segments of a zip member under POSIX and Windows path rules."""
     _, tail = _strip_root_and_drive(member_name)
     normalized = posixpath.normpath(tail)
     posix_parts = tuple(
@@ -75,13 +75,25 @@ def _is_dist_info_metadata(member_name: str) -> bool:
         if raw not in ("", ".", "..")
         and (cleaned := raw.translate(_WINDOWS_ILLEGAL_TRANS).rstrip(" .").casefold())
     )
-    for parts in (posix_parts, win_parts):
-        if (
-            len(parts) >= 2
-            and parts[-2].endswith(".dist-info")
-            and parts[-1] == "metadata"
-        ):
-            return True
+    return posix_parts, win_parts
+
+
+def _is_dist_info_metadata(member_name: str) -> bool:
+    """Match wheel .dist-info/METADATA members under POSIX and Windows path rules."""
+    return any(
+        len(parts) >= 2 and parts[-2].endswith(".dist-info") and parts[-1] == "metadata"
+        for parts in _zip_name_variants(member_name)
+    )
+
+
+def _blocks_metadata_path(info: zipfile.ZipInfo, expected: tuple[str, str]) -> bool:
+    """True if extraction would make the METADATA parent a file or METADATA a directory."""
+    for name in (info.filename, info.orig_filename):
+        for parts in _zip_name_variants(name):
+            if parts == expected[:1] and not name.endswith(("/", "\\")):
+                return True
+            if len(parts) > 2 and parts[:2] == expected:
+                return True
     return False
 
 
@@ -118,7 +130,10 @@ def _root_pkg_info(archive: tarfile.TarFile, prefix: str, source: Path) -> tarfi
                 f"{source.name} member {member.name!r} could alias PKG-INFO: "
                 f"only plain files and directories under a {prefix}/ root directory are allowed"
             )
-        if _name_key(member.name) == _name_key(canonical):
+        key = _name_key(member.name)
+        if key.startswith(_name_key(canonical) + "/"):
+            raise ValueError(f"{source.name} member {member.name!r} would make PKG-INFO a directory")
+        if key == _name_key(canonical):
             found.append(member)
     if len(found) != 1 or found[0].name != canonical or not found[0].isfile():
         raise ValueError(f"{source.name} needs one regular root PKG-INFO file")
@@ -143,7 +158,10 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
 
     for wheel in wheels:
         expected_metadata = f"{prefix}.dist-info/METADATA"
+        expected_parts = (f"{prefix}.dist-info".casefold(), "metadata")
         with zipfile.ZipFile(wheel) as archive:
+            if any(_blocks_metadata_path(info, expected_parts) for info in archive.infolist()):
+                raise ValueError(f"{wheel.name} has a member that blocks extracting METADATA")
             members = [
                 info
                 for info in archive.infolist()
