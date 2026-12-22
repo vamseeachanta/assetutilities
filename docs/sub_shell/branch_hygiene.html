@@ -41,7 +41,9 @@ set is {main, topic/done}. Protection and current-branch rules are applied next.
 <tr><td>refs/heads/topic/open</td><td>current</td><td>Current branch is preserved irrespective of reachability.</td></tr>
 <caption>Hand-derived worked example, also encoded in the regression tests.</caption></table>
 <p>Other unreachable branches report <code>unmerged</code>. Both main and master
-are protected, as is an explicitly named base ref. Symbolic remote HEAD refs are
+are protected, as is an explicitly named base ref. A local branch checked out in
+another worktree is protected even when its tip is already reachable from the
+base. The report omits checkout paths. Symbolic remote HEAD refs are
 omitted. Detached HEAD is reported as JSON null. The base commit is resolved once
 and included in the report.</p>
 <p>Optional monthly example: for input <code>202601</code>, the retained names are

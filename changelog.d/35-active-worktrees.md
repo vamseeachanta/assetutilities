@@ -1,0 +1,1 @@
+- The read-only branch report protects branches in use by other worktrees from stale-branch findings (#35).

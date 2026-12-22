@@ -61,7 +61,7 @@ def branch_name(ref, remotes=()):
     return ref.removeprefix("refs/heads/")
 
 
-def classify(refs, merged, current, base, month=None, remotes=()):
+def classify(refs, merged, current, base, month=None, remotes=(), checked_out=()):
     """Classify reachability independently of the optional monthly convention."""
     retained = retention_months(month) if month is not None else set()
     merged = set(merged)
@@ -74,6 +74,8 @@ def classify(refs, merged, current, base, month=None, remotes=()):
             status = "protected"
         elif not remote and ref == current:
             status = "current"
+        elif ref in checked_out:
+            status = "protected"
         else:
             status = "merged_review" if ref in merged else "unmerged"
         row = {"ref": ref, "status": status}
@@ -105,11 +107,17 @@ def inspect(repo, base, month=None):
         if error.returncode != 1:
             raise
         current = None
-    listing = git(repo, "for-each-ref", "--format=%(refname)%09%(symref)",
+    # An occupied branch can point at the base before its first commit. Ask
+    # Git for a flag so local paths never enter the report or its parser.
+    listing = git(repo, "for-each-ref",
+                  "--format=%(refname)%09%(symref)%09%(if)%(worktreepath)%(then)active%(end)",
                   "refs/heads/", "refs/remotes/")
     refs = []
+    checked_out = set()
     for line in listing.splitlines():
-        ref, symbolic = line.split("\t", 1)
+        ref, symbolic, active = line.split("\t")
+        if active:
+            checked_out.add(ref)
         if not symbolic:
             refs.append(ref)
     merged = git(repo, "for-each-ref", "--merged", base_commit,
@@ -118,7 +126,7 @@ def inspect(repo, base, month=None):
         "base": base, "base_commit": base_commit,
         "current": current.removeprefix("refs/heads/") if current else None,
         "remote_state": "local_cache_only",
-        "branches": classify(refs, merged, current, base_ref, month, remotes),
+        "branches": classify(refs, merged, current, base_ref, month, remotes, checked_out),
     }
 
 
