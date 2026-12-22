@@ -236,9 +236,18 @@ def mcp_tool(payload: dict) -> dict:
             try:
                 lc = levelized_cost(costs, inputs["outputs"], rate)
             except ValueError as exc:  # zero discounted output
+                if str(exc).startswith("discount_rate"):
+                    raise  # float range, reported below
                 raise ToolInputError("outputs", str(exc)) from exc
         else:
             not_evaluated["levelized_cost"] = "outputs not given"
+    except ToolInputError:
+        raise
+    except ValueError as exc:
+        # The library refuses a discount factor outside the float range (#372).
+        if not str(exc).startswith("discount_rate"):
+            raise
+        raise ToolInputError("discount_rate", str(exc)) from exc
     except ArithmeticError as exc:
         # A rate near -1 over many years drives (1 + r)**t outside double range.
         raise ToolInputError(

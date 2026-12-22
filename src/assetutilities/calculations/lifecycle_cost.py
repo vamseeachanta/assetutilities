@@ -28,6 +28,33 @@ def _check_stream(name: str, values: Sequence[float]) -> None:
         check(f"{name}[{index}]", value)
 
 
+def _discounted_sum(name: str, values: Sequence[float], r: float) -> float:
+    """Return sum(v_t / (1 + r)**t), refusing a factor or total outside float range (#372).
+
+    Near r = -1 the factor (1 + r)**t underflows to zero, and at a very large
+    r it overflows; either would otherwise surface as ZeroDivisionError,
+    OverflowError or a non-finite total.
+    """
+    terms = []
+    for t, value in enumerate(values):
+        try:
+            factor = (1.0 + r) ** t
+        except OverflowError:
+            factor = math.inf
+        if not (factor > 0.0 and math.isfinite(factor)):
+            raise ValueError(
+                f"discount_rate {r!r}: the discount factor (1 + r)**{t} is outside "
+                "the floating-point range"
+            )
+        terms.append(value / factor)
+    total = sum(terms)
+    if not math.isfinite(total):
+        raise ValueError(
+            f"discount_rate {r!r}: the discounted {name} total is not a finite number"
+        )
+    return total
+
+
 def net_present_value(costs: Sequence[float], discount_rate: float) -> float:
     """Return the Net Present Value of a cost stream.
 
@@ -47,7 +74,8 @@ def net_present_value(costs: Sequence[float], discount_rate: float) -> float:
         (for example USD).
 
     Raises:
-        ValueError: If costs is empty or not finite, or discount_rate <= -1.
+        ValueError: If costs is empty or not finite, discount_rate <= -1, or
+            a discount factor or the total leaves the float range (#372).
 
     Reference: standard discounted cash flow, derived here as above. The
     module header names BS15663 Part 2 (2001), that is ISO 15663-2:2001, as
@@ -55,8 +83,7 @@ def net_present_value(costs: Sequence[float], discount_rate: float) -> float:
     """
     _check_stream("costs", costs)
     _check_rate(discount_rate)
-    r = discount_rate
-    return sum(c / (1.0 + r) ** t for t, c in enumerate(costs))
+    return _discounted_sum("costs", costs, discount_rate)
 
 
 def levelized_cost(
@@ -82,7 +109,8 @@ def levelized_cost(
 
     Raises:
         ValueError: If a stream is empty or not finite, the lengths differ,
-            discount_rate <= -1, or the discounted output is zero.
+            discount_rate <= -1, the discounted output is zero, or a
+            discount factor or total leaves the float range (#372).
 
     Reference: standard discounted cash flow, derived here as above; the
     module header names ISO 15663-2:2001 (BS15663 Part 2), clause text not
@@ -96,9 +124,8 @@ def levelized_cost(
             f"and {len(costs)}"
         )
     _check_rate(discount_rate)
-    r = discount_rate
-    disc_costs = sum(c / (1.0 + r) ** t for t, c in enumerate(costs))
-    disc_output = sum(q / (1.0 + r) ** t for t, q in enumerate(outputs))
+    disc_costs = _discounted_sum("costs", costs, discount_rate)
+    disc_output = _discounted_sum("outputs", outputs, discount_rate)
     if disc_output == 0.0:
         raise ValueError("outputs must not discount to a total of zero")
     return disc_costs / disc_output
@@ -122,7 +149,8 @@ def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) ->
         payments at the end of years 1 to n.
 
     Raises:
-        ValueError: If any argument is non-finite, discount_rate <= -1 or life_years < 1.
+        ValueError: If any argument is non-finite, discount_rate <= -1,
+            life_years < 1, or the result leaves the float range (#372).
 
     Reference: the capital recovery factor of standard discounted cash flow,
     derived here as above; the module header names ISO 15663-2:2001
@@ -138,7 +166,16 @@ def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) ->
     if r == 0.0:
         return npv / n
     # expm1/log1p keep the factor accurate as r approaches zero.
-    return npv * r / -math.expm1(-n * math.log1p(r))
+    try:
+        aec = npv * r / -math.expm1(-n * math.log1p(r))
+    except OverflowError:
+        aec = math.inf
+    if not math.isfinite(aec):
+        raise ValueError(
+            f"discount_rate {r!r}: over {n} years the annual equivalent cost "
+            "is outside the floating-point range"
+        )
+    return aec
 
 
 def maintenance_cost_mtbf(
