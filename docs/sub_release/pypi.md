@@ -124,9 +124,16 @@ and [updating actions with Dependabot](https://docs.github.com/en/code-security/
 online editions checked on 2026-10-22. These controls retain the requirement
 for protected tags and maintainer approval of the `pypi` environment.
 
-After approving the protected job, confirm the workflow succeeded and that
-PyPI lists the intended version. Test installation of that version in a clean
-consumer environment. These live acceptance steps have not been run here.
+After publication, a separate job without publishing permissions downloads
+the exact tagged version from the public PyPI index. It waits briefly for the
+index to update, compares the wheel byte for byte with the approved artifact,
+then installs it in a fresh Python 3.12 environment. It checks dependencies,
+the imported package version and the workflow API without a source checkout.
+
+A failed verification means the upload may already be live. Inspect the
+published files and the verification log before retrying. For a transient
+index failure, rerun only the failed verification job. A local build cannot
+confirm publisher registration or a live installation from PyPI.
 
 ## Failure recovery and reuse
 
