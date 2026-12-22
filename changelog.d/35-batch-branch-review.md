@@ -1,0 +1,1 @@
+- Review multiple checkouts in one read-only branch report. Protect custom remote defaults and local upstreams of active branches from stale-branch findings.

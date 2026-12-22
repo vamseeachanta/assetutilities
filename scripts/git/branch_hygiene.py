@@ -116,13 +116,17 @@ def inspect(repo, base, month=None):
                   "%(if)%(worktreepath)%(then)active%(end)",
                   "refs/heads/", "refs/remotes/")
     refs = []
-    checked_out = set()
+    protected_refs = set()
     for line in listing.splitlines():
         ref, symbolic, upstream, active = line.split("\t")
+        # A cached remote HEAD can name a default other than main or master.
+        # Preserve its exact target without protecting other remotes' peers.
+        if symbolic and ref.startswith("refs/remotes/") and ref.endswith("/HEAD"):
+            protected_refs.add(symbolic)
         if active:
-            checked_out.add(ref)
-            if upstream.startswith("refs/remotes/"):
-                checked_out.add(upstream)
+            protected_refs.add(ref)
+            if upstream:
+                protected_refs.add(upstream)
         if not symbolic:
             refs.append(ref)
     merged = git(repo, "for-each-ref", "--merged", base_commit,
@@ -131,22 +135,28 @@ def inspect(repo, base, month=None):
         "base": base, "base_commit": base_commit,
         "current": current.removeprefix("refs/heads/") if current else None,
         "remote_state": "local_cache_only",
-        "branches": classify(refs, merged, current, base_ref, month, remotes, checked_out),
+        "branches": classify(refs, merged, current, base_ref, month, remotes, protected_refs),
     }
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", type=Path, default=Path("."))
+    parser.add_argument("--repo", type=Path, action="append",
+                        help="checkout to inspect (repeat for a batch, default: current directory)")
     parser.add_argument("--base", required=True, help="explicit integration base")
     parser.add_argument("--month", help="optional YYYYMM convention report")
     parser.add_argument("--fail-on-findings", action="store_true")
     args = parser.parse_args(argv)
     try:
-        report = inspect(args.repo, args.base, args.month)
-        output = json.dumps(report, indent=2, sort_keys=True)
-        findings = any(row["status"] == "merged_review" for row in report["branches"])
-        print(output)
+        # Finish every inspection before printing, so a failed batch never
+        # looks complete. Keep paths out of JSON and preserve input order.
+        reports = [inspect(repo, args.base, args.month) for repo in args.repo or [Path(".")]]
+        output = reports[0] if len(reports) == 1 else {"repositories": reports}
+        findings = any(
+            row["status"] == "merged_review"
+            for report in reports for row in report["branches"]
+        )
+        print(json.dumps(output, indent=2, sort_keys=True))
         return int(args.fail_on_findings and findings)
     except Exception:
         # Unexpected inspection errors use the same redacted exit contract.

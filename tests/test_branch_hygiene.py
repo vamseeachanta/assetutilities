@@ -509,3 +509,64 @@ def test_idle_branch_does_not_protect_a_merged_upstream(git_repository):
     assert {row["ref"] for row in report["branches"] if row["status"] == "merged_review"} == {
         "refs/heads/local", upstream
     }
+
+
+def test_remote_default_is_protected_only_on_its_own_remote(git_repository, capsys):
+    repo, run_git = git_repository
+    configure_remotes(repo, "origin", "mirror")
+    default = "refs/remotes/origin/release/trunk"
+    other = "refs/remotes/mirror/release/trunk"
+    create_refs(run_git, run_git("rev-parse", "HEAD"), default)
+    run_git("symbolic-ref", "refs/remotes/origin/HEAD", default)
+    assert module.main(["--repo", str(repo), "--base", "main", "--fail-on-findings"]) == 0
+    rows = json.loads(capsys.readouterr().out)["branches"]
+    assert {row["ref"]: row["status"] for row in rows} == {
+        "refs/heads/main": "protected", default: "protected",
+    }
+    create_refs(run_git, run_git("rev-parse", "HEAD"), other)
+    report = module.inspect(repo, "main")
+    assert [row["ref"] for row in report["branches"] if row["status"] == "merged_review"] == [other]
+
+
+def test_local_upstream_of_an_active_branch_is_protected(git_repository):
+    repo, run_git = git_repository
+    run_git("branch", "integration", "main")
+    run_git("switch", "--track", "-c", "working", "integration")
+    rows = module.inspect(repo, "main")["branches"]
+    assert {row["ref"]: row["status"] for row in rows} == {
+        "refs/heads/main": "protected",
+        "refs/heads/integration": "protected",
+        "refs/heads/working": "current",
+    }
+
+
+def test_batch_preserves_order_and_checks_all_repositories(
+    git_repository, tmp_path, capsys
+):
+    first, first_git = git_repository
+    second = tmp_path / "second private checkout"
+    shutil.copytree(first, second)
+    second_git = git_runner(second)
+    second_git("branch", "finished", "main")
+    before = [git("show-ref") for git in (first_git, second_git)]
+    args = ["--repo", str(first), "--repo", str(second), "--base", "main"]
+    assert module.main(args + ["--fail-on-findings"]) == 1
+    output = capsys.readouterr().out
+    assert str(tmp_path) not in output and second.name not in output
+    reports = json.loads(output)["repositories"]
+    assert reports == [module.inspect(first, "main"), module.inspect(second, "main")]
+    assert module.main(args) == 0
+    assert capsys.readouterr().out == output
+    assert [git("show-ref") for git in (first_git, second_git)] == before
+
+
+def test_batch_reports_no_partial_results_when_a_checkout_is_missing(
+    git_repository, tmp_path, capsys
+):
+    repo, _ = git_repository
+    missing = tmp_path / "missing private checkout"
+    assert module.main([
+        "--repo", str(missing), "--repo", str(repo), "--base", "main",
+    ]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out and missing.name not in captured.err
