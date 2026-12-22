@@ -64,8 +64,6 @@ def verify_evidence(evidence, root):
             and all(part not in {"", ".", ".."} for part in relative.split("/")),
             "evidence paths must be relative without traversal",
         )
-        require(relative not in seen, "duplicate evidence path")
-        seen.add(relative)
         # FIPS 180-4, section 6.2.2: SHA-256 produces 256 bits, hence 64 hex digits.
         # https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf
         require(
@@ -77,6 +75,11 @@ def verify_evidence(evidence, root):
         require(root in artifact.parents, "evidence path escapes root")
         require(artifact.is_file(), "evidence must be a regular file")
         with artifact.open("rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(info.st_size > 0, "empty evidence file")
+            file_id = (info.st_dev, info.st_ino)
+            require(file_id not in seen, "duplicate evidence file")
+            seen.add(file_id)
             digest = hashlib.sha256()
             # A 64 KiB buffer bounds memory while streaming large evidence files.
             # This is an implementation choice, not an acceptance threshold.
@@ -95,9 +98,9 @@ def verify_plugin(plugin, repo):
     # Forbid all transports, including fallback fetching from a partial clone.
     env.update(GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1")
 
-    def cat_file(kind, spec):
+    def git(*args):
         result = subprocess.run(
-            ["git", "--no-replace-objects", "cat-file", kind, spec],
+            ["git", "--no-replace-objects", *args],
             cwd=repo,
             env=env,
             capture_output=True,
@@ -105,9 +108,22 @@ def verify_plugin(plugin, repo):
         require(result.returncode == 0, "plugin commit or manifest unavailable locally")
         return result.stdout
 
-    require(cat_file("-t", revision).strip() == b"commit", "expected a plugin commit")
+    require(
+        not git("rev-parse", "--show-prefix").strip(),
+        "supply the plugin repository root",
+    )
+    require(
+        git("cat-file", "-t", revision).strip() == b"commit", "expected a plugin commit"
+    )
+    # Git stores a symlink's destination as a blob too. Inspect the tree mode
+    # before reading JSON, without consulting or changing the working tree.
+    entry = git("ls-tree", revision, "--", manifest)
+    require(
+        entry.startswith((b"100644 blob ", b"100755 blob ")),
+        "expected a regular plugin manifest",
+    )
     data = json.loads(
-        cat_file("blob", f"{revision}:{manifest}"),
+        git("cat-file", "blob", f"{revision}:{manifest}"),
         object_pairs_hook=unique_object,
         parse_constant=reject_constant,
     )

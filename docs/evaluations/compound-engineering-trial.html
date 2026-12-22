@@ -101,21 +101,24 @@ Each criterion contains exactly <code>status</code>, nonempty
 <code>PASS</code>, <code>FAIL</code>, or <code>NOT_EVALUATED</code>.</p>
 <p>Each evidence item contains exactly <code>path</code> and
 <code>sha256</code>. Paths use repository-relative forward slashes, remain within
-the selected root after symlink resolution, and identify regular files. Digests
-use lowercase hexadecimal. Repeated paths within a criterion, duplicate JSON
+the selected root after symlink resolution, and identify nonempty regular files.
+One report can support several criteria. Within a criterion, listing one file
+twice through hard links or symbolic links invalidates the record.
+Digests use lowercase hexadecimal. Repeated paths within a criterion, duplicate JSON
 keys, unsupported formats, missing criteria, and unknown fields are rejected.
 An observation with PASS or FAIL requires evidence; PASS also requires a pinned
 plugin revision. Any FAIL governs the disposition; otherwise any pending criterion
 defers readiness.</p>
 <h3>Check the recorded plugin version</h3>
-<p>For any record with a passing criterion, supply an existing local copy of
-the upstream plugin repository. Use the exact version string from the
+<p>For any record with a passing criterion, supply the root of an existing local
+plugin repository. Use the exact version string from the
 plugin manifest. The marketplace has a separate version.</p>
 <pre><code>uv run --no-project python scripts/evaluation/compound_trial.py \
   trial.json --root evidence --plugin-repo "$PLUGIN_REPO"</code></pre>
 <p>The validator asks Git for
 <code>plugins/compound-engineering/.claude-plugin/plugin.json</code> at
-the recorded commit. It checks the plugin name and version. An unavailable
+the recorded commit. It checks for a regular file in the Git tree and verifies
+the plugin name and version. An unavailable
 commit, missing manifest or mismatch makes the record invalid. Local edits
 do not change the result. The check runs offline and does not check out,
 install or execute the plugin. Records without passing observations still
