@@ -161,3 +161,12 @@ The tendon, platform set-down and wellhead functions have separate subjects.
 They remain in assetutilities along with casing, shared S-N utilities and
 the `riser_viv_mcp.mcp_tool` JSON adapter. The adapter calls the three VIV
 functions above. It adds no independent engineering calculation.
+
+### Withdrawn cross-flow calculation (#318)
+
+The six-argument compatibility call preserves the paired engine's
+`NoReturn` diagnostic. When the engine is absent, lacks the symbol or
+exposes the older numeric signature, the standalone wheel raises
+`NotImplementedError` locally. Installing another package cannot supply
+the missing damping model or force spectrum. The dimensionless A/D
+correlation in the VIV screen is a separate quantity.
