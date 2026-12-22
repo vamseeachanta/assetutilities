@@ -32,7 +32,7 @@ The build executes only the registered visualization workflow through
 | --- | --- | --- |
 | Pipeline | `calculations/pipeline_dnv.py`: burst, pressure containment, combined loading, von Mises; source module cites DNV OS-F101 (2013) | The burst and combined-loading routines use library-simplified expressions and do not reproduce the cited standard equations. Containment screening inherits the simplified burst capacity; linked docstrings do not establish standard compliance for this demonstration. Synthetic factors are explicit inputs. Buckle arrest is `NOT_EVALUATED`. |
 | SCR fatigue | `calculations/scr_fatigue.py`: S-N life, touchdown damage, VIV screening; cites OTC (1987, 2001) | Synthetic S-N curve. Low-KC damage is `NOT_EVALUATED` because its soil coefficient lacks an independently qualified basis. VIV coefficients are inherited implementation behavior, without independently qualified paper evidence. |
-| Riser VIV | `calculations/riser_viv.py`: frequency and reduced velocity; cites Strouhal (1878) | Strouhal number is explicitly supplied; no lock-in or amplitude assessment. |
+| Riser VIV | `calculations/riser_viv.py`: frequency and reduced velocity; cites Strouhal (1878) | Strouhal number is explicitly supplied; no lock-in assessment. Cross-flow RMS displacement is `NOT_EVALUATED` with a null value. The withdrawn expression returned velocity (#318). |
 | Wellhead fatigue | `calculations/wellhead_fatigue.py`: S-N cycles, annual damage and life; cites OTC (1989) | Synthetic curve and cycle rate; no service-life prediction. |
 | Lifecycle cost | `calculations/lifecycle_cost.py`: discounted cost and output; ISO 15663-2:2001 (BS EN ISO 15663-2:2001) | Library arithmetic only; arbitrary currency/output units and synthetic discount rates, with year zero first. |
 | Traceable units | `units/quantity.py`, `units/registry.py`, `units/traceability.py` | SI prefix conversion and rectangle area; no physical design criterion. |
@@ -43,6 +43,28 @@ Source names above identify the library's existing references, not independent
 validation of those publications. No licensed standard tables are reproduced.
 Every generated code link is pinned to the reported build revision and source
 line. Review the implementing function before using a result outside this demo.
+
+## Pipeline qualification limits
+
+The [DNV catalogue](https://rules.dnv.com/servicedocuments/dnvpm) identifies
+the October 2013 edition of DNV-OS-F101. The implementation in
+`digitalmodel.subsea.pipeline.simplified_checks` associates pressure containment
+with Section 5 D300 and combined loading with D500. These are topic locators.
+Clause titles, equations, factor definitions and applicability limits still need
+independent review against that edition (#192).
+
+The gallery exports `engineering_acceptance` as `NOT_EVALUATED` for the
+pipeline and each screening row. The following limits describe the software.
+
+- All inputs must be finite. Diameter and wall thickness (m), strengths (Pa)
+  and dimensionless factors must be positive.
+- Containment uses nonnegative local incidental pressure (Pa). The product of
+  material and containment safety factors multiplies the pressure demand.
+- Combined loading accepts signed moment (N m) and axial force (N), and
+  nonnegative net internal overpressure (Pa). It divides each resistance by
+  the product of material and buckling safety factors before squaring the
+  bending ratio and adding the pressure and absolute axial ratios.
+  External collapse falls outside this screen.
 
 ## Worked example: synthetic pressure containment
 

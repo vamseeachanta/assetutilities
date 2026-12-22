@@ -1,4 +1,8 @@
-"""Compatibility imports for digitalmodel.subsea.pipeline.simplified_checks."""
+"""Compatibility imports for digitalmodel.subsea.pipeline.simplified_checks.
+
+Burst, containment and combined loading are simplified screens. Engineering
+acceptance under DNV-OS-F101 (October 2013) remains unevaluated (#192).
+"""
 
 import warnings as _warnings
 

@@ -1,9 +1,8 @@
-# ABOUTME: Unit tests for DNV OS-F101 submarine pipeline design checks.
+# ABOUTME: Regression tests for the simplified submarine pipeline screens.
 # ABOUTME: Covers burst pressure, local buckling, von Mises stress, and buckle arrest.
-"""Tests for pipeline_dnv module — DNV OS-F101 LRFD design checks.
+"""Synthetic arithmetic and trend checks for pipeline_dnv.
 
-Reference values are derived from DNV OS-F101 (2013) Section 5 worked examples
-and standard hand-calculations using published partial safety factors.
+No DNV worked example or partial factor has been independently verified (#192).
 """
 import math
 import pytest
@@ -81,7 +80,7 @@ class TestMaterialGrades:
 
 
 # ---------------------------------------------------------------------------
-# Burst pressure capacity  (DNV OS-F101 Sec 5 D300)
+# Simplified burst pressure capacity
 # P_b = (2 * t / D) * f_cb * alpha_fab
 # f_cb = min(f_y * alpha_U, f_u * alpha_U / 1.15)
 # ---------------------------------------------------------------------------
@@ -158,7 +157,7 @@ class TestPressureContainmentCheck:
 
 
 # ---------------------------------------------------------------------------
-# Local buckling — combined loading  (DNV OS-F101 Sec 5 D500)
+# Simplified combined loading
 # Utilization check for bending + pressure + tension
 # ---------------------------------------------------------------------------
 

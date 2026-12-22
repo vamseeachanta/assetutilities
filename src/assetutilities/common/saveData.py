@@ -66,14 +66,17 @@ def dump_ordered(dictionary: Any) -> str:
     """
     Dump ordered dictionary
     """
-    yaml.add_representer(
+    class LocalDumper(yaml.Dumper):
+        pass
+
+    LocalDumper.add_representer(
         OrderedDict,
         lambda dumper, data: dumper.represent_mapping(
             "tag:yaml.org,2002:map", data.items()
         ),
     )
 
-    return yaml.dump(dictionary)
+    return yaml.dump(dictionary, Dumper=LocalDumper)
 
 
 def saveDataYaml(data: Any, fileName: str, default_flow_style: Any = False) -> None:

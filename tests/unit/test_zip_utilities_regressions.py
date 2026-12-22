@@ -170,3 +170,22 @@ class TestZipByStem:
         stems = [f"s{i:03d}" for i in range(100)]
         ZipUtilities().router(self.cfg(tmp_path, stems, max_workers=requested))
         assert asked == [61]
+
+    @pytest.mark.parametrize("extensions", [["csv", "csv.gz"], [".csv", ".csv.gz"]])
+    def test_longest_stem_cannot_claim_the_file_extension(self, tmp_path, extensions):
+        cfg = self.cfg(tmp_path, ["case", "case.csv"], enabled=False)
+        cfg["analysis"]["filename"]["extension"] = extensions
+        source = tmp_path / "in"
+        (source / "case.csv.gz").touch()
+        (source / "case.notcsv").touch()
+        (source / "case_dir.csv").mkdir()
+
+        results = ZipUtilities().router(cfg)["zip_utilities"]
+        members = {}
+        for item in results:
+            with zipfile.ZipFile(item["zip_file_path"]) as archive:
+                members[item["stem"]] = sorted(archive.namelist())
+        assert members == {
+            "case": ["case.csv", "case.csv.gz"],
+            "case.csv": ["case.csv.csv"],
+        }

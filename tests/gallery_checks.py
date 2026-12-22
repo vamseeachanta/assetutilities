@@ -17,6 +17,12 @@ def check_pipeline(result):
     U=(0.1/(pi/4))**2 + 0.1/2 + 0.1/pi. Equal normal stresses 5 Pa and zero
     shear give von Mises stress sqrt(25-25+25)=5 Pa.
     """
+    assert result["engineering_acceptance"] == "NOT_EVALUATED"
+    for row in [*result["containment"], result["local_buckling"]]:
+        assert row["engineering_acceptance"] == "NOT_EVALUATED"
+        assert "library-simplified" in row["basis"]
+    assert result["local_buckling"]["screening_status"] == "PASS"
+    assert [row["screening_status"] for row in result["containment"]] == ["PASS", "FAIL"]
     assert result["burst_Pa"][0] == pytest.approx(2)
     assert [r["utilization"] for r in result["containment"]] == pytest.approx(
         [0.5, 1.5]
@@ -56,6 +62,10 @@ def check_additional_calculations(riser, well, cost):
     NPV at r=0.1: 100+110/1.1=200; output PV=10+11/1.1=20;
     levelized cost=200/20=10 currency units per output unit.
     """
+    displacement = riser["crossflow_psd_amplitude"]
+    assert displacement["status"] == "NOT_EVALUATED"
+    assert displacement["value"] is None
+    assert "#318" in displacement["reason"]
     assert riser["frequency_Hz"] == pytest.approx(1)
     assert riser["reduced_velocity"] == pytest.approx(4)
     assert well == pytest.approx({"life_years": 10, "damage": 0.1, "life_cycles": 20})

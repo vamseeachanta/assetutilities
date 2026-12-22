@@ -40,6 +40,11 @@ class SaveData:
         elif default_flow_style == "NonAlias":
             with open(fileName + ".yml", "w") as f:
                 yaml.dump(data, f, Dumper=_NoAliasDumper)
+        elif default_flow_style == "OrderedDumper":
+            from assetutilities.common.saveData import OrderedDumper
+
+            with open(fileName + ".yml", "w") as f:
+                yaml.dump(data, f, Dumper=OrderedDumper, sort_keys=sort_keys)
         elif default_flow_style in ("ruamel", "round_trip_dump"):
             # Shared comment/format preserving writer, as in saveData.saveDataYaml.
             from assetutilities.modules.yml_utilities.ruamel_yaml import save_yml

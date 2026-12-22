@@ -67,3 +67,9 @@ class TestRiserDynamics:
         # the former expression is in m/s, not m, and has no source (#318)
         with pytest.raises(NotImplementedError, match="#318"):
             crossflow_psd_amplitude(lift_coefficient=0.5, fluid_density=1025.0, diameter=0.5, current_velocity=1.0, total_mass_per_unit_length=500.0, natural_frequency=0.5)
+
+
+@pytest.mark.parametrize("speed", [1.0, 2.0])
+def test_issue_318_reproductions_never_report_displacement(speed):
+    with pytest.raises(NotImplementedError, match="#318"):
+        crossflow_psd_amplitude(1.0, 1025.0, 0.5, speed, 500.0, 0.2)

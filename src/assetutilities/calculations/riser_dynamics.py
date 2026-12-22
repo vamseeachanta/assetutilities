@@ -1,4 +1,9 @@
-"""Compatibility imports for digitalmodel.subsea.riser.dynamics."""
+"""Compatibility imports for digitalmodel.subsea.riser.dynamics.
+
+The legacy crossflow_psd_amplitude entry point is retained for diagnostics
+only. It raises NotImplementedError (#318). The old expression yielded m/s
+and cannot supply a displacement in m.
+"""
 
 import warnings as _warnings
 

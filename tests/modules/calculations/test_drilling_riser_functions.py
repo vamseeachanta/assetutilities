@@ -410,3 +410,37 @@ class TestBernerRiserEffectiveTension:
         t_no_offset = berner_riser_effective_tension(500_000.0, 120.0, 3000.0, 0.0)
         t_with_offset = berner_riser_effective_tension(500_000.0, 120.0, 3000.0, 50_000.0)
         assert t_with_offset > t_no_offset
+
+
+@pytest.mark.parametrize("length_ft", [50.0, 5000.0])
+def test_pressure_normalization_uses_total_weight(length_ft):
+    # Synthetic arithmetic only (#325). W/pi² = 4 lbf and ΔT = -3 lbf
+    # give 2 Hz * sqrt(1 - 3/4) = 1 Hz independent of suspended length.
+    frequency = kim_natural_frequency_with_pressure(
+        2.0, 2.5, 1.0, 2.0, length_ft, 4 * math.pi**2
+    )
+    assert frequency == pytest.approx(1.0)
+
+
+def test_pressure_sweep_flags_silent_fallbacks(monkeypatch, capsys):
+    import csv
+    from scripts.audits import input_sweep
+
+    fn, args = next(
+        (fn, args) for fn, args in input_sweep.cases()
+        if fn is kim_natural_frequency_with_pressure
+    )
+    assert fn(**args) == pytest.approx(math.sqrt(2))
+
+    # Simulate the old fallback to a plausible number on any invalid input.
+    def silent_fallback(**values):
+        return 1.0
+
+    silent_fallback.__name__ = fn.__name__
+    monkeypatch.setattr(input_sweep, "cases", lambda: [(silent_fallback, args)])
+    input_sweep.main()
+    rows = csv.DictReader(capsys.readouterr().out.splitlines())
+    probes = {(row["input"], float(row["value"])) for row in rows}
+    assert ("riser_length_ft", 0.0) in probes
+    assert ("riser_weight_lbf", 0.0) in probes
+    assert ("internal_pressure_psi", 3.0) in probes

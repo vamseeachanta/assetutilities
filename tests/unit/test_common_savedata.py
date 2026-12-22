@@ -268,3 +268,20 @@ class TestNoGlobalAliasChange:
                 text = f.read()
 
         assert text.index("z:") < text.index("a:"), text
+
+    def test_dump_ordered_does_not_register_a_global_representer(self):
+        before = yaml.Dumper.yaml_representers.copy()
+        text = dump_ordered(OrderedDict([("z", 1), ("a", 2)]))
+        assert list(yaml.safe_load(text)) == ["z", "a"]
+        assert yaml.Dumper.yaml_representers == before
+
+    def test_class_writer_honours_ordered_no_alias_mode(self, tmp_path):
+        from assetutilities.common.writers import SaveData
+
+        shared = [1, 2]
+        data = OrderedDict([("Vessels", shared), ("Lines", shared)])
+        SaveData().saveDataYaml(data, str(tmp_path / "model"), "OrderedDumper")
+        loaded = yaml.safe_load((tmp_path / "model.yml").read_text())
+        assert list(loaded) == list(data)
+        assert loaded == data
+        assert loaded["Vessels"] is not loaded["Lines"]
