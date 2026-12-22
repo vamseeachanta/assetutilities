@@ -104,6 +104,8 @@ CONTRACT_ROUTES = {
     ".gitignore": "tests/evaluation",
     ".claude/settings.json": "tests/evaluation",
     ".claude/.gitignore": "tests/evaluation",
+    ".claude/plugins": "tests/evaluation",
+    ".compound-engineering": "tests/evaluation",
     "docs/.gitignore": "tests/evaluation",
     "docs/plans/.gitignore": "tests/evaluation",
     "docs/solutions/.gitignore": "tests/evaluation",

@@ -164,6 +164,8 @@ def test_full_scope_and_matrix_include_suffix_root_test_files(tmp_path):
         "docs/solutions/.gitignore",
         "examples/.gitignore",
         "examples/compound-engineering/.gitignore",
+        ".compound-engineering",
+        ".claude/plugins",
         ".compound-engineering/config.local.yaml",
         ".compound-engineering/.gitignore",
         ".claude/plugins/compound-engineering/plugin.json",
