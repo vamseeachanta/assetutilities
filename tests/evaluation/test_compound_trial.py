@@ -569,3 +569,41 @@ def test_fail_only_record_does_not_require_plugin_repo(tmp_path):
     assert report["disposition"] == "do_not_roll_out"
     assert report["counts"] == {"PASS": 0, "FAIL": 1, "NOT_EVALUATED": 4}
     assert report["ready_for_maintainer_review"] is False
+
+
+@pytest.fixture
+def bare_plugin(tmp_path, plugin_repo):
+    """A bare clone of the fixture; Git default safe.bareRepository=all."""
+    bare = tmp_path / "plugin.git"
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    subprocess.run(
+        ["git", "clone", "--quiet", "--bare", str(plugin_repo[0]), str(bare)],
+        env=env,
+        check=True,
+    )
+    return bare, env
+
+
+def test_bare_repository_root_is_accepted(tmp_path, plugin_repo, bare_plugin):
+    """Positive control: the bare root itself verifies the pinned manifest."""
+    bare, _ = bare_plugin
+    result = run_trial(tmp_path, observed_record(tmp_path, plugin_repo), (bare,))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["ready_for_maintainer_review"] is True
+
+
+def test_bare_child_is_not_plugin_root(tmp_path, plugin_repo, bare_plugin):
+    """A bare repo's subdirectory reports an empty prefix but is not the root."""
+    bare, env = bare_plugin
+    record = observed_record(tmp_path, plugin_repo)
+    child = bare / "sub"
+    child.mkdir()
+    flags = subprocess.check_output(
+        ["git", "-C", str(child), "rev-parse", "--is-inside-git-dir",
+         "--is-bare-repository", "--show-prefix"],
+        env=env,
+    )
+    assert flags.splitlines() == [b"true", b"true", b""]
+    result = run_trial(tmp_path, record, (child,))
+    assert result.returncode == 2 and not result.stdout
+    assert "plugin" in result.stderr and str(child) not in result.stderr

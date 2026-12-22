@@ -115,11 +115,16 @@ def verify_plugin(plugin, repo):
 
     inside_git_dir = git("rev-parse", "--is-inside-git-dir").strip() == b"true"
     is_bare = git("rev-parse", "--is-bare-repository").strip() == b"true"
-    require(
-        (not inside_git_dir or is_bare)
-        and not git("rev-parse", "--show-prefix").strip(),
-        "supply the plugin repository root",
-    )
+    if is_bare:
+        # Every directory inside a bare repository reports an empty prefix,
+        # so only identity with the Git directory itself proves the root.
+        git_dir = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+        require(git_dir.samefile(repo), "supply the plugin repository root")
+    else:
+        require(
+            not inside_git_dir and not git("rev-parse", "--show-prefix").strip(),
+            "supply the plugin repository root",
+        )
     # Reject branches or tags named like a 40-hex commit ID and annotated tag OIDs.
     require(
         git("cat-file", "-t", revision).strip() == b"commit"
