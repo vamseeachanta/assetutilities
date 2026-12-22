@@ -465,6 +465,36 @@ def test_pressure_roundoff_cannot_erase_a_positive_radicand():
     ) == pytest.approx(1e-8, rel=1e-12, abs=0)
 
 
+def test_compression_rounded_below_the_reference_force_is_still_refused():
+    # #325, positive-frequency overload. W/pi² = 1 lbf. In decimal,
+    # (1024.3383333333334 - 1024.005) psi * 3 in² = 1.0000000000002 lbf,
+    # so the riser is buckled. The binary difference and product give
+    # 0.9999999999997726 lbf, and the engine alone returns about 4.8e-7 Hz.
+    internal, external = 1024.3383333333334, 1024.005
+    assert (internal - external) * 3 < 1.0
+    with pytest.raises(ValueError, match="internal_pressure_psi.*buckled"):
+        kim_natural_frequency_with_pressure(1, internal, external, 3, 2, math.pi**2)
+
+
+def test_compression_rounded_above_the_reference_force_keeps_a_frequency():
+    # Mirror case. W/pi² = 1 lbf. In decimal,
+    # (2445.0650333333333 - 2444.7317) psi * 3 in² = 0.9999999999999 lbf,
+    # leaving 1e-13 under the root, while the binary product exceeds
+    # 1 lbf and the engine alone refuses the call.
+    internal, external = 2445.0650333333333, 2444.7317
+    assert (internal - external) * 3 > 1.0
+    assert kim_natural_frequency_with_pressure(
+        1, internal, external, 3, 2, math.pi**2
+    ) == pytest.approx(math.sqrt(1e-13), rel=1e-9, abs=0)
+
+
+def test_pressure_guard_keeps_input_validation():
+    with pytest.raises(ValueError, match="riser_weight_lbf"):
+        kim_natural_frequency_with_pressure(1, 2, 0, 3, 2, 0)
+    with pytest.raises(ValueError, match="internal_pressure_psi"):
+        kim_natural_frequency_with_pressure(1, -1, 0, 3, 2, math.pi**2)
+
+
 def test_pressure_boundary_with_external_pressure():
     # 1 lbf at 2 in² means a 0.5 psi difference. Test both sides of
     # 1.5 psi internal against 1 psi external and exact cancellation.

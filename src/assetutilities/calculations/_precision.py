@@ -38,7 +38,13 @@ def damage_sum(fractions: list[float]) -> float:
 
 @lru_cache(maxsize=1)
 def guard_pressure_boundary(screen, public_module):
-    """Recover the sign of a radicand rounded to zero in the paired engine."""
+    """Decide the sign of the radicand from the decimal inputs (#325).
+
+    The paired engine subtracts and multiplies in binary floating point, so
+    a compression just above the reference force can round below it and
+    return a small positive frequency, and one just below can round above
+    it and be refused. The engine still validates every input first.
+    """
 
     @wraps(screen)
     def checked(
@@ -49,16 +55,21 @@ def guard_pressure_boundary(screen, public_module):
         riser_length_ft,
         riser_weight_lbf,
     ):
-        frequency = screen(
-            fn_vacuum_hz,
-            internal_pressure_psi,
-            external_pressure_psi,
-            pipe_cross_section_in2,
-            riser_length_ft,
-            riser_weight_lbf,
-        )
-        if frequency != 0:
-            return frequency
+        try:
+            frequency = screen(
+                fn_vacuum_hz,
+                internal_pressure_psi,
+                external_pressure_psi,
+                pipe_cross_section_in2,
+                riser_length_ft,
+                riser_weight_lbf,
+            )
+        except ValueError as error:
+            # Input validation errors stand. Only the engine's negative
+            # radicand refusal is rechecked below.
+            if "buckled" not in str(error):
+                raise
+            frequency = None
 
         # Keep the engine's W/pi² reference force. Compare the input
         # decimals before subtraction or multiplication can round to it.
@@ -72,13 +83,15 @@ def guard_pressure_boundary(screen, public_module):
                 "internal_pressure_psi gives a negative radicand. The legacy "
                 "screen indicates a buckled riser (assetutilities #325)"
             )
+        if frequency:
+            return frequency
         return fn_vacuum_hz * math.sqrt((reference - compression) / reference)
 
     # Pickle must look up the guarded function at its public import path.
     checked.__module__ = public_module
     checked.__doc__ = (
-        "Legacy screen (#325). The Kim attribution is unverified. A zero "
-        "result is checked against the decimal pressure and area inputs "
-        "using the original reference force in lbf.\n\n" + (screen.__doc__ or "")
+        "Legacy screen (#325). The Kim attribution is unverified. The sign "
+        "of the radicand is checked against the decimal pressure and area "
+        "inputs using the original reference force in lbf.\n\n" + (screen.__doc__ or "")
     )
     return checked

@@ -71,22 +71,25 @@ two lengths at fixed total weight to distinguish the two expressions.
 
 #### Compression at the rounding boundary
 
-The compatibility call now rechecks a zero from the pinned engine. It
-preserves the engine's floating-point reference force `W / π²` in lbf
-and compares its round-trip decimal value with the pressure difference
-times area, using exact fractions of the input decimals as in #341.
-The engine still validates the inputs and supplies all nonzero results.
-This guard applies to the assetutilities import path only.
+The compatibility call now decides the sign of the radicand from the
+input decimals. It preserves the engine's floating-point reference force
+`W / π²` in lbf and compares its round-trip decimal value with the
+pressure difference times area, using exact fractions of the input
+decimals as in #341. The engine still validates the inputs first and
+supplies every result that this comparison confirms. This guard applies
+to the assetutilities import path only.
 
-With 1 Hz in vacuum, π² lbf total weight, 2 ft length, 3 in² area and
-zero external pressure, two internal pressures round to the same force
-in binary arithmetic. The checks in
+With 1 Hz in vacuum, π² lbf total weight, 2 ft length and 3 in² area,
+binary subtraction and multiplication can move the force to either side
+of the 1 lbf reference. The checks in
 `tests/modules/calculations/test_drilling_riser_functions.py` separate them.
 
-| Internal pressure (psi) | Decimal compression (lbf) | Paired engine | Compatibility call |
+| Internal / external pressure (psi) | Decimal compression (lbf) | Paired engine | Compatibility call |
 |---|---|---|---|
-| 0.3333333333333333 | 0.9999999999999999 | 0 Hz | 0.00000001 Hz |
-| 0.33333333333333337 | 1.00000000000000011 | 0 Hz | ValueError |
+| 0.3333333333333333 / 0 | 0.9999999999999999 | 0 Hz | 0.00000001 Hz |
+| 0.33333333333333337 / 0 | 1.00000000000000011 | 0 Hz | ValueError |
+| 1024.3383333333334 / 1024.005 | 1.0000000000002 | 4.77e-7 Hz | ValueError |
+| 2445.0650333333333 / 2444.7317 | 0.9999999999999 | ValueError | 3.16e-7 Hz |
 
 Exact cancellation still gives zero. This check tests arithmetic only.
 
