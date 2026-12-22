@@ -33,6 +33,15 @@ EXPECTED_IGNORED_SETUP_PATHS = [
 ]
 
 
+ISOLATED_GIT_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": os.devnull,
+}
+
+
 def _clean_git_env(*, isolated_config: bool = False) -> dict[str, str]:
     env = {
         key: value
@@ -40,7 +49,10 @@ def _clean_git_env(*, isolated_config: bool = False) -> dict[str, str]:
         if not key.upper().startswith("GIT_")
     }
     if isolated_config:
-        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        # Git reads the user's default ignore file ($XDG_CONFIG_HOME/git/ignore or
+        # ~/.config/git/ignore) even without global config, so point
+        # core.excludesFile at an empty file to keep personal rules out.
+        env.update(ISOLATED_GIT_ENV)
     return env
 
 
@@ -267,7 +279,10 @@ def test_fixture_git_commands_ignore_caller_git_environment(tmp_path, monkeypatc
     for isolated in (False, True):
         cleaned = _clean_git_env(isolated_config=isolated)
         for key in repo_vars:
-            assert key not in cleaned, f"{key} leaked when isolated_config={isolated}"
+            expected = ISOLATED_GIT_ENV.get(key) if isolated else None
+            assert cleaned.get(key) == expected, (
+                f"{key} leaked when isolated_config={isolated}"
+            )
 
     run_dir = tmp_path / "nested_run"
     run_dir.mkdir()
@@ -422,3 +437,43 @@ def test_symlink_mode_gitignore_on_plain_file_checkout_is_rejected(tmp_path):
 
     with pytest.raises(AssertionError, match="symlink-mode"):
         _check_tracked_ignores(repo, tmp_path / "isolated", SETUP_IGNORE_CANDIDATES)
+
+
+def test_personal_ignore_file_does_not_change_guardrail(tmp_path, monkeypatch):
+    """A user's default Git ignore file must not supply a missing guardrail match."""
+    xdg = tmp_path / "xdg"
+    personal = xdg / "git" / "ignore"
+    personal.parent.mkdir(parents=True)
+    # The personal file also ignores .gitignore, so fixture adds must be isolated too.
+    personal.write_bytes(b"/.compound-engineering/config.local.example.yaml\n/.gitignore\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    env = _clean_git_env(isolated_config=True)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "--template="], cwd=repo, env=env, check=True)
+    (repo / ".gitignore").write_bytes(b".compound-engineering/*.local.yaml\n")
+    subprocess.run(["git", "add", ".gitignore"], cwd=repo, env=env, check=True)
+    two = EXPECTED_IGNORED_SETUP_PATHS[:2]
+
+    # Control: without isolation Git applies the personal rule (2 + 1 = 3 matches).
+    leaky = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"],
+        input=b"\n".join(c.encode("utf-8") for c in SETUP_IGNORE_CANDIDATES) + b"\n",
+        cwd=repo,
+        env=_clean_git_env(),
+        capture_output=True,
+        check=False,
+    )
+    assert leaky.stdout.splitlines() == EXPECTED_IGNORED_SETUP_PATHS
+
+    with_rule = _check_tracked_ignores(repo, tmp_path / "with", SETUP_IGNORE_CANDIDATES)
+    direct_with_rule = _direct_check_ignore(repo, SETUP_IGNORE_CANDIDATES)
+    personal.write_bytes(b"")
+    without_rule = _check_tracked_ignores(
+        repo, tmp_path / "without", SETUP_IGNORE_CANDIDATES
+    )
+    direct_without_rule = _direct_check_ignore(repo, SETUP_IGNORE_CANDIDATES)
+    assert with_rule == without_rule == two
+    assert direct_with_rule == direct_without_rule == two
