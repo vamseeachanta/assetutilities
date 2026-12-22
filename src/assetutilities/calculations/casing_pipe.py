@@ -54,10 +54,8 @@ def _resolve_yield_strength_psi(
             raise TypeError(
                 f"{where}: grade {grade!r} has no yield_strength_psi. {_YIELD_HINT}"
             ) from None
-    yp = float(yield_strength_psi)
-    if not math.isfinite(yp) or yp <= 0.0:
-        raise ValueError(f"{where}: yield_strength_psi must be a positive finite number, got {yp!r}")
-    return yp
+    # float() would accept True as 1 psi and a numeric string (#373).
+    return _require_positive_in("yield_strength_psi", yield_strength_psi, where)
 
 
 def _require_positive_in(name: str, value: Any, where: str) -> float:
@@ -236,9 +234,12 @@ def collapse_factors(yield_strength_psi: float) -> CollapseFactors:
         CollapseFactors; ``c_psi`` is in psi, the other factors are
         dimensionless, the boundaries are D/t ratios.
     """
+    if (isinstance(yield_strength_psi, bool) or not isinstance(yield_strength_psi, numbers.Real)
+            or not math.isfinite(yield_strength_psi) or yield_strength_psi <= 0.0):
+        raise ValueError(
+            f"yield_strength_psi must be a positive finite number, got {yield_strength_psi!r}"
+        )
     yp = float(yield_strength_psi)
-    if not math.isfinite(yp) or yp <= 0.0:
-        raise ValueError(f"yield_strength_psi must be a positive finite number, got {yp!r}")
     if not MIN_YIELD_PSI <= yp <= MAX_YIELD_PSI:
         raise ValueError(
             f"yield_strength_psi outside the verified collapse range "
@@ -416,8 +417,13 @@ def temperature_derating_factor(temperature_f: float) -> float:
 
     Returns:
         Dimensionless derating factor in the range (0, 1].
+
+    Raises:
+        ValueError: If temperature_f is a bool, None, not a number, not
+            finite, below absolute zero or above 400 °F (#373).
     """
-    if not math.isfinite(temperature_f) or temperature_f < -459.67:
+    if (isinstance(temperature_f, bool) or not isinstance(temperature_f, numbers.Real)
+            or not math.isfinite(temperature_f) or temperature_f < -459.67):
         raise ValueError(f"temperature_f must be finite and at least -459.67 °F, got {temperature_f!r}")
     if temperature_f > MAX_TEMPERATURE_F:
         raise ValueError(
