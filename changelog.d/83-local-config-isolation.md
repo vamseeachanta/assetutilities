@@ -1,0 +1,1 @@
+- Verify `.compound-engineering` itself is a real directory and reject linked, non-regular, or tracked `*.local.yaml` and `config.local.example.yaml` files in `scripts/evaluation/check_trial_worktree.py` (refs #83).

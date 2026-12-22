@@ -1,0 +1,1 @@
+- Return `null` instead of `0` for ambiguous Linux network `operstate` or hardware `type` values and add `--sys-class` CLI support to `scripts/diagnostics/linux_workstation.py` (refs #36).

@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 
 import pytest
 
@@ -91,3 +93,59 @@ def test_unknown_connector_states(
     result = inspect_devices(tmp_path)
     assert result["connected_displays"] == connected_count
     assert result["enabled_displays"] is None
+
+
+@pytest.mark.parametrize(
+    "operstate,expected",
+    [
+        ("up", 1),
+        ("down", 0),
+        ("lowerlayerdown", 0),
+        ("dormant", 0),
+        ("testing", 0),
+        ("notpresent", 0),
+        ("unknown", None),
+        ("unexpected", None),
+    ],
+)
+def test_wired_operstate_distinguishes_ambiguous_from_down(
+    tmp_path, inspect_devices, operstate, expected
+):
+    (device(tmp_path / "net/eth0", type="1", operstate=operstate) / "device").mkdir()
+    result = inspect_devices(tmp_path)
+    assert result["wired_links_up"] == expected
+
+
+def test_ambiguous_interface_type_reports_null_without_breaking_regular_files(
+    tmp_path, inspect_devices
+):
+    net = tmp_path / "net"
+    net.mkdir()
+    # Real Linux /sys/class/net can contain regular files like bonding_masters.
+    (net / "bonding_masters").write_text("", encoding="ascii")
+    (device(net / "eth0", type="1", operstate="up") / "device").mkdir()
+    (device(net / "ib0", type="32") / "device").mkdir()
+    assert inspect_devices(tmp_path)["wired_links_up"] == 1
+
+    (device(net / "broken0", type="not-a-number", operstate="up") / "device").mkdir()
+    assert inspect_devices(tmp_path)["wired_links_up"] is None
+
+
+def test_cli_reports_json_for_custom_sys_class(tmp_path):
+    device(tmp_path / "drm/card0-DP-1", status="connected", enabled="enabled")
+    device(tmp_path / "sound/pcmC0D0p")
+    (device(tmp_path / "net/enp1s0", type="1", operstate="up") / "device").mkdir()
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "--sys-class", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stderr == ""
+    assert json.loads(proc.stdout) == {
+        "connected_displays": 1,
+        "enabled_displays": 1,
+        "playback_devices": 1,
+        "wired_links_up": 1,
+    }
