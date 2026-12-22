@@ -189,3 +189,60 @@ def test_ignored_setup_file_must_be_private_to_the_trial(primary, mode):
     assert str(primary.parent) not in result.stderr
     assert "fixture settings" not in result.stderr
     assert source.read_text() == "fixture settings"
+
+
+@pytest.mark.parametrize("mode", ["symlink_dir", "file_as_dir"])
+def test_local_config_directory_must_be_a_private_directory(primary, mode):
+    trial = primary.with_name("trial")
+    git(primary, "worktree", "add", "-b", BRANCH, str(trial), "main")
+    source_dir = primary / ".compound-engineering"
+    source_dir.mkdir()
+    (source_dir / "config.local.yaml").write_text("fixture settings")
+    # Ignore the directory itself to prove git status cannot catch a linked dir.
+    (primary / ".git/info").mkdir(exist_ok=True)
+    with (primary / ".git/info/exclude").open("a") as stream:
+        stream.write(".compound-engineering\n")
+    target_dir = trial / ".compound-engineering"
+    if mode == "symlink_dir":
+        target_dir.symlink_to(source_dir)
+    else:
+        target_dir.write_text("not a directory")
+    assert git(trial, "status", "--porcelain") == ""
+    result = check(primary, trial)
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "configuration" in result.stderr
+    assert str(primary.parent) not in result.stderr
+    assert "fixture settings" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "filename", ["other.local.yaml", "config.local.example.yaml"]
+)
+@pytest.mark.parametrize("fault", ["symlink", "hardlink", "tracked"])
+def test_other_local_setup_files_stay_private_and_untracked(
+    primary, filename, fault
+):
+    trial = primary.with_name("trial")
+    git(primary, "worktree", "add", "-b", BRANCH, str(trial), "main")
+    (primary / ".git/info").mkdir(exist_ok=True)
+    with (primary / ".git/info/exclude").open("a") as stream:
+        stream.write(".compound-engineering/config.local.example.yaml\n")
+    source = primary / ".compound-engineering" / filename
+    source.parent.mkdir(exist_ok=True)
+    source.write_text("fixture template")
+    target = trial / ".compound-engineering" / filename
+    target.parent.mkdir(exist_ok=True)
+    if fault == "symlink":
+        target.symlink_to(source)
+    elif fault == "hardlink":
+        os.link(source, target)
+    else:
+        target.write_text("fixture template")
+        git(trial, "add", "-f", f".compound-engineering/{filename}")
+    result = check(primary, trial)
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "configuration" in result.stderr or "tracked" in result.stderr
+    assert str(primary.parent) not in result.stderr
+    assert "fixture template" not in result.stderr
