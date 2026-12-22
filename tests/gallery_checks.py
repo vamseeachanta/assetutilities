@@ -18,6 +18,12 @@ def check_pipeline(result):
     shear give von Mises stress sqrt(25-25+25)=5 Pa.
     """
     assert result["engineering_acceptance"] == "NOT_EVALUATED"
+    assert result["comparison_standard"] == "DNV-OS-F101 (October 2013), Section 5"
+    assert result["burst"]["reference"] == "D202"
+    assert result["burst"]["engineering_acceptance"] == "NOT_EVALUATED"
+    assert "library-simplified" in result["burst"]["basis"]
+    assert {row["reference"] for row in result["containment"]} == {"D201"}
+    assert result["local_buckling"]["reference"] == "D605"
     for row in [*result["containment"], result["local_buckling"]]:
         assert row["engineering_acceptance"] == "NOT_EVALUATED"
         assert "library-simplified" in row["basis"]

@@ -47,11 +47,24 @@ line. Review the implementing function before using a result outside this demo.
 ## Pipeline qualification limits
 
 The [DNV catalogue](https://rules.dnv.com/servicedocuments/dnvpm) identifies
-the October 2013 edition of DNV-OS-F101. The implementation in
-`digitalmodel.subsea.pipeline.simplified_checks` associates pressure containment
-with Section 5 D300 and combined loading with D500. These are topic locators.
-Clause titles, equations, factor definitions and applicability limits still need
-independent review against that edition (#192).
+the October 2013 edition of DNV-OS-F101, *Submarine Pipeline Systems*.
+The [Section 5 contents](https://civamblog.wordpress.com/wp-content/uploads/2016/11/os-f101.pdf#page=6)
+place pressure containment (bursting) in D200 and local buckling under
+combined loading in D600. The D300 and D500 pointers in the migrated
+module refer to general local buckling and propagation buckling respectively.
+
+| Library call | Section 5 comparison | What prevents qualification |
+| --- | --- | --- |
+| `burst_pressure_capacity` | D202, pressure resistance, p. 73 | The screen uses outside diameter and a fabrication multiplier. The reference uses diameter less wall and a different stress conversion. Nominal wall and caller strengths need a traceable design basis. |
+| `pressure_containment_check` | D201, pressure limits, p. 73 | The screen compares local incidental pressure with one factored resistance. It lacks external pressure and the mill and system test limits. |
+| `local_buckling_combined_loading` | D605, load control with internal overpressure, pp. 76–77 | The screen adds linear pressure and axial ratios to squared bending. The reference couples bending and axial force and squares a modified pressure ratio. The screen does not check the permitted diameter-to-wall and axial load ranges. |
+
+The comparison identifies differences only. Neither an authorized project
+copy nor independent verification of strengths, wall allowances, pressure
+conditions and safety classes is on record (#192). The default factors
+carry no design approval. In particular, the gallery's synthetic geometry
+and unity factors are for arithmetic checks only. No design decision can
+be inferred from them.
 
 The gallery exports `engineering_acceptance` as `NOT_EVALUATED` for the
 pipeline and each screening row. The following limits describe the software.
