@@ -17,7 +17,7 @@ More information is available at:
 Version:
 --------
 
-- assetutilities v0.2.0
+- assetutilities v0.3.0
 """
 
 from __future__ import annotations
