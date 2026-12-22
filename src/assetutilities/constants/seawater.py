@@ -11,7 +11,8 @@ state for seawater (IES 80), valid for:
 
 Viscosity uses the Sharqawy, Lienhard and Zubair (2010) correlation.
 
-Inputs outside the ranges above, and NaN, raise ``ValueError``.
+Inputs outside the ranges above, NaN, booleans, None and other non-numbers
+raise ``ValueError``.
 
 Tolerance against ITTC 7.5-02-01-03 Rev 02 (2011), Table 3 (1 to 30 °C at standard
 salinity) and Table 4 (10 to 40 g/kg at 15 °C), checked in the tests:
@@ -36,6 +37,8 @@ References:
     https://www.ittc.info/media/4048/75-02-01-03.pdf
 """
 
+import numbers
+
 #: Validity range of EOS-80 at the sea surface.
 TEMPERATURE_RANGE_C = (0.0, 40.0)
 SALINITY_RANGE_PPT = (0.0, 42.0)
@@ -47,6 +50,9 @@ def _check_range(temperature_c: float, salinity_ppt: float) -> None:
         ("temperature_c", temperature_c, TEMPERATURE_RANGE_C),
         ("salinity_ppt", salinity_ppt, SALINITY_RANGE_PPT),
     ):
+        # A bool compares as 0 or 1 and None or a string raises TypeError (#370).
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            raise ValueError(f"{name} must be a real number, got {value!r}")
         if not low <= value <= high:  # also true for NaN
             raise ValueError(f"{name} must be between {low:g} and {high:g}, got {value}")
 
