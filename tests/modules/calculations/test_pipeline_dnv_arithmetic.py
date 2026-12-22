@@ -109,3 +109,36 @@ def test_inputs_outside_the_physical_domain_are_rejected(call, name, value):
     """A zero wall used to give a combined utilization of 0.0, a false pass."""
     with pytest.raises(ValueError, match=f"^{name} must be positive"):
         call(**{**CALLS[call], name: value})
+
+
+def test_burst_geometry_differs_from_section_5_d202():
+    """Isolate geometry with synthetic pressures and fixed non-unity factors.
+
+    DNV-OS-F101 (October 2013) §5 D202 uses D-t. The ratio at walls
+    0.02 and 0.03 m with D=0.6 m would be (3/2)*(58/57), regardless
+    of the common strength. The screen's 2t/D gives exactly 3/2.
+    """
+    def capacity(t):
+        return burst_pressure_capacity(0.6, t, 400e6, 600e6, 0.9, 0.8)
+
+    ratio = capacity(0.03) / capacity(0.02)
+    assert ratio == pytest.approx(1.5)
+    assert ratio != pytest.approx(1.5 * 58 / 57)
+
+
+def test_combined_pressure_is_linear_even_with_factors():
+    """Contrast the screen with §5 D605 under pure internal overpressure.
+
+    Hold the pressure modifier constant on its low-pressure branch. A
+    squared pressure term would quadruple. In the screen, pc = 2 * 400
+    * 0.02 / (0.5 * 1.25 * 1.2) MPa, so 1.6 MPa gives U = 0.075.
+    """
+    def interaction(pressure):
+        return local_buckling_combined_loading(
+            **PIPE, f_y=400e6, M=0, S=0, delta_p=pressure, gamma_m=1.25, gamma_SC=1.2
+        )
+
+    low = interaction(1.6e6)
+    high = interaction(3.2e6)
+    assert (low, high) == pytest.approx((0.075, 0.15))
+    assert high != pytest.approx(4 * low)
