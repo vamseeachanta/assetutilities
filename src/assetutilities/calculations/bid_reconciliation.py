@@ -13,11 +13,18 @@ of defect:
   by the modified z-score of Iglewicz and Hoaglin (1993).
 
 All amounts are in one currency (for example USD). Nothing is converted.
+
+Every comparison and sum is exact decimal arithmetic on the numbers as
+written (each float's shortest decimal form, so 1.01 is 1.01, not the nearest
+binary fraction). A quote exactly at a tolerance or at the z-score limit is
+therefore accepted, and no intermediate result can overflow. A reported value
+that lies beyond the floating-point range raises ``ValueError`` naming it.
 """
 from __future__ import annotations
 
 import math
 import statistics
+from fractions import Fraction
 from typing import Mapping
 
 from assetutilities.calculations import _checks
@@ -28,12 +35,56 @@ _MAD_SCALE = 0.6745
 DEFAULT_Z_LIMIT = 3.5
 
 
+def _exact(number: float) -> Fraction:
+    """The decimal value of a finite float as written (its shortest repr), exactly."""
+    return Fraction(repr(float(number)))
+
+
+def _as_float(name: str, value: Fraction) -> float:
+    """``value`` as a float, or ValueError naming it when beyond the float range."""
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number):
+        raise ValueError(f"{name} is beyond the floating-point range (about ±1.8e308)")
+    return number
+
+
+def _scores(values: Mapping[str, Fraction]) -> dict:
+    """Exact modified z-score by vendor, as Fraction, or ±inf when MAD is zero."""
+    median = statistics.median(values.values())
+    mad = statistics.median(abs(x - median) for x in values.values())
+    if mad == 0:
+        return {v: Fraction(0) if x == median else (math.inf if x > median else -math.inf)
+                for v, x in values.items()}
+    scale = _exact(_MAD_SCALE)
+    return {v: scale * (x - median) / mad for v, x in values.items()}
+
+
+def _score_float(score) -> float:
+    """An exact score as a float; ±inf when it is beyond the float range."""
+    try:
+        return float(score)
+    except OverflowError:
+        return math.inf if score > 0 else -math.inf
+
+
+def _validated_rates(rates: Mapping[str, float]) -> dict:
+    if len(rates) < 2:
+        raise ValueError(f"rates must hold at least two vendors, got {len(rates)}")
+    return {v: _exact(_checks.require_finite(f"rates[{v!r}]", r)) for v, r in rates.items()}
+
+
 def modified_z_scores(rates: Mapping[str, float]) -> dict:
     """Return the modified z-score of each vendor's unit rate for one item.
 
     M_i = 0.6745 (x_i - median) / MAD, where MAD is the median of
     |x_i - median|. When MAD is zero (at least half the rates are equal),
     a rate equal to the median scores 0 and any other rate scores ±inf.
+    The median, MAD and score are computed exactly, so rates near the float
+    limit do not overflow; a score beyond the float range is reported as ±inf.
+    With two distinct rates the scores are always -0.6745 and +0.6745.
 
     Args:
         rates: Unit rate by vendor name, each in one currency per unit of
@@ -48,15 +99,7 @@ def modified_z_scores(rates: Mapping[str, float]) -> dict:
     Reference: Iglewicz, B. and Hoaglin, D.C. (1993), How to Detect and
     Handle Outliers, ASQC Basic References in Quality Control, vol. 16.
     """
-    if len(rates) < 2:
-        raise ValueError(f"rates must hold at least two vendors, got {len(rates)}")
-    values = {v: _checks.require_finite(f"rates[{v!r}]", r) for v, r in rates.items()}
-    median = statistics.median(values.values())
-    mad = statistics.median(abs(x - median) for x in values.values())
-    if mad == 0.0:
-        return {v: 0.0 if x == median else math.copysign(math.inf, x - median)
-                for v, x in values.items()}
-    return {v: _MAD_SCALE * (x - median) / mad for v, x in values.items()}
+    return {v: _score_float(s) for v, s in _scores(_validated_rates(rates)).items()}
 
 
 def reconcile_bid_tab(
@@ -74,50 +117,61 @@ def reconcile_bid_tab(
         quotes: For each vendor, a mapping of item code to
             ``(unit_rate, extended_amount)`` in one currency (for example USD).
         z_limit: Modified z-score above which a unit rate is an outlier
-            (dimensionless, positive); 3.5 by default.
+            (dimensionless, positive); 3.5 by default. A score exactly equal
+            to the limit is not an outlier.
         rel_tolerance: Allowed extension error as a fraction of
             quantity × unit rate (dimensionless, non-negative).
         abs_tolerance: Allowed extension error in the quote currency (for
-            example USD, non-negative); covers rounding to cents.
+            example USD, non-negative); covers rounding to cents. An error
+            exactly equal to max(abs_tolerance, rel_tolerance × |quantity ×
+            unit rate|) is allowed.
 
     Returns:
         A dict with ``totals`` (sum of extended amounts by vendor, in the
         quote currency), ``arithmetic`` (one entry per extension error),
         ``scope_gaps`` (``missing`` and ``extra`` item codes by vendor) and
-        ``outliers`` (one entry per item and vendor with |z| > ``z_limit``).
+        ``outliers`` (one entry per item and vendor with |z| > ``z_limit``,
+        for every item priced by two or more vendors).
 
     Raises:
         ValueError: If a quantity, rate, amount or limit is missing, not a
-            finite number, or out of range.
+            finite number, or out of range; or if a vendor total, or the
+            expected amount or difference of a reported extension error, is
+            beyond the floating-point range (the message names it).
 
     Reference: arithmetic check and the modified z-score of Iglewicz and
     Hoaglin (1993); no cost-estimating standard is implemented here.
     """
-    _checks.require_positive("z_limit", z_limit)
-    _checks.require_non_negative("rel_tolerance", rel_tolerance)
-    _checks.require_non_negative("abs_tolerance", abs_tolerance)
-    quantities = {i: _checks.require_non_negative(f"boq[{i!r}]", q) for i, q in boq.items()}
+    limit = _exact(_checks.require_positive("z_limit", z_limit))
+    rel = _exact(_checks.require_non_negative("rel_tolerance", rel_tolerance))
+    tol = _exact(_checks.require_non_negative("abs_tolerance", abs_tolerance))
+    quantities = {i: _exact(_checks.require_non_negative(f"boq[{i!r}]", q))
+                  for i, q in boq.items()}
 
     totals, arithmetic, scope_gaps = {}, [], {}
-    rates_by_item: dict[str, dict[str, float]] = {}
+    rates_by_item: dict[str, dict[str, Fraction]] = {}
     for vendor, lines in quotes.items():
-        total = 0.0
+        total = Fraction(0)
         for item, line in lines.items():
+            field = f"quotes[{vendor!r}][{item!r}]"
             if not isinstance(line, (tuple, list)) or len(line) != 2:
-                raise ValueError(
-                    f"quotes[{vendor!r}][{item!r}] must be (unit_rate, extended_amount), got {line!r}"
-                )
-            rate = _checks.require_finite(f"quotes[{vendor!r}][{item!r}] unit_rate", line[0])
-            amount = _checks.require_finite(f"quotes[{vendor!r}][{item!r}] extended_amount", line[1])
+                raise ValueError(f"{field} must be (unit_rate, extended_amount), got {line!r}")
+            rate = _exact(_checks.require_finite(f"{field} unit_rate", line[0]))
+            quoted = _checks.require_finite(f"{field} extended_amount", line[1])
+            amount = _exact(quoted)
             total += amount
             if item not in quantities:
                 continue
             rates_by_item.setdefault(item, {})[vendor] = rate
             expected = quantities[item] * rate
-            if abs(amount - expected) > max(abs_tolerance, rel_tolerance * abs(expected)):
-                arithmetic.append({"vendor": vendor, "item": item, "quoted": amount,
-                                   "expected": expected, "difference": amount - expected})
-        totals[vendor] = total
+            difference = amount - expected
+            if abs(difference) > max(tol, rel * abs(expected)):
+                arithmetic.append({
+                    "vendor": vendor, "item": item, "quoted": quoted,
+                    "expected": _as_float(f"{field} quantity × unit_rate", expected),
+                    "difference": _as_float(f"{field} extension difference", difference),
+                })
+        totals[vendor] = _as_float(f"totals[{vendor!r}]", total)
         missing = sorted(set(quantities) - set(lines))
         extra = sorted(set(lines) - set(quantities))
         if missing or extra:
@@ -125,12 +179,13 @@ def reconcile_bid_tab(
 
     outliers = []
     for item, rates in rates_by_item.items():
-        if len(rates) < 3:
-            continue  # a median of two cannot single either out
-        for vendor, z in modified_z_scores(rates).items():
-            if abs(z) > z_limit:
+        if len(rates) < 2:
+            continue  # a single quote has no spread to compare against
+        for vendor, score in _scores(rates).items():
+            if abs(score) > limit:  # exact; a score equal to the limit passes
                 outliers.append({"item": item, "vendor": vendor,
-                                 "unit_rate": rates[vendor], "z_score": z})
+                                 "unit_rate": float(rates[vendor]),
+                                 "z_score": _score_float(score)})
 
     return {"totals": totals, "arithmetic": arithmetic,
             "scope_gaps": scope_gaps, "outliers": outliers}

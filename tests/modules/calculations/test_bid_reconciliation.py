@@ -91,3 +91,77 @@ def test_bad_input_names_the_field(boq, quotes, kwargs, field):
 def test_modified_z_needs_two_rates():
     with pytest.raises(ValueError, match="rates"):
         modified_z_scores({"V1": 1.0})
+
+
+def _line(quantity, rate, amount):
+    return reconcile_bid_tab({"A": quantity}, {"V": {"A": (rate, amount)}})
+
+
+def _tab(*rates, **kwargs):
+    return reconcile_bid_tab(
+        {"A": 1}, {str(i): {"A": (x, x)} for i, x in enumerate(rates)}, **kwargs
+    )
+
+
+@pytest.mark.parametrize(
+    "rate, amount, flagged",
+    [
+        # 1 x 1.00 = 1.00; allowed max(0.01, 0.005 x 1) = 0.01
+        (1.00, 1.01, False),
+        (1.00, 0.99, False),
+        (1.00, 1.0101, True),
+        # 1 x 6 = 6; allowed max(0.01, 0.005 x 6) = 0.03
+        (6.0, 6.03, False),
+        (6.0, 5.97, False),
+        (6.0, 6.0301, True),
+    ],
+)
+def test_extension_error_exactly_at_the_limit_is_allowed(rate, amount, flagged):
+    errors = _line(1, rate, amount)["arithmetic"]
+    assert bool(errors) is flagged
+    if flagged:
+        assert errors[0]["difference"] == pytest.approx(amount - rate)
+
+
+def test_outlier_cutoff_is_strict():
+    # median 32.16; |dev| = 13.49, 0, 70 -> MAD 13.49; 0.6745 x 70 / 13.49 = 3.5
+    assert _tab(18.67, 32.16, 102.16)["outliers"] == []
+    # 102.17: 0.6745 x 70.01 / 13.49 = 47.221745 / 13.49 = 3.5005 > 3.5
+    outliers = _tab(18.67, 32.16, 102.17)["outliers"]
+    assert [o["vendor"] for o in outliers] == ["2"]
+    assert outliers[0]["z_score"] == pytest.approx(3.5005)
+
+
+def test_overflowing_extension_is_not_cleared():
+    # expected 2 x 1e308 = 2e308 against a quoted 0: an error beyond float range
+    with pytest.raises(ValueError, match=r"quotes\['V'\]\['A'\] quantity"):
+        _line(2, 1e308, 0.0)
+
+
+def test_rates_near_the_float_limit_still_flag():
+    # median (1e308 + 1e308) / 2 = 1e308; |dev| = 0, 0, 0, 5e307 -> MAD 0
+    outliers = _tab(1e308, 1e308, 1e308, 1.5e308)["outliers"]
+    assert [(o["vendor"], o["z_score"]) for o in outliers] == [("3", math.inf)]
+
+
+def _total(*amounts):
+    return reconcile_bid_tab(
+        {str(i): 1 for i in range(len(amounts))},
+        {"V": {str(i): (x, x) for i, x in enumerate(amounts)}},
+    )["totals"]["V"]
+
+
+def test_vendor_total_is_exact_and_representable():
+    assert _total(1e16, 1.0, -1e16) == 1.0  # 1e16 + 1 - 1e16 = 1
+    with pytest.raises(ValueError, match=r"totals\['V'\]"):
+        _total(1e308, 1e308)  # 2e308 is beyond float range
+
+
+def test_two_quotes_follow_a_custom_limit():
+    # median 25; |dev| = 15, 15 -> MAD 15; M = -0.6745, +0.6745
+    outliers = _tab(10.0, 40.0, z_limit=0.5)["outliers"]
+    assert [(o["vendor"], o["z_score"]) for o in outliers] == [
+        ("0", pytest.approx(-0.6745)),
+        ("1", pytest.approx(0.6745)),
+    ]
+    assert _tab(10.0, 40.0)["outliers"] == []  # default 3.5
