@@ -1,0 +1,1 @@
+- Add repository-level regression tests for non-intrusive Compound Engineering setup guardrails (#82).
