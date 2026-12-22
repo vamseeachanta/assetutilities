@@ -488,6 +488,16 @@ def test_compression_rounded_above_the_reference_force_keeps_a_frequency():
     ) == pytest.approx(math.sqrt(1e-13), rel=1e-9, abs=0)
 
 
+def test_exact_decimal_cancellation_returns_zero():
+    # W/pi² = 1 lbf. In decimal (1.4 - 0.9) psi * 2 in² = 1 lbf exactly,
+    # so the radicand is zero. The binary product is 0.9999999999999998,
+    # and the engine alone returns about 1.49e-8 Hz.
+    assert (1.4 - 0.9) * 2 < 1.0
+    frequency = kim_natural_frequency_with_pressure(1, 1.4, 0.9, 2, 2, math.pi**2)
+    assert frequency == 0.0
+    assert math.copysign(1.0, frequency) == 1.0
+
+
 def test_pressure_guard_keeps_input_validation():
     with pytest.raises(ValueError, match="riser_weight_lbf"):
         kim_natural_frequency_with_pressure(1, 2, 0, 3, 2, 0)

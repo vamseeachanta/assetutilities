@@ -83,6 +83,10 @@ def guard_pressure_boundary(screen, public_module):
                 "internal_pressure_psi gives a negative radicand. The legacy "
                 "screen indicates a buckled riser (assetutilities #325)"
             )
+        if compression == reference:
+            # Exact decimal cancellation leaves a zero radicand, whatever
+            # the binary engine returned (e.g. 1.4 - 0.9 psi over 2 in²).
+            return 0.0
         if frequency:
             return frequency
         return fn_vacuum_hz * math.sqrt((reference - compression) / reference)

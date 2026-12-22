@@ -46,11 +46,10 @@ line. Review the implementing function before using a result outside this demo.
 
 ## Pipeline qualification limits
 
-The [DNV catalogue](https://rules.dnv.com/servicedocuments/dnvpm) identifies
-the October 2013 edition of DNV-OS-F101, *Submarine Pipeline Systems*.
-The [Section 5 contents](https://civamblog.wordpress.com/wp-content/uploads/2016/11/os-f101.pdf#page=6)
-place pressure containment (bursting) in D200 and local buckling under
-combined loading in D600. The D300 and D500 pointers in the migrated
+The [DNV publisher catalogue](https://rules.dnv.com/servicedocuments/dnvpm)
+identifies the October 2013 edition of DNV-OS-F101, *Submarine Pipeline
+Systems*. Section 5 of that edition places pressure containment (bursting)
+in D200 and local buckling under combined loading in D600. The D300 and D500 pointers in the migrated
 module refer to general local buckling and propagation buckling respectively.
 
 | Library call | Section 5 comparison | What prevents qualification |
