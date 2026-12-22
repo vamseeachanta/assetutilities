@@ -1,0 +1,1 @@
+- Keep the generated Compound Engineering setup template out of Git alongside local settings, while leaving shared files visible (#82).

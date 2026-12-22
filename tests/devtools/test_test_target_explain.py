@@ -134,6 +134,17 @@ def selection(scope, targets):
             "module-test",
             selection("modules", ALWAYS),
         ),
+        (
+            "docs/reports/modules/aunits/report.html",
+            "contract",
+            selection("modules", ALWAYS),
+        ),
+        (
+            "tests/test_root.py",
+            "root-test",
+            selection("modules", ALWAYS + ["tests/test_root.py"]),
+        ),
+        ("tests/docs/notes.md", "unclassified", selection("skip", ALWAYS)),
         ("docs/guide.md", "unclassified", selection("skip", ALWAYS)),
     ],
 )
@@ -142,6 +153,29 @@ def test_individual_explanations(diagnostic, tree, path, reason, expected):
         "selection": expected,
         "paths": [{"path": path, "reason": reason, "selection": expected}],
     }
+
+
+def test_suite_reasons_follow_selection_even_for_always_on_tests(diagnostic, tree):
+    (tree / "tests/docs/test_guide.py").write_bytes(b"")
+    (tree / "tests/unit/test_core.py").write_bytes(b"")
+    paths = ["tests/docs/notes.md", "tests/unit/test_core.py", "tests/empty/data.yml"]
+    rows = diagnostic["explain"](paths, tree)["paths"]
+    assert [(row["reason"], row["selection"]) for row in rows] == [
+        ("test-suite", selection("modules", ALWAYS + ["tests/docs"])),
+        ("test-suite", selection("modules", ALWAYS)),
+        ("unclassified", selection("skip", ALWAYS)),
+    ]
+
+
+def test_prefix_contract_explains_overlapping_routes(diagnostic, tree):
+    (tree / "tests/reports").mkdir()
+    (tree / "tests/modules/calculations").mkdir()
+    path = "scripts/reports/build_calculations_report.py"
+    row = diagnostic["explain"]([path], tree)["paths"][0]
+    assert row["reason"] == "contract"
+    assert row["selection"] == selection(
+        "modules", ALWAYS + ["tests/modules/calculations", "tests/reports"]
+    )
 
 
 def test_mixed_input_preserves_target_and_input_order(diagnostic, tree):

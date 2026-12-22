@@ -1,0 +1,1 @@
+- Check the proposed trial commands against both pinned plugin trees and record which review and branch behaviors conflict with the proposed rollout (#86).
