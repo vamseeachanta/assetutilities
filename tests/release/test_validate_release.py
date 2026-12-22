@@ -498,6 +498,9 @@ def _rewrite_wheel(wheel, extra_names, *, extra_first=True):
         "sample_package-1.2.3.dist-info",
         "SAMPLE_PACKAGE-1.2.3.DIST-INFO",
         "sample_package-1.2.3.dist-info.",
+        # r7 #1: Windows extraction drops the whole UNC share, so these land on the parent.
+        "//host/share/sample_package-1.2.3.dist-info",
+        "//host/share/sample_package-1.2.3.dist-info/METADATA/notes.txt",
     ],
 )
 @pytest.mark.parametrize("extra_first", [True, False])
@@ -507,6 +510,20 @@ def test_wheel_conflict_on_metadata_path_rejected(validator, tmp_path, extra, ex
     wheel, _ = _build_valid_distributions(output)
     _rewrite_wheel(wheel, [extra], extra_first=extra_first)
     with pytest.raises(ValueError, match="METADATA"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+# r7 #1: any rooted or drive-qualified wheel member is rejected, wherever it points.
+@pytest.mark.parametrize(
+    "extra",
+    ["/docs/notes.txt", r"\\host\share\notes.txt", "C:notes.txt", "C:/notes.txt"],
+)
+def test_wheel_rooted_or_drive_member_rejected(validator, tmp_path, extra):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    _rewrite_wheel(wheel, [extra])
+    with pytest.raises(ValueError, match="rooted or drive"):
         validator.validate(tmp_path, "v1.2.3", output, built=True)
 
 

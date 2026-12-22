@@ -160,6 +160,12 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
         expected_metadata = f"{prefix}.dist-info/METADATA"
         expected_parts = (f"{prefix}.dist-info".casefold(), "metadata")
         with zipfile.ZipFile(wheel) as archive:
+            for info in archive.infolist():
+                if any(_strip_root_and_drive(n)[0] for n in (info.filename, info.orig_filename)):
+                    raise ValueError(
+                        f"{wheel.name} member {info.orig_filename!r} is rooted or drive-qualified "
+                        "and could block extracting METADATA"
+                    )
             if any(_blocks_metadata_path(info, expected_parts) for info in archive.infolist()):
                 raise ValueError(f"{wheel.name} has a member that blocks extracting METADATA")
             members = [

@@ -6,4 +6,5 @@
   any member outside `{name}-{version}/`, any unusual path segment, or more than one
   case-insensitive match for the root `PKG-INFO`. Members that would make the root
   `PKG-INFO` or the wheel `METADATA` a directory, or the wheel `.dist-info` parent a
-  file, are also rejected (refs #121).
+  file, are also rejected, as is any rooted (including UNC) or drive-qualified wheel
+  member (refs #121).
