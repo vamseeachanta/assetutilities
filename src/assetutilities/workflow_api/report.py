@@ -29,7 +29,11 @@ from typing import Any
 import html
 import re
 
-from assetutilities.workflow_api.output_contract import OutputContractError, assert_surface_allowed
+from assetutilities.workflow_api.output_contract import (
+    FAILURE_FORBIDDEN_SURFACES,
+    OutputContractError,
+    assert_surface_allowed,
+)
 
 # A run's terminal statuses this report distinguishes.
 _SUCCEEDED = "succeeded"
@@ -100,6 +104,9 @@ def _render_optional_sections(optional: dict[str, Any] | None) -> str:
     for name, content in optional.items():
         if content in (None, "", [], {}):
             continue  # only-applicable: skip empty optional sections
+        # The generic formatter has no derivation or review checks.
+        if name in FAILURE_FORBIDDEN_SURFACES:
+            raise OutputContractError(f"{name} requires verified evidence outside optional sections")
         parts.append(
             f"<section class='optional optional-{_esc(name)}'>"
             f"<h4>{_esc(name)}</h4><div class='v'>{_esc(content)}</div></section>"
@@ -170,6 +177,8 @@ def render_report(
         publication = publications.get(run.get("run_id"))
         if publication is None:
             continue
+        if publication.get("terminal_status", run.get("status")) != run.get("status"):
+            raise OutputContractError("run status differs from the accepted publication")
         for source in (publication, run):
             if source.get("algorithm_id", algorithm) != algorithm:
                 raise OutputContractError("run does not belong to the report algorithm")

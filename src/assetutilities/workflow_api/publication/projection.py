@@ -207,6 +207,8 @@ class RunProjection:
         self.outputs = tuple(outputs)
         self.output_equality_digest = dict(output_equality_digest)
         self.metric_observations = tuple(metric_observations)
+        if self.metric_observations and terminal_status != "succeeded":
+            raise ProjectionError("only successful runs can publish metric observations")
         self.object_bytes = dict(object_bytes)
         self.evidence = dict(evidence or {})
         self._card = card
@@ -334,7 +336,8 @@ def build_projection(
                     "not present in the projection"
                 )
 
-    # every metric observation must belong to THIS run + algorithm
+    # Validate and publish the same observations even for a one-shot iterator.
+    metric_observations = tuple(metric_observations)
     for obs in metric_observations:
         if obs.get("run_id") != ident["run_id"]:
             raise ProjectionError(
