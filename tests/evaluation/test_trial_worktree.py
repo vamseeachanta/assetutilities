@@ -1,0 +1,147 @@
+"""Exercise the isolation checks with real Git worktrees in temporary folders."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/evaluation/check_trial_worktree.py"
+BRANCH = "trial/compound-engineering"
+LOCAL = ".compound-engineering/config.local.yaml"
+
+
+def git(repo, *args):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.check_output(
+        ["git", "-C", str(repo), *args],
+        env=env,
+        text=True,
+    )
+
+
+@pytest.fixture
+def primary(tmp_path):
+    repo = tmp_path / "primary"
+    repo.mkdir()
+    git(repo, "init", "-b", "main", "--template=")
+    (repo / ".gitignore").write_text(".compound-engineering/*.local.yaml\n")
+    git(repo, "add", ".gitignore")
+    git(
+        repo,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "fixture",
+    )
+    return repo
+
+
+def check(primary, trial):
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), str(primary)],
+        cwd=trial,
+        env=dict(os.environ, GIT_DIR="unrelated", GIT_WORK_TREE="unrelated"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_verified_trial_leaves_main_and_local_settings_untouched(primary):
+    trial = primary.with_name("assetutilities-ce-trial")
+    before = git(primary, "rev-parse", "HEAD")
+    git(primary, "worktree", "add", "-b", BRANCH, str(trial), "main")
+    config = trial / LOCAL
+    config.parent.mkdir()
+    config.write_text("local-only")
+    result = check(primary, trial)
+    assert result.returncode == 0, result.stderr
+    assert before.strip() in result.stdout
+    assert str(primary) not in result.stdout
+    assert git(primary, "rev-parse", "HEAD") == before
+    assert git(primary, "status", "--porcelain") == ""
+    assert git(trial, "status", "--porcelain") == ""
+    assert config.read_text() == "local-only"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "primary",
+        "copy",
+        "wrong_branch",
+        "dirty",
+        "tracked_config",
+        "ignored_plan",
+        "detached",
+        "diverged",
+    ],
+)
+def test_refuses_wrong_checkout_or_unsafe_initial_state(primary, fault):
+    trial = primary.with_name("assetutilities-ce-trial")
+    if fault == "primary":
+        trial = primary
+    elif fault == "copy":
+        git(primary, "clone", "--local", str(primary), str(trial))
+        git(trial, "switch", "-c", BRANCH)
+    else:
+        branch = "other" if fault == "wrong_branch" else BRANCH
+        git(primary, "worktree", "add", "-b", branch, str(trial), "main")
+    if fault == "dirty":
+        (trial / "untracked.txt").write_text("local work")
+    elif fault == "tracked_config":
+        (trial / LOCAL).parent.mkdir()
+        (trial / LOCAL).write_text("sensitive")
+        git(trial, "add", "-f", LOCAL)
+    elif fault == "ignored_plan":
+        (primary / ".git/info").mkdir(exist_ok=True)
+        with (primary / ".git/info/exclude").open("a") as stream:
+            stream.write("docs/plans/\n")
+    elif fault == "detached":
+        git(trial, "switch", "--detach")
+    elif fault == "diverged":
+        git(
+            trial,
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "other",
+        )
+    result = check(primary, trial)
+    assert result.returncode == 1
+    assert "sensitive" not in result.stderr
+    assert str(trial) not in result.stderr
+    assert not result.stdout
+
+
+def test_trial_artifacts_pass_the_repository_contract():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/maintenance/verify_repo_structure.py",
+            "--working-tree-files",
+            "CONCEPTS.md",
+            "docs/plans/trial.md",
+            "docs/solutions/trial.md",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

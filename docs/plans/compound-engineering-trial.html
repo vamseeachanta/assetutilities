@@ -34,6 +34,24 @@ strings, incomplete criterion lists, stale or missing evidence, absolute paths,
 parent traversal, symlink escapes, duplicate JSON keys, and unverified plugin
 revisions. Evidence hashes will establish byte agreement only; they will not
 authenticate statements or a reviewer's judgment.</p>
+<h2>Prepare the isolated worktree</h2>
+<p>Use a fresh sibling worktree for
+<a href="https://github.com/vamseeachanta/assetutilities/issues/83">#83</a>.
+From the primary checkout, after verifying that local <code>main</code>
+is the intended baseline, run the following commands in one shell.</p>
+<pre><code>primary=$(git rev-parse --show-toplevel)
+git worktree add -b trial/compound-engineering ../assetutilities-ce-trial refs/heads/main
+cd ../assetutilities-ce-trial
+uv run --no-project python scripts/evaluation/check_trial_worktree.py "$primary"</code></pre>
+<p>Stop if a command fails. An existing trial may contain uncommitted work.
+The read-only check prints the starting commit and verifies the linked checkout,
+branch, clean status and ignore rules. Run it before the trial creates files.
+The offline examples need no local credentials or copied environment files.</p>
+<p>Use option A. Keep reviewed public plans in <code>docs/plans/</code>,
+solutions in <code>docs/solutions/</code> and the glossary in
+<code>CONCEPTS.md</code> on the trial branch. Keep local settings in the
+ignored <code>.compound-engineering/config.local.yaml</code>. Exclude personal
+data, client information and credentials from every trial artifact.</p>
 <h2>Remaining live trial</h2>
 <p>The actual user-scoped installation and assistant-driven skills will remain
 outside this implementation. The assessment will mark their outcomes

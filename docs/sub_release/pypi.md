@@ -46,8 +46,8 @@ bash scripts/release/build.sh . ../release-artifacts v0.1.1
 python3 scripts/maintenance/check_wheel_package_data.py ../release-artifacts
 ```
 
-Use the version actually recorded in `pyproject.toml`; the example version
-comes from this repository's current `[project].version`. The output must be
+Replace the example tag with `v` followed by the current `[project].version`
+from `pyproject.toml`. The output must be
 new or empty. Previously built artifacts are retained, never cleaned by the
 helper. Set `UV` or `PYTHON` to an executable if it has a different name or
 location; each variable takes one executable, not shell arguments.
@@ -58,7 +58,14 @@ Earlier repository tags omitted the prefix; new releases use `vX.Y.Z`.
 Dynamic versions are rejected by this helper. Then `uv build --no-sources`
 builds a source distribution and a wheel, and
 `uv run --no-project --with twine python -m twine check --strict` checks both.
-The existing wheel guard separately ensures runtime base configurations ship.
+Use the helper's isolated Twine environment for this step. For example,
+Twine 5.1.1 with pkginfo 1.10.0 reports missing name and version for a valid
+wheel with metadata version 2.4.
+
+Run the wheel guard from the Git checkout used to build the package. It
+compares every wheel with the checkout's tracked runtime configurations,
+workflow registry and example files, including the data that example inputs
+reference. Missing files and stale contents fail the check.
 No application dependencies are installed by the build helper.
 
 The build follows [uv: Building and publishing a package](https://docs.astral.sh/uv/guides/package/),

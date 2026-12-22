@@ -93,7 +93,11 @@ def test_inspection_only_uses_read_commands(monkeypatch):
             return "refs/heads/topic/open"
         if "--merged" in args:
             return "refs/heads/main\nrefs/heads/topic/done"
-        return "refs/heads/main\t\nrefs/heads/topic/done\t\nrefs/heads/topic/open\t\nrefs/remotes/origin/HEAD\trefs/remotes/origin/main"
+        return (
+            "refs/heads/main\t\t\nrefs/heads/topic/done\t\t\n"
+            "refs/heads/topic/open\t\tactive\n"
+            "refs/remotes/origin/HEAD\trefs/remotes/origin/main\t"
+        )
 
     monkeypatch.setattr(module, "git", fake_git)
     report = module.inspect(repo=tmp_path, base="main")
@@ -439,3 +443,29 @@ def test_ambiguous_named_base_is_rejected(git_repository, capsys, base, base_ref
         "refs/heads/main": "protected", base_ref: "protected",
     }
     assert [run_git(*args) for args in commands] == before
+
+
+def test_active_linked_branch_is_not_stale(git_repository, tmp_path, capsys):
+    repo, run_git = git_repository
+    linked = tmp_path / "private checkout"
+    run_git("worktree", "add", "-b", "desk/active", str(linked), "main")
+    before = run_git("worktree", "list", "--porcelain")
+    assert module.main([
+        "--repo", str(repo), "--base", "main", "--fail-on-findings",
+    ]) == 0
+    output = capsys.readouterr().out
+    assert linked.name not in output
+    assert {row["ref"]: row["status"] for row in json.loads(output)["branches"]} == {
+        "refs/heads/main": "protected",
+        "refs/heads/desk/active": "protected",
+    }
+    assert run_git("worktree", "list", "--porcelain") == before
+
+    # Looking back from the linked checkout still preserves its own status.
+    run_git("branch", "topic/idle", "main")
+    report = module.inspect(linked, "main")
+    assert {row["ref"]: row["status"] for row in report["branches"]} == {
+        "refs/heads/main": "protected",
+        "refs/heads/desk/active": "current",
+        "refs/heads/topic/idle": "merged_review",
+    }
