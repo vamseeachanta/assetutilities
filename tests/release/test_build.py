@@ -34,8 +34,32 @@ def release_case(tmp_path):
         "    sys.exit(8)\n"
         "if sys.argv[1] == 'build':\n"
         "    output = pathlib.Path(sys.argv[sys.argv.index('--out-dir') + 1])\n"
-        "    (output / 'sample_package-1.2.3-py3-none-any.whl').touch()\n"
-        "    (output / 'sample_package-1.2.3.tar.gz').touch()\n",
+        """    import io, tarfile, zipfile
+    fault = os.environ.get("ARCHIVE_FAULT")
+    prefix = "sample_package-1.2.3"
+    metadata = b"Name: sample-package\\nVersion: 1.2.3\\n"
+    if fault != "missing-wheel":
+        wheel = prefix if fault != "filename" else "sample_package-1.2.4"
+        with zipfile.ZipFile(output / (wheel + "-py3-none-any.whl"), "w") as archive:
+            body = metadata
+            if fault == "name":
+                body = body.replace(b"sample-package", b"other")
+            if fault == "version":
+                body = body.replace(b"1.2.3", b"1.2.4")
+            if fault == "duplicate":
+                body += b"Version: 1.2.3\\n"
+            archive.writestr(prefix + ".dist-info/METADATA", body)
+            if fault == "ambiguous":
+                archive.writestr("other-1.2.3.dist-info/METADATA", body)
+    if fault != "missing-source":
+        with tarfile.open(output / (prefix + ".tar.gz"), "w:gz") as archive:
+            body = metadata if fault != "source" else metadata.replace(b"1.2.3", b"1.2.4")
+            member = tarfile.TarInfo(prefix + "/PKG-INFO")
+            member.size = len(body)
+            archive.addfile(member, io.BytesIO(body))
+    if fault == "extra":
+        (output / "local.txt").write_text("retain")
+""",
         encoding="utf-8",
         newline="\n",
     )
@@ -140,3 +164,26 @@ def test_existing_empty_output_is_allowed(release_case):
     release_case[1].mkdir()
     result = run_build(release_case)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "missing-wheel",
+        "missing-source",
+        "filename",
+        "name",
+        "version",
+        "duplicate",
+        "ambiguous",
+        "source",
+        "extra",
+    ],
+)
+def test_build_rejects_inconsistent_outputs_even_when_twine_passes(release_case, fault):
+    result = run_build(release_case, ARCHIVE_FAULT=fault)
+    assert result.returncode == 1
+    assert "Release validation failed" in result.stderr
+    assert "Traceback" not in result.stderr
+    if fault == "extra":
+        assert (release_case[1] / "local.txt").read_text() == "retain"

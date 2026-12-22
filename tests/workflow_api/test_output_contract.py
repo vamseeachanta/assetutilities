@@ -489,3 +489,11 @@ def test_failure_cannot_supply_claims_through_optional_sections(surface):
     run = _run(status="reproducible_failure", optional={surface: "unsupported claim"})
     with pytest.raises(output_contract.OutputContractError):
         report.render_report(algorithm="alpha", runs=[run], ledger=_ledger("r-1"), pinned=True)
+
+
+@pytest.mark.parametrize("surface", ["metric_observations", "insights", "decision_briefs"])
+def test_free_text_cannot_stand_in_for_derived_evidence(surface):
+    run = _run(optional={surface: "approve candidate"})
+    ledger = [dict(_ledger("r-1")[0], terminal_status="succeeded", hf_revision=_EXACT_REV)]
+    with pytest.raises(output_contract.OutputContractError, match="evidence"):
+        report.render_report(algorithm="alpha", runs=[run], ledger=ledger, pinned=True)

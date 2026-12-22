@@ -1,0 +1,1 @@
+- Reject empty or repeated trial evidence, a plugin directory inside another checkout, and a symlink in place of the committed plugin manifest.
