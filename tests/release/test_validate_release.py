@@ -72,8 +72,15 @@ def test_invalid_or_dynamic_metadata_rejected(validator, tmp_path, metadata):
 
 def test_whitespace_padded_version_rejected_even_when_tag_matches(validator, tmp_path):
     (tmp_path / "pyproject.toml").write_text('[project]\nversion = " 1.2.3 "\n')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="static project.version"):
         validator.validate(tmp_path, "v 1.2.3 ", tmp_path / "dist")
+
+
+@pytest.mark.parametrize("bad_version", ["1.2.3/evil", "1.2.3\\evil", "1.2.3..4"])
+def test_path_like_version_rejected_even_when_tag_matches(validator, tmp_path, bad_version):
+    (tmp_path / "pyproject.toml").write_text(f"[project]\nversion = '{bad_version}'\n")
+    with pytest.raises(ValueError, match="static project.version"):
+        validator.validate(tmp_path, f"v{bad_version}", tmp_path / "dist")
 
 
 def test_output_file_rejected(validator, tmp_path):
@@ -154,3 +161,92 @@ def test_sdist_extra_root_pkg_info_rejected(validator, tmp_path):
             archive.addfile(member, io.BytesIO(body))
     with pytest.raises(ValueError, match="PKG-INFO"):
         validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        stat.S_IFLNK | 0o777,
+        stat.S_IFIFO | 0o644,
+        stat.S_IFDIR | 0o755,
+        stat.S_IFCHR | 0o600,
+    ],
+)
+def test_wheel_non_regular_metadata_rejected(validator, tmp_path, mode):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    with zipfile.ZipFile(wheel, "w") as archive:
+        info = zipfile.ZipInfo("sample_package-1.2.3.dist-info/METADATA")
+        info.create_system = 3  # Unix
+        info.external_attr = mode << 16
+        archive.writestr(info, b"Name: sample-package\nVersion: 1.2.3\n")
+    with pytest.raises(ValueError, match="METADATA"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+@pytest.mark.parametrize("mode", [0, 0o644, stat.S_IFREG | 0o644])
+def test_wheel_regular_or_permission_only_metadata_accepted(validator, tmp_path, mode):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    with zipfile.ZipFile(wheel, "w") as archive:
+        info = zipfile.ZipInfo("sample_package-1.2.3.dist-info/METADATA")
+        info.create_system = 3  # Unix
+        info.external_attr = mode << 16
+        archive.writestr(info, b"Name: sample-package\nVersion: 1.2.3\n")
+    assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"
+
+
+@pytest.mark.parametrize(
+    "rogue_name",
+    [
+        "other_pkg-9.9.9/PKG-INFO",
+        "PKG-INFO",
+        "./PKG-INFO",
+        "/PKG-INFO",
+        "sample_package-1.2.3/foo/../PKG-INFO",
+        "sample_package-1.2.3/./PKG-INFO",
+        "sample_package-1.2.3/../../PKG-INFO",
+    ],
+)
+def test_sdist_conflicting_root_or_alias_pkg_info_rejected(validator, tmp_path, rogue_name):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    rogue = b"Name: other-pkg\nVersion: 9.9.9\n"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for member_name, body in (
+            ("sample_package-1.2.3/PKG-INFO", metadata),
+            (rogue_name, rogue),
+        ):
+            member = tarfile.TarInfo(member_name)
+            member.size = len(body)
+            archive.addfile(member, io.BytesIO(body))
+    with pytest.raises(ValueError, match="PKG-INFO"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+@pytest.mark.parametrize(
+    "nested_name",
+    [
+        "sample_package-1.2.3/sample_package.egg-info/PKG-INFO",
+        "sample_package-1.2.3/src/sample_package.egg-info/PKG-INFO",
+    ],
+)
+def test_sdist_legitimate_nested_pkg_info_allowed(validator, tmp_path, nested_name):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    nested = b"Name: sample-package\nVersion: 1.2.3\n"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for member_name, body in (
+            ("sample_package-1.2.3/PKG-INFO", metadata),
+            (nested_name, nested),
+        ):
+            member = tarfile.TarInfo(member_name)
+            member.size = len(body)
+            archive.addfile(member, io.BytesIO(body))
+    assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"

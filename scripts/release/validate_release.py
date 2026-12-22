@@ -8,6 +8,7 @@ online edition retrieved 2026-10-20. See docs/sub_release/pypi.md for sources.
 
 import argparse
 from email.parser import BytesHeaderParser
+import posixpath
 import re
 import stat
 import sys
@@ -37,6 +38,23 @@ def _check_metadata(data: bytes, name: str, version: str, archive: Path) -> None
         raise ValueError(f"{archive.name} metadata does not match the release")
 
 
+def _is_regular_zip_member(info: zipfile.ZipInfo) -> bool:
+    """Require a regular file when Unix file-type bits are set; allow permission-only modes."""
+    if info.is_dir():
+        return False
+    file_type = stat.S_IFMT(info.external_attr >> 16)
+    return file_type in (0, stat.S_IFREG)
+
+
+def _is_root_pkg_info(member_name: str) -> bool:
+    """Match root or top-level PKG-INFO members, including parent-directory aliases."""
+    normalized = posixpath.normpath(member_name)
+    parts = PurePosixPath(normalized).parts
+    if not parts or parts[-1] != "PKG-INFO":
+        return False
+    return len(parts) <= 2 or ".." in parts or normalized.startswith("/")
+
+
 def _check_distributions(output: Path, name: str, version: str) -> None:
     """Inspect exactly the files that the publisher will receive, without extraction."""
     prefix = f"{name}-{version}"
@@ -58,22 +76,17 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
             members = [
                 info
                 for info in archive.infolist()
-                if info.filename.endswith(".dist-info/METADATA")
+                if posixpath.normpath(info.filename).endswith(".dist-info/METADATA")
             ]
             if (
                 len(members) != 1
                 or members[0].filename != f"{prefix}.dist-info/METADATA"
-                or members[0].is_dir()
-                or stat.S_ISLNK(members[0].external_attr >> 16)
+                or not _is_regular_zip_member(members[0])
             ):
                 raise ValueError(f"{wheel.name} needs one matching regular METADATA file")
             _check_metadata(archive.read(members[0]), name, version, wheel)
     with tarfile.open(source, "r:gz") as archive:
-        members = [
-            m
-            for m in archive
-            if len(PurePosixPath(m.name).parts) == 2 and m.name.endswith("/PKG-INFO")
-        ]
+        members = [m for m in archive if _is_root_pkg_info(m.name)]
         if (
             len(members) != 1
             or members[0].name != f"{prefix}/PKG-INFO"
