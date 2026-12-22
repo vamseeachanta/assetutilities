@@ -1,6 +1,10 @@
 """Tag checks use literal metadata and independent string concatenation."""
 
 import importlib.util
+import io
+import stat
+import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -18,6 +22,27 @@ def validator():
     return module
 
 
+def _write_project(project: Path, *, name: str = "sample-package", version: str = "1.2.3"):
+    (project / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\nversion = "{version}"\n',
+        encoding="utf-8",
+    )
+
+
+def _build_valid_distributions(output: Path, *, prefix: str = "sample_package-1.2.3"):
+    output.mkdir(exist_ok=True)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    wheel = output / f"{prefix}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(f"{prefix}.dist-info/METADATA", metadata)
+    sdist = output / f"{prefix}.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        member = tarfile.TarInfo(f"{prefix}/PKG-INFO")
+        member.size = len(metadata)
+        archive.addfile(member, io.BytesIO(metadata))
+    return wheel, sdist
+
+
 @pytest.mark.parametrize("version", ["1.2.3", "1.2.3rc1", "1.2.3.post1"])
 def test_exact_tag_and_version(validator, tmp_path, version):
     """For each literal version, expected tag is the literal 'v' plus version."""
@@ -30,6 +55,8 @@ def test_exact_tag_and_version(validator, tmp_path, version):
     [
         "[project]\ndynamic = ['version']\n",
         "[project]\nversion = ''\n",
+        "[project]\nversion = ' 1.2.3 '\n",
+        "[project]\nversion = '1.2.3/evil'\n",
         "[project]\nversion = 123\n",
         "[project]\nversion = '1.2.3'\ndynamic = ['version']\n",
         "[project]\nversion = [\n",
@@ -41,6 +68,12 @@ def test_invalid_or_dynamic_metadata_rejected(validator, tmp_path, metadata):
     (tmp_path / "pyproject.toml").write_text(metadata)
     with pytest.raises(ValueError):
         validator.validate(tmp_path, "v1.2.3", tmp_path / "dist")
+
+
+def test_whitespace_padded_version_rejected_even_when_tag_matches(validator, tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = " 1.2.3 "\n')
+    with pytest.raises(ValueError):
+        validator.validate(tmp_path, "v 1.2.3 ", tmp_path / "dist")
 
 
 def test_output_file_rejected(validator, tmp_path):
@@ -55,3 +88,69 @@ def test_output_file_rejected(validator, tmp_path):
 def test_missing_metadata_rejected(validator, tmp_path):
     with pytest.raises(ValueError):
         validator.validate(tmp_path, "v1.2.3", tmp_path / "dist")
+
+
+def test_symlink_output_rejected_for_live_and_dangling_links(validator, tmp_path):
+    _write_project(tmp_path)
+    target = tmp_path / "real-empty"
+    target.mkdir()
+    live_link = tmp_path / "dist-live"
+    live_link.symlink_to(target)
+    dangling_link = tmp_path / "dist-dangling"
+    dangling_link.symlink_to(tmp_path / "missing-target")
+
+    with pytest.raises(ValueError, match="symlink|symbolic"):
+        validator.validate(tmp_path, "v1.2.3", live_link)
+    with pytest.raises(ValueError, match="symlink|symbolic"):
+        validator.validate(tmp_path, "v1.2.3", dangling_link)
+
+    _build_valid_distributions(target)
+    with pytest.raises(ValueError, match="symlink|symbolic"):
+        validator.validate(tmp_path, "v1.2.3", live_link, built=True)
+
+
+@pytest.mark.parametrize("bad_name", ["../evil", "bad name", "-leading", "trailing-", "a/b"])
+def test_invalid_project_name_rejected_in_built_mode(validator, tmp_path, bad_name):
+    _write_project(tmp_path, name=bad_name)
+    output = tmp_path / "dist"
+    output.mkdir()
+    with pytest.raises(ValueError, match="project.name"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+def test_wheel_symlink_metadata_rejected(validator, tmp_path):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    with zipfile.ZipFile(wheel, "w") as archive:
+        info = zipfile.ZipInfo("sample_package-1.2.3.dist-info/METADATA")
+        info.create_system = 3  # Unix
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(info, b"Name: sample-package\nVersion: 1.2.3\n")
+    with pytest.raises(ValueError, match="METADATA"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+def test_valid_built_distributions_pass(validator, tmp_path):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _build_valid_distributions(output)
+    assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"
+
+
+def test_sdist_extra_root_pkg_info_rejected(validator, tmp_path):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    rogue = b"Name: other-pkg\nVersion: 9.9.9\n"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for member_name, body in (
+            ("sample_package-1.2.3/PKG-INFO", metadata),
+            ("other_pkg-9.9.9/PKG-INFO", rogue),
+        ):
+            member = tarfile.TarInfo(member_name)
+            member.size = len(body)
+            archive.addfile(member, io.BytesIO(body))
+    with pytest.raises(ValueError, match="PKG-INFO"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)

@@ -9,12 +9,16 @@ online edition retrieved 2026-10-20. See docs/sub_release/pypi.md for sources.
 import argparse
 from email.parser import BytesHeaderParser
 import re
+import stat
 import sys
 import tarfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import zipfile
 
 import tomllib
+
+# PEP 508 distribution name grammar.
+_VALID_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
 
 
 def _distribution_name(name: str) -> str:
@@ -52,14 +56,29 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
     for wheel in wheels:
         with zipfile.ZipFile(wheel) as archive:
             members = [
-                n for n in archive.namelist() if n.endswith(".dist-info/METADATA")
+                info
+                for info in archive.infolist()
+                if info.filename.endswith(".dist-info/METADATA")
             ]
-            if members != [f"{prefix}.dist-info/METADATA"]:
-                raise ValueError(f"{wheel.name} needs one matching METADATA file")
+            if (
+                len(members) != 1
+                or members[0].filename != f"{prefix}.dist-info/METADATA"
+                or members[0].is_dir()
+                or stat.S_ISLNK(members[0].external_attr >> 16)
+            ):
+                raise ValueError(f"{wheel.name} needs one matching regular METADATA file")
             _check_metadata(archive.read(members[0]), name, version, wheel)
     with tarfile.open(source, "r:gz") as archive:
-        members = [m for m in archive if m.name == f"{prefix}/PKG-INFO"]
-        if len(members) != 1 or not members[0].isfile():
+        members = [
+            m
+            for m in archive
+            if len(PurePosixPath(m.name).parts) == 2 and m.name.endswith("/PKG-INFO")
+        ]
+        if (
+            len(members) != 1
+            or members[0].name != f"{prefix}/PKG-INFO"
+            or not members[0].isfile()
+        ):
             raise ValueError(f"{source.name} needs one regular root PKG-INFO file")
         with archive.extractfile(members[0]) as stream:
             _check_metadata(stream.read(), name, version, source)
@@ -74,6 +93,9 @@ def validate(project: Path, tag: str, output: Path, *, built: bool = False) -> s
         if (
             not isinstance(version, str)
             or not version.strip()
+            or version != version.strip()
+            or re.search(r"[\s/\\]", version)
+            or ".." in version
             or "version" in metadata.get("dynamic", [])
         ):
             raise ValueError("a static, nonempty project.version is required")
@@ -81,10 +103,14 @@ def validate(project: Path, tag: str, output: Path, *, built: bool = False) -> s
         raise ValueError("cannot read a static project.version") from error
     if tag != f"v{version}":
         raise ValueError("release tag must equal v followed by project.version")
+    if output.is_symlink():
+        raise ValueError("output must not be a symbolic link")
     if built:
         name = metadata.get("name")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("a project.name is required for distribution checks")
+        if not isinstance(name, str) or not _VALID_NAME_RE.fullmatch(name):
+            raise ValueError("a valid project.name is required for distribution checks")
+        if not output.is_dir():
+            raise ValueError("output must be an existing directory for distribution checks")
         _check_distributions(output, _distribution_name(name), version)
     elif output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(
