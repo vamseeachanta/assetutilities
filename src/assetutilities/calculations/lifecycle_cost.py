@@ -8,8 +8,12 @@ from assetutilities.calculations import _checks
 
 
 def _check_rate(discount_rate: float) -> None:
-    """Refuse a rate at which the factor 1 + r is zero, negative or undefined."""
-    if not (math.isfinite(discount_rate) and discount_rate > -1.0):
+    """Refuse a rate at which the factor 1 + r is zero, negative or undefined.
+
+    A bool, None or string is refused by name first (#371).
+    """
+    _checks.require_finite("discount_rate", discount_rate)
+    if not discount_rate > -1.0:
         raise ValueError(
             f"discount_rate must be a finite number above -1; got {discount_rate}"
         )
@@ -124,8 +128,7 @@ def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) ->
     derived here as above; the module header names ISO 15663-2:2001
     (BS15663 Part 2), clause text not checked.
     """
-    if not math.isfinite(npv):
-        raise ValueError(f"npv must be a finite number; got {npv}")
+    _checks.require_finite("npv", npv)
     _check_rate(discount_rate)
     _checks.require_finite("life_years", life_years)
     if not life_years >= 1:
