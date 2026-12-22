@@ -656,3 +656,36 @@ def test_outside_configured_worktree_is_not_root(
     result = run_trial(tmp_path, record, (other,))
     assert result.returncode == 2 and not result.stdout
     assert "plugin" in result.stderr and str(other) not in result.stderr
+
+
+def test_bare_root_with_final_lf(tmp_path, plugin_repo, bare_plugin):
+    """Strip only Git's one terminator: a root named with a final LF stays exact."""
+    bare, env = bare_plugin
+    root = bare.rename(bare.with_name(bare.name + "\n"))
+    child = root / "sub"
+    child.mkdir()
+    # The old name now links to the child, so stripping both LFs finds `sub`.
+    bare.symlink_to(child, target_is_directory=True)
+    raw = subprocess.check_output(
+        ["git", "-C", str(child), "rev-parse", "--absolute-git-dir"], env=env
+    )
+    assert raw == os.fsencode(root.resolve()) + b"\n"
+    assert Path(os.fsdecode(raw.rstrip(b"\n"))).samefile(child)
+    record = observed_record(tmp_path, plugin_repo)
+    bad = run_trial(tmp_path, record, (child,))
+    assert bad.returncode == 2 and not bad.stdout
+    good = run_trial(tmp_path, record, (root,))
+    assert good.returncode == 0, good.stderr
+
+
+def test_worktree_root_with_final_lf(tmp_path, plugin_repo):
+    """A non-bare root whose name ends in LF is still accepted."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    repo = tmp_path / "clone\n"
+    subprocess.run(
+        ["git", "clone", "--quiet", str(plugin_repo[0]), str(repo)],
+        env=env,
+        check=True,
+    )
+    result = run_trial(tmp_path, observed_record(tmp_path, plugin_repo), (repo,))
+    assert result.returncode == 0, result.stderr

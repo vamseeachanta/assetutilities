@@ -118,7 +118,9 @@ def verify_plugin(plugin, repo):
     if is_bare:
         # Every directory inside a bare repository reports an empty prefix,
         # so only identity with the Git directory itself proves the root.
-        git_dir = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+        raw = git("rev-parse", "--absolute-git-dir")
+        # Git ends the path with exactly one LF; a final LF in the name stays.
+        git_dir = Path(os.fsdecode(raw.removesuffix(b"\n")))
         require(git_dir.samefile(repo), "supply the plugin repository root")
     else:
         # An empty prefix is also reported outside a configured core.worktree,
@@ -128,7 +130,7 @@ def verify_plugin(plugin, repo):
             and git("rev-parse", "--is-inside-work-tree").strip() == b"true",
             "supply the plugin repository root",
         )
-        top = Path(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n")))
+        top = Path(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
         require(top.samefile(repo), "supply the plugin repository root")
     # Reject branches or tags named like a 40-hex commit ID and annotated tag OIDs.
     require(
