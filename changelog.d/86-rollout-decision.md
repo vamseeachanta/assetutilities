@@ -1,0 +1,1 @@
+- Record the no-go recommendation for the ambiguous Compound Engineering marketplace version, with reproducible manifest checks and repository boundaries (#86).
