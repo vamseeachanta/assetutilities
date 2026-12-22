@@ -1,0 +1,1 @@
+- The trial evidence validator now requires `--plugin-repo` for passing observations and checks the recorded plugin version against its committed manifest offline (#81).

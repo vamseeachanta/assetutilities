@@ -27,7 +27,8 @@ the two pinned marketplace and plugin manifest comparisons.</td></tr></tbody>
 complete epic checklist and preserves pending observations separately from failures.</li>
 <li><strong>Evidence integrity:</strong> observed results require readable local
 artifacts with matching SHA-256 digests. Passing results require a pinned plugin
-revision. The local configuration ignore rule is tested without installation.</li>
+revision and a matching plugin manifest from that commit. The local
+configuration ignore rule is tested without installation.</li>
 <li><strong>Trial preparation:</strong> this assessment, the worked example,
 <a href="../plans/compound-engineering-trial.html">implementation plan</a>, and
 <a href="../solutions/compound-engineering-evidence.html">reusable solution note</a>
@@ -105,7 +106,20 @@ use lowercase hexadecimal. Repeated paths within a criterion, duplicate JSON
 keys, unsupported formats, missing criteria, and unknown fields are rejected.
 An observation with PASS or FAIL requires evidence; PASS also requires a pinned
 plugin revision. Any FAIL governs the disposition; otherwise any pending criterion
-defers readiness. The validator only reads the selected record and local artifacts.</p>
+defers readiness.</p>
+<h3>Check the recorded plugin version</h3>
+<p>For any record with a passing criterion, supply an existing local copy of
+the upstream plugin repository. Use the exact version string from the
+plugin manifest. The marketplace has a separate version.</p>
+<pre><code>uv run --no-project python scripts/evaluation/compound_trial.py \
+  trial.json --root evidence --plugin-repo "$PLUGIN_REPO"</code></pre>
+<p>The validator asks Git for
+<code>plugins/compound-engineering/.claude-plugin/plugin.json</code> at
+the recorded commit. It checks the plugin name and version. An unavailable
+commit, missing manifest or mismatch makes the record invalid. Local edits
+do not change the result. The check runs offline and does not check out,
+install or execute the plugin. Records without passing observations still
+work without a source repository.</p>
 <h2>Procedure for the live trial</h2>
 <ol>
 <li>Resolve and record the intended plugin revision and manifest version.
@@ -149,8 +163,8 @@ version. This preparation adds no root glossary or strategy file.</p>
 <h2>Limitations and next checkpoint</h2>
 <p>Hashes establish agreement with recorded bytes, not the truth, completeness,
 authorship, or quality of an observation. The script does not query installation
-state, execute assistants, inspect remote checks, verify a plugin revision against
-upstream, or enforce repository policy. The sample record is a pending record,
+state, execute assistants, inspect remote checks, authenticate the local
+repository against upstream, or enforce repository policy. The sample record is a pending record,
 and the tests' passing records are synthetic. No engineering input data or
 licensed-source values are introduced. The next checkpoint is a permitted
 version-pinned installation and live trial, followed by independent review.</p>
