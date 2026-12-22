@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 
@@ -32,7 +33,10 @@ def check(primary, trial):
         if Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root:
             raise ValueError("run from the worktree root")
     common = ("rev-parse", "--path-format=absolute", "--git-common-dir")
-    if git(primary, *common) != git(trial, *common):
+    common_dir = Path(git(primary, *common)).resolve()
+    if Path(git(primary, "rev-parse", "--absolute-git-dir")).resolve() != common_dir:
+        raise ValueError("supply the primary checkout as the first argument")
+    if Path(git(trial, *common)).resolve() != common_dir:
         raise ValueError("trial must be linked to the primary repository")
     if git(trial, "symbolic-ref", "--quiet", "HEAD") != BRANCH:
         raise ValueError("expected the trial/compound-engineering branch")
@@ -41,6 +45,15 @@ def check(primary, trial):
         raise ValueError("trial must start at the main commit")
     if git(trial, "ls-files", "--", LOCAL):
         raise ValueError("local configuration is tracked")
+    # Git status hides ignored links. Writing through one during setup
+    # could change the primary checkout even when the trial looks clean.
+    try:
+        settings = (trial / LOCAL).lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(settings.st_mode) or settings.st_nlink != 1:
+            raise ValueError("local configuration must be a separate regular file")
     ignored = git(trial, "check-ignore", "--no-index", "--", LOCAL, *ARTIFACTS)
     if ignored != LOCAL:
         raise ValueError("ignore local configuration and keep trial documents visible")

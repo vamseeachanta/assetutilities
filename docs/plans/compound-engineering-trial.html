@@ -44,8 +44,11 @@ git worktree add -b trial/compound-engineering ../assetutilities-ce-trial refs/h
 cd ../assetutilities-ce-trial
 uv run --no-project python scripts/evaluation/check_trial_worktree.py "$primary"</code></pre>
 <p>Stop if a command fails. An existing trial may contain uncommitted work.
-The read-only check prints the starting commit and verifies the linked checkout,
-branch, clean status and ignore rules. Run it before the trial creates files.
+The read-only check verifies the primary checkout, linked checkout, branch,
+clean status and ignore rules before printing the starting commit. If local
+configuration is already present, it must be a regular file with no other
+links. A link could let setup overwrite settings in another checkout.
+Run the check before the trial creates files.
 The offline examples need no local credentials or copied environment files.</p>
 <p>Use option A. Keep reviewed public plans in <code>docs/plans/</code>,
 solutions in <code>docs/solutions/</code> and the glossary in
