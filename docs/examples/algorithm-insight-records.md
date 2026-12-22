@@ -37,6 +37,24 @@ The brief links to the insight by ID and always returns `no_decision`. The
 timestamp is fixed fixture data. No person has reviewed the result. The two
 values establish neither cause nor confidence in an engineering action.
 
+## Review the evidence offline
+
+The example can also render an HTML section. It recomputes the comparison
+from the accepted facts and refuses any change to the insight or review.
+The section links to the exact JSON record embedded in the page.
+
+```python
+from examples.algorithm_runs.insight_record_example import compare, fixtures, render_comparison
+
+rows, accepted = fixtures()
+section = render_comparison(compare(*rows, accepted), accepted)
+```
+
+The rolling report checks the algorithm and the final revision against
+the publication ledger when those fields are present. A reproducible
+failure may include only diagnostics and run health in optional sections.
+Unknown statuses cannot appear among successful runs.
+
 ## Publication boundary
 
 The example creates its own synthetic acceptance mapping. A matching digest

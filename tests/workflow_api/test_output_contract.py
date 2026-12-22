@@ -437,3 +437,55 @@ def test_output_violating_declared_native_schema_rejected():
     # undeclared extra field (fail-closed)
     with pytest.raises(output_contract.OutputContractError):
         output_contract.assert_payload_conforms(schema, {"depth_m": 1.0, "name": "A-1", "rogue": 9})
+
+
+@pytest.mark.parametrize("flag", ["false", 1, False, None])
+def test_publication_requires_an_explicit_acceptance(flag):
+    ledger = [{"run_id": "r-1", "published": flag}]
+    assert report.eligible_run_ids(ledger) == set()
+    ledger[0]["state"] = "published"
+    assert report.eligible_run_ids(ledger) == set()
+    assert report.eligible_run_ids([{"run_id": "r-1", "state": "published"}]) == {"r-1"}
+    assert not report.eligible_run_ids([dict(_ledger("r-1")[0], state="rejected")])
+
+
+@pytest.mark.parametrize("change", ["algorithm", "run_algorithm", "revision", "newline", "duplicate"])
+def test_pinned_run_must_match_the_accepted_publication(change):
+    entry = dict(_ledger("r-1")[0], algorithm_id="alpha", hf_revision=_EXACT_REV)
+    ledger = [entry]
+    run = _run()
+    if change == "algorithm":
+        entry["algorithm_id"] = "beta"
+    elif change == "run_algorithm":
+        run["algorithm_id"] = "beta"
+    elif change == "revision":
+        run["hf_revision"] = "b" * 40
+    elif change == "newline":
+        run["hf_revision"] = entry["hf_revision"] = _EXACT_REV + "\n"
+    else:
+        ledger.append(dict(entry, hf_revision="b" * 40))
+    with pytest.raises(output_contract.OutputContractError):
+        report.render_report(algorithm="alpha", runs=[run], ledger=iter(ledger), pinned=True)
+
+
+def test_rejected_attempt_does_not_hide_a_corrected_publication():
+    ledger = [
+        {"run_id": "r-1", "published": False, "revision": "c" * 40},
+        dict(_ledger("r-1")[0], algorithm_id="alpha", hf_revision=_EXACT_REV),
+    ]
+    run = _run(status="reproducible_failure", optional={"diagnostics": "retry limit"})
+    html = report.render_report(algorithm="alpha", runs=[run], ledger=iter(ledger), pinned=True)
+    assert "retry limit" in html and "succeeded-run" not in html
+
+
+@pytest.mark.parametrize("status", [None, "failed", "running", "unknown"])
+def test_unknown_status_cannot_render_as_success(status):
+    with pytest.raises(output_contract.OutputContractError):
+        report.render_report(algorithm="alpha", runs=[_run(status=status)], ledger=_ledger("r-1"))
+
+
+@pytest.mark.parametrize("surface", ["insights", "metric_observations", "decision_briefs", "other"])
+def test_failure_cannot_supply_claims_through_optional_sections(surface):
+    run = _run(status="reproducible_failure", optional={surface: "unsupported claim"})
+    with pytest.raises(output_contract.OutputContractError):
+        report.render_report(algorithm="alpha", runs=[run], ledger=_ledger("r-1"), pinned=True)
