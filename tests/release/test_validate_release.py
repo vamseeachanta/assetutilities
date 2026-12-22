@@ -407,13 +407,17 @@ def test_sdist_link_or_parent_alias_cannot_overwrite_pkg_info(
         validator.validate(tmp_path, "v1.2.3", output, built=True)
 
 
-def test_sdist_with_directories_and_ordinary_files_passes(validator, tmp_path):
-    _write_project(tmp_path)
-    output = tmp_path / "dist"
-    _, sdist = _build_valid_distributions(output)
+def _write_sdist_with_root(sdist, root_type):
+    """Rewrite sdist; root_type is "dir", "implicit" (no root entry) or "file"."""
     metadata = b"Name: sample-package\nVersion: 1.2.3\n"
     with tarfile.open(sdist, "w:gz") as archive:
-        for name in ("sample_package-1.2.3", "sample_package-1.2.3/src"):
+        if root_type == "file":
+            # r5 #1: a new TarInfo defaults to an empty regular file.
+            archive.addfile(tarfile.TarInfo("sample_package-1.2.3"))
+        names = ("sample_package-1.2.3/src",)
+        if root_type == "dir":
+            names = ("sample_package-1.2.3",) + names
+        for name in names:
             directory = tarfile.TarInfo(name)
             directory.type = tarfile.DIRTYPE
             archive.addfile(directory)
@@ -424,4 +428,25 @@ def test_sdist_with_directories_and_ordinary_files_passes(validator, tmp_path):
             member = tarfile.TarInfo(name)
             member.size = len(metadata)
             archive.addfile(member, io.BytesIO(metadata))
+
+
+@pytest.mark.parametrize("root_type", ["dir", "implicit"])
+def test_sdist_with_directories_and_ordinary_files_passes(validator, tmp_path, root_type):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    _write_sdist_with_root(sdist, root_type)
     assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"
+    # The accepted archive also unpacks to the verified root PKG-INFO.
+    with tarfile.open(sdist) as archive:
+        archive.extractall(tmp_path / "unpacked", filter="data")
+    assert (tmp_path / "unpacked" / "sample_package-1.2.3" / "PKG-INFO").is_file()
+
+
+def test_sdist_root_that_is_a_regular_file_fails(validator, tmp_path):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    _write_sdist_with_root(sdist, "file")
+    with pytest.raises(ValueError, match="root"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)

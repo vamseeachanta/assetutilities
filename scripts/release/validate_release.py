@@ -96,7 +96,8 @@ def _name_key(member_name: str) -> str:
 def _root_pkg_info(archive: tarfile.TarFile, prefix: str, source: Path) -> tarfile.TarInfo:
     """Return the one root PKG-INFO after checking every sdist member.
 
-    Every member must be a regular file or a directory under prefix/, with plain
+    The root prefix entry, if present, must be a directory (PyPA sdist format), and
+    every other member must be a regular file or a directory under prefix/, with plain
     slash-separated segments. With no links, no parent or empty segments and no
     backslash, colon or trailing dot/space, no other member can reach the
     canonical path on extraction; only a case variant could, so names are also
@@ -109,12 +110,13 @@ def _root_pkg_info(archive: tarfile.TarFile, prefix: str, source: Path) -> tarfi
         if (
             not (member.isfile() or member.isdir())
             or parts[0] != prefix
+            or (len(parts) == 1 and not member.isdir())
             or _SDIST_UNSAFE_CHARS.search(member.name)
             or any(part in ("", ".", "..") or part != part.rstrip(" .") for part in parts)
         ):
             raise ValueError(
                 f"{source.name} member {member.name!r} could alias PKG-INFO: "
-                f"only plain files and directories under {prefix}/ are allowed"
+                f"only plain files and directories under a {prefix}/ root directory are allowed"
             )
         if _name_key(member.name) == _name_key(canonical):
             found.append(member)
