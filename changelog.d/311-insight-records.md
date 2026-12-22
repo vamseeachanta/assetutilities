@@ -1,0 +1,1 @@
+- Add an offline comparison of synthetic workflow runs with evidence links, explicit incompatibilities and a pending human decision (#311).
