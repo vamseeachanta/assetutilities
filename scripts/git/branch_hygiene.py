@@ -89,6 +89,15 @@ def classify(refs, merged, current, base, month=None, remotes=(), checked_out=()
     return rows
 
 
+def _resolve_symref(ref, symbolic_targets):
+    """Follow symbolic refs without looping on cycles."""
+    seen = set()
+    while ref in symbolic_targets and ref not in seen:
+        seen.add(ref)
+        ref = symbolic_targets[ref]
+    return ref
+
+
 def inspect(repo, base, month=None):
     """Inspect local state against a pinned base commit; never contact a remote."""
     if not base or base.startswith("-"):
@@ -116,19 +125,35 @@ def inspect(repo, base, month=None):
                   "%(if)%(worktreepath)%(then)active%(end)",
                   "refs/heads/", "refs/remotes/")
     refs = []
-    protected_refs = set()
+    symbolic_targets = {}
+    upstreams = {}
+    active_refs = set()
+    remote_heads = []
     for line in listing.splitlines():
         ref, symbolic, upstream, active = line.split("\t")
-        # A cached remote HEAD can name a default other than main or master.
-        # Preserve its exact target without protecting other remotes' peers.
-        if symbolic and ref.startswith("refs/remotes/") and ref.endswith("/HEAD"):
-            protected_refs.add(symbolic)
-        if active:
-            protected_refs.add(ref)
-            if upstream:
-                protected_refs.add(upstream)
-        if not symbolic:
+        if symbolic:
+            symbolic_targets[ref] = symbolic
+            if ref.startswith("refs/remotes/") and ref.endswith("/HEAD"):
+                remote_heads.append(ref)
+        else:
             refs.append(ref)
+        if upstream:
+            upstreams[ref] = upstream
+        if active:
+            active_refs.add(ref)
+    protected_refs = set()
+    # A cached remote HEAD can name a default other than main or master.
+    # Preserve its exact target without protecting other remotes' peers.
+    for ref in remote_heads:
+        protected_refs.add(_resolve_symref(ref, symbolic_targets))
+    # Follow each occupied branch's upstream chain (e.g. working -> local
+    # integration -> origin/integration) without protecting idle branches.
+    for ref in active_refs:
+        cursor = _resolve_symref(ref, symbolic_targets)
+        while cursor and cursor not in protected_refs:
+            protected_refs.add(cursor)
+            next_ref = upstreams.get(cursor)
+            cursor = _resolve_symref(next_ref, symbolic_targets) if next_ref else None
     merged = git(repo, "for-each-ref", "--merged", base_commit,
                  "--format=%(refname)", "refs/heads/", "refs/remotes/").splitlines()
     return {

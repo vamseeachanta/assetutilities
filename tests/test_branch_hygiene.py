@@ -540,6 +540,82 @@ def test_local_upstream_of_an_active_branch_is_protected(git_repository):
     }
 
 
+def test_symbolic_remote_head_base_protects_target_branch_across_namespaces(
+    git_repository, capsys
+):
+    repo, run_git = git_repository
+    configure_remotes(repo, "origin", "mirror")
+    commit = run_git("rev-parse", "HEAD")
+    create_refs(
+        run_git,
+        commit,
+        "refs/heads/release/trunk",
+        "refs/remotes/origin/release/trunk",
+        "refs/remotes/mirror/release/trunk",
+        "refs/heads/topic/done",
+    )
+    run_git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release/trunk")
+
+    report = module.inspect(repo, "origin/HEAD")
+
+    assert report["base"] == "origin/HEAD"
+    assert report["base_commit"] == commit
+    assert {row["ref"]: row["status"] for row in report["branches"]} == {
+        "refs/heads/main": "protected",
+        "refs/heads/release/trunk": "protected",
+        "refs/remotes/origin/release/trunk": "protected",
+        "refs/remotes/mirror/release/trunk": "protected",
+        "refs/heads/topic/done": "merged_review",
+    }
+    assert module.main(["--repo", str(repo), "--base", "origin/HEAD", "--fail-on-findings"]) == 1
+    assert json.loads(capsys.readouterr().out) == report
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_active_branch_protects_transitive_upstream_chain(
+    git_repository, tmp_path, linked
+):
+    repo, run_git = git_repository
+    configure_remotes(repo, "origin", "mirror")
+    commit = run_git("rev-parse", "HEAD")
+    upstream = "refs/remotes/origin/release/integration"
+    unrelated = "refs/remotes/mirror/release/integration"
+    create_refs(run_git, commit, upstream, unrelated)
+    run_git("branch", "--track", "integration", "origin/release/integration")
+    run_git("branch", "--track", "working", "integration")
+    if linked:
+        run_git("worktree", "add", str(tmp_path / "linked checkout"), "working")
+    else:
+        run_git("switch", "working")
+
+    rows = module.inspect(repo, "main")["branches"]
+
+    assert {row["ref"]: row["status"] for row in rows} == {
+        "refs/heads/main": "protected",
+        "refs/heads/integration": "protected",
+        "refs/heads/working": "protected" if linked else "current",
+        upstream: "protected",
+        unrelated: "merged_review",
+    }
+
+
+def test_active_upstream_cycle_terminates_cleanly(git_repository):
+    repo, run_git = git_repository
+    commit = run_git("rev-parse", "HEAD")
+    create_refs(run_git, commit, "refs/heads/alpha", "refs/heads/beta")
+    run_git("branch", "--set-upstream-to=beta", "alpha")
+    run_git("branch", "--set-upstream-to=alpha", "beta")
+    run_git("switch", "alpha")
+
+    rows = module.inspect(repo, "main")["branches"]
+
+    assert {row["ref"]: row["status"] for row in rows} == {
+        "refs/heads/main": "protected",
+        "refs/heads/alpha": "current",
+        "refs/heads/beta": "protected",
+    }
+
+
 def test_batch_preserves_order_and_checks_all_repositories(
     git_repository, tmp_path, capsys
 ):
