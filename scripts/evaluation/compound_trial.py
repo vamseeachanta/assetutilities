@@ -121,10 +121,15 @@ def verify_plugin(plugin, repo):
         git_dir = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir").rstrip(b"\n")))
         require(git_dir.samefile(repo), "supply the plugin repository root")
     else:
+        # An empty prefix is also reported outside a configured core.worktree,
+        # so require that the work tree's top level is this exact directory.
         require(
-            not inside_git_dir and not git("rev-parse", "--show-prefix").strip(),
+            not inside_git_dir
+            and git("rev-parse", "--is-inside-work-tree").strip() == b"true",
             "supply the plugin repository root",
         )
+        top = Path(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n")))
+        require(top.samefile(repo), "supply the plugin repository root")
     # Reject branches or tags named like a 40-hex commit ID and annotated tag OIDs.
     require(
         git("cat-file", "-t", revision).strip() == b"commit"

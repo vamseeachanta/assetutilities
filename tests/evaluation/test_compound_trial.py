@@ -607,3 +607,52 @@ def test_bare_child_is_not_plugin_root(tmp_path, plugin_repo, bare_plugin):
     result = run_trial(tmp_path, record, (child,))
     assert result.returncode == 2 and not result.stdout
     assert "plugin" in result.stderr and str(child) not in result.stderr
+
+
+@pytest.fixture
+def configured_worktree(tmp_path, plugin_repo):
+    """A private clone whose core.worktree points at a separate directory."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    repo = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", "--quiet", str(plugin_repo[0]), str(repo)],
+        env=env,
+        check=True,
+    )
+    actual, other = repo / "actual", repo / "other"
+    actual.mkdir()
+    other.mkdir()
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "--local",
+         "core.worktree", str(actual.resolve())],
+        env=env,
+        check=True,
+    )
+    return actual, other, env
+
+
+def test_configured_worktree_root_is_accepted(
+    tmp_path, plugin_repo, configured_worktree
+):
+    """Positive control: the configured work tree itself is the root."""
+    actual, _, _ = configured_worktree
+    result = run_trial(tmp_path, observed_record(tmp_path, plugin_repo), (actual,))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["ready_for_maintainer_review"] is True
+
+
+def test_outside_configured_worktree_is_not_root(
+    tmp_path, plugin_repo, configured_worktree
+):
+    """A sibling of core.worktree reports an empty prefix but is not the root."""
+    actual, other, env = configured_worktree
+    record = observed_record(tmp_path, plugin_repo)
+    flags = subprocess.check_output(
+        ["git", "-C", str(other), "rev-parse", "--is-inside-git-dir",
+         "--is-bare-repository", "--is-inside-work-tree", "--show-prefix"],
+        env=env,
+    )
+    assert flags.splitlines() == [b"false", b"false", b"false", b""]
+    result = run_trial(tmp_path, record, (other,))
+    assert result.returncode == 2 and not result.stdout
+    assert "plugin" in result.stderr and str(other) not in result.stderr
