@@ -101,6 +101,14 @@ CONTRACT_ROUTES = {
     "scripts/reporting/generate_devtools_report.py": "tests/modules/devtools",
     "docs/reports/modules/adevtools/index.html": "tests/modules/devtools",
     "docs/reports/modules/adevtools/changes.json": "tests/modules/devtools",
+    ".gitignore": "tests/evaluation",
+    ".claude/settings.json": "tests/evaluation",
+    ".claude/.gitignore": "tests/evaluation",
+    "docs/.gitignore": "tests/evaluation",
+    "docs/plans/.gitignore": "tests/evaluation",
+    "docs/solutions/.gitignore": "tests/evaluation",
+    "examples/.gitignore": "tests/evaluation",
+    "examples/compound-engineering/.gitignore": "tests/evaluation",
 }
 
 # Additive routes for suites outside tests/modules/<module>.
@@ -112,6 +120,8 @@ CONTRACT_PREFIX_ROUTES = {
     "scripts/reports/": "tests/reports",
     "scripts/reports/calculations_": "tests/modules/calculations",
     "scripts/reports/build_calculations_report.py": "tests/modules/calculations",
+    ".compound-engineering/": "tests/evaluation",
+    ".claude/plugins/": "tests/evaluation",
 }
 
 # Source whose tests are not (only) in tests/modules/<module>. A key ending in
@@ -150,7 +160,7 @@ _MODULE_TEST_RE = re.compile(r"^tests/modules/([^/]+)/")
 # a test never silently maps to ``skip``:
 #   * a top-level test file (tests/test_*.py) runs itself (``_root`` shard);
 #   * a file under another top-level suite dir (tests/<dir>/...) runs that dir.
-_ROOT_TEST_FILE_RE = re.compile(r"^tests/(test_[^/]+\.py|[^/]+_test\.py)$")
+_ROOT_TEST_FILE_RE = re.compile(r"^tests/(test_[^/]*\.py|[^/]*_test\.py)$")
 _TEST_SUITE_DIR_RE = re.compile(r"^tests/([^/]+)/")
 
 

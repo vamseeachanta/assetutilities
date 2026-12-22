@@ -123,20 +123,23 @@ def test_every_root_test_file_is_selected(path):
 
 
 def test_full_scope_and_matrix_include_suffix_root_test_files(tmp_path):
-    """Core full-tree selection must include tests/*_test.py alongside test_*.py."""
+    """Core full-tree selection must match pytest discovery for root test files."""
     (tmp_path / "tests/unit").mkdir(parents=True)
     (tmp_path / "tests/unit/test_core.py").write_text("# fixture\n", encoding="utf-8")
-    (tmp_path / "tests/test_alpha.py").write_text("# fixture\n", encoding="utf-8")
-    (tmp_path / "tests/beta_test.py").write_text("# fixture\n", encoding="utf-8")
+    root_names = ("_test.py", "beta_test.py", "test_.py", "test_alpha.py")
+    for name in root_names:
+        (tmp_path / "tests" / name).write_text("# fixture\n", encoding="utf-8")
 
-    scoped = select(["tests/beta_test.py"], tmp_path)
-    assert scoped["scope"] == "modules"
-    assert "tests/beta_test.py" in scoped["xdist"]
+    for name in ("_test.py", "beta_test.py", "test_.py"):
+        rel = f"tests/{name}"
+        scoped = select([rel], tmp_path)
+        assert scoped["scope"] == "modules"
+        assert rel in scoped["xdist"]
 
     full = select(["pyproject.toml"], tmp_path)
     assert full["scope"] == "full"
-    assert "tests/test_alpha.py" in full["xdist"]
-    assert "tests/beta_test.py" in full["xdist"]
+    for name in root_names:
+        assert f"tests/{name}" in full["xdist"]
 
     matrix = to_matrix(["pyproject.toml"], tmp_path)
     assert matrix["scope"] == "full"
@@ -144,10 +147,42 @@ def test_full_scope_and_matrix_include_suffix_root_test_files(tmp_path):
     assert root_shards == [
         {
             "name": "_root",
-            "targets": "tests/beta_test.py tests/test_alpha.py",
+            "targets": "tests/_test.py tests/beta_test.py tests/test_.py tests/test_alpha.py",
             "mode": "xdist",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ".claude/settings.json",
+        ".gitignore",
+        ".claude/.gitignore",
+        "docs/.gitignore",
+        "docs/plans/.gitignore",
+        "docs/solutions/.gitignore",
+        "examples/.gitignore",
+        "examples/compound-engineering/.gitignore",
+        ".compound-engineering/config.local.yaml",
+        ".compound-engineering/.gitignore",
+        ".claude/plugins/compound-engineering/plugin.json",
+        ".claude/plugins/.gitignore",
+    ],
+)
+def test_trial_setup_guardrail_paths_select_evaluation_suite(changed):
+    """Changes to setup config, ignored paths, or nested ignores must run guardrails."""
+    result = select([changed], REPO_ROOT)
+    assert result["scope"] == "modules"
+    assert "tests/evaluation" in result["xdist"]
+
+    matrix = to_matrix([changed], REPO_ROOT)
+    assert matrix["scope"] == "modules"
+    assert {
+        "name": "evaluation",
+        "targets": "tests/evaluation",
+        "mode": "xdist",
+    } in matrix["include"]
 
 
 def test_unrouted_test_suite_dir_selects_that_dir():

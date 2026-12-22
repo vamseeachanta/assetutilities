@@ -339,19 +339,22 @@ def test_audit_takes_no_paths(tree):
 
 
 def test_suffix_root_test_is_explained_in_individual_and_full_scopes(diagnostic, tree):
-    (tree / "tests/suffix_test.py").write_text(
-        "# fixture\n", encoding="utf-8", newline="\n"
-    )
-    single = diagnostic["explain"](["tests/suffix_test.py"], tree)
-    assert single["paths"] == [
-        {
-            "path": "tests/suffix_test.py",
-            "reason": "root-test",
-            "selection": selection("modules", ALWAYS + ["tests/suffix_test.py"]),
-        }
-    ]
+    for name in ("suffix_test.py", "_test.py", "test_.py"):
+        (tree / "tests" / name).write_text(
+            "# fixture\n", encoding="utf-8", newline="\n"
+        )
+        rel = f"tests/{name}"
+        single = diagnostic["explain"]([rel], tree)
+        assert single["paths"] == [
+            {
+                "path": rel,
+                "reason": "root-test",
+                "selection": selection("modules", ALWAYS + [rel]),
+            }
+        ]
     full = diagnostic["explain"](["pyproject.toml"], tree)
-    assert "tests/suffix_test.py" in full["selection"]["xdist"]
+    for name in ("suffix_test.py", "_test.py", "test_.py"):
+        assert f"tests/{name}" in full["selection"]["xdist"]
 
 
 def test_routed_top_level_source_reports_missing_test_home(diagnostic, tmp_path):
