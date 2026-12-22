@@ -1,0 +1,1 @@
+- Rolling reports check accepted publications and keep failed runs out of insights and decisions. The offline comparison example renders the facts, derived change and pending review with the full evidence record (#311).

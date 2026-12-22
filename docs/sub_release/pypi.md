@@ -65,7 +65,11 @@ wheel with metadata version 2.4.
 Run the wheel guard from the Git checkout used to build the package. It
 compares every wheel with the checkout's tracked runtime configurations,
 workflow registry and example files, including the data that example inputs
-reference. Missing files and stale contents fail the check.
+reference. It also checks the same inputs in every source archive in
+the output directory. The source manifest can pick up local output files
+that the wheel builder filters out. Missing, changed, duplicate or extra
+files in these resource trees stop the release before upload. Build again
+from a clean checkout into a fresh directory if that happens.
 No application dependencies are installed by the build helper.
 
 The build follows [uv: Building and publishing a package](https://docs.astral.sh/uv/guides/package/),

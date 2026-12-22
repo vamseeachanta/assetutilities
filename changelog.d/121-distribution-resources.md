@@ -1,0 +1,1 @@
+- Check workflow inputs and runtime configurations in release source archives as well as wheels. Reject duplicate resources and unexpected local files before upload (#121).

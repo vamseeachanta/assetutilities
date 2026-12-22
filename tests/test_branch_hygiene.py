@@ -94,9 +94,9 @@ def test_inspection_only_uses_read_commands(monkeypatch):
         if "--merged" in args:
             return "refs/heads/main\nrefs/heads/topic/done"
         return (
-            "refs/heads/main\t\t\nrefs/heads/topic/done\t\t\n"
-            "refs/heads/topic/open\t\tactive\n"
-            "refs/remotes/origin/HEAD\trefs/remotes/origin/main\t"
+            "refs/heads/main\t\t\t\nrefs/heads/topic/done\t\t\t\n"
+            "refs/heads/topic/open\t\t\tactive\n"
+            "refs/remotes/origin/HEAD\trefs/remotes/origin/main\t\t"
         )
 
     monkeypatch.setattr(module, "git", fake_git)
@@ -468,4 +468,44 @@ def test_active_linked_branch_is_not_stale(git_repository, tmp_path, capsys):
         "refs/heads/main": "protected",
         "refs/heads/desk/active": "current",
         "refs/heads/topic/idle": "merged_review",
+    }
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_occupied_branch_protects_only_its_configured_upstream(
+    git_repository, tmp_path, linked, capsys
+):
+    repo, run_git = git_repository
+    configure_remotes(repo, "origin", "mirror")
+    upstream = "refs/remotes/origin/topic/shared"
+    other = "refs/remotes/mirror/topic/shared"
+    create_refs(run_git, run_git("rev-parse", "HEAD"), upstream)
+    run_git("branch", "--track", "desk/local", "origin/topic/shared")
+    if linked:
+        run_git("worktree", "add", str(tmp_path / "other checkout"), "desk/local")
+    else:
+        run_git("switch", "desk/local")
+    before = run_git("worktree", "list", "--porcelain")
+    assert module.main(["--repo", str(repo), "--base", "main", "--fail-on-findings"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert {row["ref"]: row["status"] for row in result["branches"]} == {
+        "refs/heads/main": "protected",
+        "refs/heads/desk/local": "protected" if linked else "current",
+        upstream: "protected",
+    }
+    create_refs(run_git, run_git("rev-parse", "HEAD"), other)
+    report = module.inspect(repo, "main")
+    assert {row["ref"] for row in report["branches"] if row["status"] == "merged_review"} == {other}
+    assert run_git("worktree", "list", "--porcelain") == before
+
+
+def test_idle_branch_does_not_protect_a_merged_upstream(git_repository):
+    repo, run_git = git_repository
+    configure_remotes(repo, "origin")
+    upstream = "refs/remotes/origin/finished"
+    create_refs(run_git, run_git("rev-parse", "HEAD"), upstream)
+    run_git("branch", "--track", "local", "origin/finished")
+    report = module.inspect(repo, "main")
+    assert {row["ref"] for row in report["branches"] if row["status"] == "merged_review"} == {
+        "refs/heads/local", upstream
     }

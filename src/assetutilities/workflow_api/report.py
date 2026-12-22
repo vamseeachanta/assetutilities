@@ -29,7 +29,7 @@ from typing import Any
 import html
 import re
 
-from assetutilities.workflow_api.output_contract import OutputContractError
+from assetutilities.workflow_api.output_contract import OutputContractError, assert_surface_allowed
 
 # A run's terminal statuses this report distinguishes.
 _SUCCEEDED = "succeeded"
@@ -49,26 +49,32 @@ def is_exact_revision(revision: Any) -> bool:
     A moving ref -- ``main``, ``HEAD``, ``refs/heads/*``, a tag like ``v1.0.0``, or a
     truncated sha -- is NOT exact and returns ``False``.
     """
-    return isinstance(revision, str) and bool(_EXACT_REVISION_RE.match(revision))
+    return isinstance(revision, str) and bool(_EXACT_REVISION_RE.fullmatch(revision))
 
 
-def eligible_run_ids(ledger: Iterable[dict[str, Any]] | None) -> set:
-    """Return the set of published run_ids from a source-repo ``publications.jsonl``.
-
-    ``ledger`` is a list of entries (dicts). An entry makes its run eligible when it
-    is published (``published`` truthy, or ``state == "published"``). This is the
-    SOLE source of display eligibility -- Hugging Face visibility is never consulted.
-    """
-    published = set()
+def _publications(ledger: Iterable[dict[str, Any]] | None) -> dict:
+    """Index accepted publications once, keeping the evidence behind each ID."""
+    published = {}
     for entry in ledger or ():
         if not isinstance(entry, dict):
             raise OutputContractError("each ledger entry must be a dict")
         run_id = entry.get("run_id")
         if not run_id:
             continue
-        if entry.get("published") or entry.get("state") == "published":
-            published.add(run_id)
+        # Older records can carry either marker. When both exist they must agree.
+        if entry.get("published", entry.get("state") == "published") is not True:
+            continue
+        if entry.get("state", "published") != "published":
+            continue
+        if run_id in published and published[run_id] != entry:
+            raise OutputContractError("conflicting publications for one run")
+        published[run_id] = entry
     return published
+
+
+def eligible_run_ids(ledger: Iterable[dict[str, Any]] | None) -> set:
+    """Return explicitly published IDs from the source ledger, ignoring HF visibility."""
+    return set(_publications(ledger))
 
 
 def _esc(value: Any) -> str:
@@ -112,7 +118,12 @@ def _render_run(run: dict[str, Any], *, pinned: bool, latest: bool) -> str:
             f"{run.get('run_id')!r}; a moving ref {revision!r} fails"
         )
 
+    if status not in (_SUCCEEDED, _REPRODUCIBLE_FAILURE):
+        raise OutputContractError("expected a successful run or a reproducible failure")
     is_failed = status == _REPRODUCIBLE_FAILURE
+    if is_failed:
+        for surface in run.get("optional") or ():
+            assert_surface_allowed(status, surface)
     css = "run failed-run" if is_failed else "run succeeded-run"
     if latest:
         css += " latest"
@@ -151,12 +162,22 @@ def render_report(
     an EXACT HF revision or :class:`OutputContractError` is raised; otherwise the
     report is banner-marked ``DRAFT (unpinned)``.
     """
-    eligible = eligible_run_ids(ledger)
-    displayed = [r for r in (runs or ()) if r.get("run_id") in eligible]
+    publications = _publications(ledger)
 
     succeeded, failed = [], []
     first = True
-    for run in displayed:
+    for run in runs or ():
+        publication = publications.get(run.get("run_id"))
+        if publication is None:
+            continue
+        for source in (publication, run):
+            if source.get("algorithm_id", algorithm) != algorithm:
+                raise OutputContractError("run does not belong to the report algorithm")
+        if (
+            pinned and "hf_revision" in publication
+            and publication["hf_revision"] != run.get("hf_revision")
+        ):
+            raise OutputContractError("run revision differs from the accepted publication")
         rendered = _render_run(run, pinned=pinned, latest=first)
         first = False
         if run.get("status") == _REPRODUCIBLE_FAILURE:

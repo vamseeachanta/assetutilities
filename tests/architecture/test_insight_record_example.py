@@ -168,3 +168,45 @@ def test_binding_alone_does_not_establish_a_valid_observation(change):
     accepted["candidate"] = example.binding(row)
     with pytest.raises(ValueError):
         example.compare(*rows, accepted)
+
+
+def test_rendered_comparison_keeps_the_complete_machine_record_and_pending_review():
+    import html
+
+    rows, accepted = example.fixtures()
+    record = example.compare(*rows, accepted)
+    page = example.render_comparison(record, accepted)
+    visible, evidence = page.split('<pre id="evidence">')
+    assert "Synthetic" in visible and "unpublished" in visible
+    assert "Measured facts" in visible and "Derived insight" in visible
+    assert "0 m" in visible and "2 m" in visible
+    assert "Difference" in visible and "pending_human_review" in visible
+    assert "no_decision" in visible and 'href="#evidence"' in visible
+    for row in rows:
+        assert row["hf_revision"] in visible and row["run_id"] in visible
+    assert json.loads(html.unescape(evidence.split("</pre>")[0])) == record
+
+
+@pytest.mark.parametrize("change", ["decision", "review", "value", "revision", "missing_binding"])
+def test_unverified_claims_cannot_be_rendered(change):
+    rows, accepted = example.fixtures()
+    record = example.compare(*rows, accepted)
+    if change == "decision":
+        record["decision_brief"]["recommendation"] = "accept"
+    elif change == "review":
+        record["decision_brief"]["review_state"] = "approved"
+    elif change == "value":
+        record["insight"]["difference"]["value"] = 100
+    elif change == "revision":
+        record["facts"][0]["hf_revision"] = "c" * 40
+    else:
+        accepted = {}
+    with pytest.raises(ValueError):
+        example.render_comparison(record, accepted)
+
+
+def test_incompatible_comparison_escapes_values_and_omits_the_difference():
+    rows, accepted = example.fixtures(unit_or_dimension="<script>test</script>")
+    page = example.render_comparison(example.compare(*rows, accepted), accepted)
+    assert "unit_or_dimension" in page and "Difference" not in page
+    assert "<script>" not in page and "&lt;script&gt;" in page

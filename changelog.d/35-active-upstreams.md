@@ -1,0 +1,1 @@
+- The stale-branch report protects the configured remote-tracking branch of each active checkout, including branches whose local and remote names differ (#35).

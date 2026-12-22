@@ -4,7 +4,9 @@
 import argparse
 import hashlib
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -84,7 +86,40 @@ def verify_evidence(evidence, root):
             raise ValueError("evidence digest mismatch")
 
 
-def evaluate(record, root):
+def verify_plugin(plugin, repo):
+    """Read the committed plugin manifest, independent of local edits or tags."""
+    require(repo is not None, "passing observations require --plugin-repo")
+    revision = plugin["revision"]
+    manifest = "plugins/compound-engineering/.claude-plugin/plugin.json"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # Forbid all transports, including fallback fetching from a partial clone.
+    env.update(GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1")
+
+    def cat_file(kind, spec):
+        result = subprocess.run(
+            ["git", "--no-replace-objects", "cat-file", kind, spec],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+        )
+        require(result.returncode == 0, "plugin commit or manifest unavailable locally")
+        return result.stdout
+
+    require(cat_file("-t", revision).strip() == b"commit", "expected a plugin commit")
+    data = json.loads(
+        cat_file("blob", f"{revision}:{manifest}"),
+        object_pairs_hook=unique_object,
+        parse_constant=reject_constant,
+    )
+    require(
+        isinstance(data, dict)
+        and data.get("name") == "compound-engineering"
+        and data.get("version") == plugin["version"],
+        "plugin name or version does not match the committed manifest",
+    )
+
+
+def evaluate(record, root, plugin_repo=None):
     """Summarize observations without conferring adoption authority."""
     require_keys(record, ("schema_version", "plugin", "criteria"))
     # Version of this local record format; unrelated to the plugin release.
@@ -122,6 +157,8 @@ def evaluate(record, root):
             )
         verify_evidence(criterion["evidence"], root)
         counts[criterion["status"]] += 1
+    if counts["PASS"]:
+        verify_plugin(record["plugin"], plugin_repo)
     ready = counts["PASS"] == len(CRITERIA)
     disposition = "ready_for_review" if ready else "defer"
     if counts["FAIL"]:
@@ -139,6 +176,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", type=Path)
     parser.add_argument("--root", required=True, type=Path, help="Local evidence root")
+    parser.add_argument(
+        "--plugin-repo",
+        type=Path,
+        help="Local plugin source repository, required for any PASS",
+    )
     args = parser.parse_args(argv)
     try:
         record = json.loads(
@@ -146,7 +188,7 @@ def main(argv=None):
             object_pairs_hook=unique_object,
             parse_constant=reject_constant,
         )
-        report = evaluate(record, args.root)
+        report = evaluate(record, args.root, args.plugin_repo)
     except (OSError, RuntimeError):
         print(
             "invalid trial record: record or evidence unavailable or unresolvable",

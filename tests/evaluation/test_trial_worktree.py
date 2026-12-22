@@ -145,3 +145,47 @@ def test_trial_artifacts_pass_the_repository_contract():
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("swapped", [True, False])
+def test_another_linked_worktree_cannot_stand_in_for_primary(primary, swapped):
+    other = primary.with_name("other-checkout")
+    git(primary, "worktree", "add", "-b", "other", str(other), "main")
+    if swapped:
+        git(primary, "switch", "-c", BRANCH)
+        trial = primary
+    else:
+        trial = primary.with_name("trial")
+        git(primary, "worktree", "add", "-b", BRANCH, str(trial), "main")
+    before = git(primary, "worktree", "list", "--porcelain")
+    result = check(other, trial)
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "primary" in result.stderr
+    assert str(primary.parent) not in result.stderr
+    assert git(primary, "worktree", "list", "--porcelain") == before
+
+
+@pytest.mark.parametrize("mode", ["symlink", "hardlink", "directory"])
+def test_ignored_setup_file_must_be_private_to_the_trial(primary, mode):
+    trial = primary.with_name("trial")
+    git(primary, "worktree", "add", "-b", BRANCH, str(trial), "main")
+    source = primary / LOCAL
+    source.parent.mkdir()
+    source.write_text("fixture settings")
+    config = trial / LOCAL
+    config.parent.mkdir()
+    if mode == "symlink":
+        config.symlink_to(source)
+    elif mode == "hardlink":
+        os.link(source, config)
+    else:
+        config.mkdir()
+    assert git(trial, "status", "--porcelain") == ""
+    result = check(primary, trial)
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "configuration" in result.stderr
+    assert str(primary.parent) not in result.stderr
+    assert "fixture settings" not in result.stderr
+    assert source.read_text() == "fixture settings"

@@ -1,0 +1,1 @@
+- The trial check verifies the primary checkout and refuses shared or linked local settings that could let setup change another checkout (#83).

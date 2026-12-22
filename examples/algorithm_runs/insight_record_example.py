@@ -1,6 +1,7 @@
 """Offline example for #311. All bindings are synthetic and unpublished."""
 
 from copy import deepcopy
+from html import escape
 import json
 import math
 import re
@@ -191,6 +192,40 @@ def compare(baseline, candidate, accepted):
         "insight": insight,
         "decision_brief": brief,
     }
+
+
+def render_comparison(record, accepted):
+    """Recompute the fixture claim before showing it with its machine evidence."""
+    facts = record.get("facts")
+    if not isinstance(facts, list) or len(facts) != 2:
+        raise ValueError("two facts required")
+    verified = compare(*facts, accepted)
+    evidence = json.dumps(verified, sort_keys=True, allow_nan=False, indent=2)
+    if json.dumps(record, sort_keys=True, allow_nan=False, indent=2) != evidence:
+        raise ValueError("comparison or decision differs from its derivation")
+
+    insight = verified["insight"]
+    brief = verified["decision_brief"]
+    items = "".join(
+        f"<li>{escape(row['run_id'])} measured {row['observation']['value']} "
+        f"{escape(row['definition']['unit_or_dimension'])} at "
+        f"{escape(row['dataset'])}@{row['hf_revision']}</li>"
+        for row in verified["facts"]
+    )
+    if "difference" in insight:
+        delta = insight["difference"]
+        result = f"Difference (candidate minus baseline) {delta['value']} {escape(delta['unit'])}"
+    else:
+        result = "No comparison. Changed fields include " + ", ".join(insight["incompatible_fields"])
+    return (
+        '<section class="comparison"><h2>Synthetic comparison (unpublished)</h2>'
+        f"<h3>Measured facts</h3><ul>{items}</ul>"
+        f"<h3>Derived insight</h3><p>{result}</p><p>{escape(insight['quality'])}</p>"
+        f"<h3>Decision brief</h3><p>{escape(brief['question'])}</p>"
+        f"<p>{brief['result']} ({brief['review_state']})</p>"
+        '<a href="#evidence">Machine-readable evidence</a>'
+        f'<pre id="evidence">{escape(evidence)}</pre></section>'
+    )
 
 
 if __name__ == "__main__":
