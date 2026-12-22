@@ -1,15 +1,20 @@
 """Exercise the isolation checks with real Git worktrees in temporary folders."""
 
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/evaluation/check_trial_worktree.py"
+SPEC = importlib.util.spec_from_file_location("check_trial_worktree", SCRIPT)
+module = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(module)
 BRANCH = "trial/compound-engineering"
 LOCAL = ".compound-engineering/config.local.yaml"
 
@@ -208,6 +213,79 @@ def test_local_config_directory_must_be_a_private_directory(primary, mode):
     else:
         target_dir.write_text("not a directory")
     assert git(trial, "status", "--porcelain") == ""
+    result = check(primary, trial)
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "configuration" in result.stderr
+    assert str(primary.parent) not in result.stderr
+    assert "fixture settings" not in result.stderr
+
+
+@pytest.mark.parametrize("mechanism", ["is_junction", "reparse_tag"])
+def test_local_config_directory_rejects_junction_before_iterating(
+    tmp_path, monkeypatch, mechanism
+):
+    trial = tmp_path / "trial"
+    target_dir = trial / ".compound-engineering"
+    target_dir.mkdir(parents=True)
+    (target_dir / "config.local.yaml").write_text("fixture settings")
+    real_stat = target_dir.lstat()
+    real_lstat = Path.lstat
+    real_is_junction = getattr(Path, "is_junction", None)
+
+    def fail_iterdir(self):
+        raise AssertionError("must reject junction before iterating")
+
+    monkeypatch.setattr(Path, "iterdir", fail_iterdir)
+    if mechanism == "is_junction":
+        monkeypatch.setattr(
+            Path,
+            "is_junction",
+            lambda self: self == target_dir,
+            raising=False,
+        )
+    else:
+        if real_is_junction is not None:
+            monkeypatch.setattr(Path, "is_junction", lambda self: False)
+
+        def fake_lstat(self):
+            if self == target_dir:
+                return SimpleNamespace(
+                    st_mode=real_stat.st_mode,
+                    st_nlink=1,
+                    st_reparse_tag=0xA0000003,
+                )
+            return real_lstat(self)
+
+        monkeypatch.setattr(Path, "lstat", fake_lstat)
+
+    with pytest.raises(ValueError, match="separate directory"):
+        module._check_local_dir(trial)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS junctions require Windows")
+def test_local_config_directory_rejects_windows_junction(primary):
+    trial = primary.with_name("trial")
+    git(primary, "worktree", "add", "-b", BRANCH, str(trial), "main")
+    source_dir = primary / ".compound-engineering"
+    source_dir.mkdir()
+    source_config = source_dir / "config.local.yaml"
+    source_config.write_text("fixture settings")
+    (primary / ".git/info").mkdir(exist_ok=True)
+    with (primary / ".git/info/exclude").open("a") as stream:
+        stream.write(".compound-engineering\n")
+    target_dir = trial / ".compound-engineering"
+    subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(target_dir), str(source_dir)],
+        cwd=primary.parent,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert (target_dir / "config.local.yaml").samefile(source_config)
+    assert git(trial, "status", "--porcelain") == ""
+    with pytest.raises(ValueError, match="separate directory"):
+        module._check_local_dir(trial)
     result = check(primary, trial)
     assert result.returncode == 1
     assert not result.stdout

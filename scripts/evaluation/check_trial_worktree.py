@@ -12,6 +12,14 @@ LOCAL_DIR = ".compound-engineering"
 LOCAL = f"{LOCAL_DIR}/config.local.yaml"
 LOCAL_EXAMPLE = f"{LOCAL_DIR}/config.local.example.yaml"
 ARTIFACTS = ("docs/plans/trial.md", "docs/solutions/trial.md", "CONCEPTS.md")
+_IO_REPARSE_TAG_MOUNT_POINT = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+
+
+def _is_junction(path, info):
+    """Return True when path or its lstat result is a Windows directory junction."""
+    if hasattr(path, "is_junction") and path.is_junction():
+        return True
+    return getattr(info, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
 
 
 def _check_local_dir(trial):
@@ -21,7 +29,7 @@ def _check_local_dir(trial):
         dir_stat = local_dir.lstat()
     except FileNotFoundError:
         return
-    if not stat.S_ISDIR(dir_stat.st_mode):
+    if _is_junction(local_dir, dir_stat) or not stat.S_ISDIR(dir_stat.st_mode):
         raise ValueError("local configuration directory must be a separate directory")
     for entry in local_dir.iterdir():
         info = entry.lstat()
