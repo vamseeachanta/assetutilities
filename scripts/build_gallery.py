@@ -25,6 +25,7 @@ from pathlib import Path
 
 from assetutilities.calculations import (
     lifecycle_cost,
+    riser_dynamics,
     riser_viv,
     scr_fatigue,
     wellhead_fatigue,
@@ -466,6 +467,14 @@ def riser_page():
     # Synthetic required-input Strouhal number, not the module's default correlation.
     inputs = {"U": 2.0, "D": 0.5, "St": 0.25, "f_n": 1.0}
     result = {
+        "crossflow_psd_amplitude": {
+            "status": "NOT_EVALUATED",
+            "value": None,
+            "reason": (
+                "Withdrawn (#318). The former expression gives velocity (m/s). "
+                "An RMS displacement needs a response model with damping and a lift spectrum."
+            ),
+        },
         "frequency_Hz": riser_viv.strouhal_frequency(
             inputs["U"], inputs["D"], inputs["St"]
         ),
@@ -479,7 +488,11 @@ def riser_page():
         result,
         COMMON_CAVEATS
         + " No empirical lock-in, drag, amplitude or fatigue correlation is qualified.",
-        [riser_viv.strouhal_frequency, riser_viv.reduced_velocity],
+        [
+            riser_viv.strouhal_frequency,
+            riser_viv.reduced_velocity,
+            riser_dynamics.crossflow_psd_amplitude,
+        ],
         method="f=St U/D; Vr=U/(fn D). Source: repository riser_viv.py, citing Strouhal (1878). "
         "St is supplied explicitly as a synthetic input; it is not a recommended coefficient.",
     )
