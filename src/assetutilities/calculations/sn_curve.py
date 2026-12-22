@@ -26,9 +26,10 @@ The D-curve rows below agree with digitalmodel ``fatigue/c203_sn_tables.py``
 """
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from typing import NamedTuple
+
+from assetutilities.calculations._checks import require_positive
 
 
 class SNCurve(NamedTuple):
@@ -89,25 +90,23 @@ def dnv_rp_c203_2011_d_curve(environment: str) -> SNCurve:
     )
 
 
-def _require_positive(name: str, value: float) -> None:
-    if not (isinstance(value, (int, float)) and math.isfinite(value) and value > 0.0):
-        raise ValueError(f"{name} must be a positive finite number, got {value!r}")
-
-
-def _check_curve(curve: SNCurve) -> None:
-    _require_positive("a1_stress_unit_pow_m1_cycles", curve.a1_stress_unit_pow_m1_cycles)
-    _require_positive("m1", curve.m1)
+def _check_curve(
+    curve: SNCurve,
+) -> tuple[float, float, float | None, float | None, float | None]:
+    a1 = require_positive("a1_stress_unit_pow_m1_cycles", curve.a1_stress_unit_pow_m1_cycles)
+    m1 = require_positive("m1", curve.m1)
     second = (curve.a2_stress_unit_pow_m2_cycles, curve.m2, curve.knee_cycles)
     if all(v is None for v in second):
-        return
+        return a1, m1, None, None, None
     if any(v is None for v in second):
         raise ValueError(
             "a two-slope curve needs a2_stress_unit_pow_m2_cycles, m2 and "
             "knee_cycles; a one-slope curve gives none of them"
         )
-    _require_positive("a2_stress_unit_pow_m2_cycles", curve.a2_stress_unit_pow_m2_cycles)
-    _require_positive("m2", curve.m2)
-    _require_positive("knee_cycles", curve.knee_cycles)
+    a2 = require_positive("a2_stress_unit_pow_m2_cycles", curve.a2_stress_unit_pow_m2_cycles)
+    m2 = require_positive("m2", curve.m2)
+    knee = require_positive("knee_cycles", curve.knee_cycles)
+    return a1, m1, a2, m2, knee
 
 
 def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
@@ -131,18 +130,16 @@ def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
             curve constants are not positive and finite, or a two-slope curve
             lacks one of a2, m2 and knee_cycles.
     """
-    _require_positive("stress_range", stress_range)
-    _check_curve(curve)
-    n1 = curve.a1_stress_unit_pow_m1_cycles / (stress_range ** curve.m1)
-    knee = curve.knee_cycles
+    stress = require_positive("stress_range", stress_range)
+    a1, m1, a2, m2, knee = _check_curve(curve)
+    n1 = a1 / (stress ** m1)
     if knee is None:
         return float(n1)
 
     # Use the first segment to locate the switch, with no rounding of
     # stress or cycle count. Both branches must approach the shorter life.
-    s_knee = (curve.a1_stress_unit_pow_m1_cycles / knee) ** (1 / curve.m1)
-    scale = s_knee ** curve.m2
-    a2 = curve.a2_stress_unit_pow_m2_cycles
-    if stress_range >= s_knee:
+    s_knee = (a1 / knee) ** (1 / m1)
+    scale = s_knee ** m2
+    if stress >= s_knee:
         return float(min(n1, a2 / scale))
-    return float(min(a2, knee * scale) / stress_range**curve.m2)
+    return float(min(a2, knee * scale) / stress**m2)
