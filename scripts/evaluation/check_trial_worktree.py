@@ -71,13 +71,15 @@ def check(primary, trial):
     # Git status hides ignored links, and a symlinked directory can let setup
     # write into another checkout even before any file exists.
     _check_local_dir(trial)
+    # Match case-insensitively so mixed-case tracked files committed on main
+    # cannot alias lowercase local settings on case-insensitive volumes.
     if git(
         trial,
         "ls-files",
         "--",
-        LOCAL,
-        f"{LOCAL_DIR}/*.local.yaml",
-        LOCAL_EXAMPLE,
+        f":(icase){LOCAL}",
+        f":(icase){LOCAL_DIR}/*.local.yaml",
+        f":(icase){LOCAL_EXAMPLE}",
     ):
         raise ValueError("local configuration is tracked")
     ignored = git(trial, "check-ignore", "--no-index", "--", LOCAL, *ARTIFACTS)

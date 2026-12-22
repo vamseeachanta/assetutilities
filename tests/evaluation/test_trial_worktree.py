@@ -324,3 +324,69 @@ def test_other_local_setup_files_stay_private_and_untracked(
     assert "configuration" in result.stderr or "tracked" in result.stderr
     assert str(primary.parent) not in result.stderr
     assert "fixture template" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "tracked_path",
+    [
+        ".compound-engineering/config.local.yaml",
+        ".compound-engineering/config.local.YAML",
+        ".compound-engineering/other.local.YAML",
+        ".compound-engineering/config.local.example.YAML",
+        ".COMPOUND-ENGINEERING/config.local.yaml",
+    ],
+)
+def test_committed_local_setup_files_on_main_are_rejected_case_insensitively(
+    primary, tracked_path
+):
+    tracked = primary / tracked_path
+    tracked.parent.mkdir(parents=True, exist_ok=True)
+    tracked.write_text("fixture settings")
+    git(primary, "add", "-f", tracked_path)
+    git(
+        primary,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "track local setup file on main",
+    )
+    trial = primary.with_name("trial")
+    git(primary, "worktree", "add", "-b", BRANCH, str(trial), "main")
+    assert git(trial, "status", "--porcelain", "--untracked-files=all") == ""
+    if sys.platform == "win32":
+        assert (trial / tracked_path.lower()).samefile(trial / tracked_path)
+    result = check(primary, trial)
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "tracked" in result.stderr
+    assert str(primary.parent) not in result.stderr
+    assert "fixture settings" not in result.stderr
+
+
+def test_committed_non_local_file_in_local_dir_is_still_allowed(primary):
+    shared = primary / ".compound-engineering/shared.yaml"
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    shared.write_text("shared-config\n")
+    git(primary, "add", ".compound-engineering/shared.yaml")
+    git(
+        primary,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "track shared config",
+    )
+    trial = primary.with_name("trial")
+    git(primary, "worktree", "add", "-b", BRANCH, str(trial), "main")
+    assert git(trial, "status", "--porcelain", "--untracked-files=all") == ""
+    result = check(primary, trial)
+    assert result.returncode == 0, result.stderr
