@@ -497,3 +497,32 @@ def test_free_text_cannot_stand_in_for_derived_evidence(surface):
     ledger = [dict(_ledger("r-1")[0], terminal_status="succeeded", hf_revision=_EXACT_REV)]
     with pytest.raises(output_contract.OutputContractError, match="evidence"):
         report.render_report(algorithm="alpha", runs=[run], ledger=ledger, pinned=True)
+
+
+def test_duplicate_run_id_in_runs_is_rejected():
+    runs = [
+        _run(run_id="r-1", outputs=[{"name": "score", "value": "1.0"}]),
+        _run(run_id="r-1", outputs=[{"name": "score", "value": "9.9"}]),
+    ]
+    with pytest.raises(output_contract.OutputContractError, match="duplicate"):
+        report.render_report(algorithm="alpha", runs=runs, ledger=_ledger("r-1"), pinned=True)
+
+
+def test_rejected_disposition_cannot_become_eligible_even_if_marked_published():
+    ledger = [
+        {"run_id": "r-1", "published": True, "state": "published", "disposition": "rejected"},
+    ]
+    assert report.eligible_run_ids(ledger) == set()
+
+
+@pytest.mark.parametrize("bad_run", ["r-1", ["r-1"], 42, None])
+def test_non_dict_run_entry_raises_contract_error(bad_run):
+    with pytest.raises(output_contract.OutputContractError, match="dict"):
+        report.render_report(algorithm="alpha", runs=[bad_run], ledger=_ledger("r-1"), pinned=True)
+
+
+@pytest.mark.parametrize("bad_optional", ["diagnostics", ["diagnostics"], 7])
+def test_non_dict_optional_sections_raise_contract_error(bad_optional):
+    run = _run(status="succeeded", optional=bad_optional)
+    with pytest.raises(output_contract.OutputContractError, match="optional"):
+        report.render_report(algorithm="alpha", runs=[run], ledger=_ledger("r-1"), pinned=True)

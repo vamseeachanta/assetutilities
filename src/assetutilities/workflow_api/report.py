@@ -70,6 +70,8 @@ def _publications(ledger: Iterable[dict[str, Any]] | None) -> dict:
             continue
         if entry.get("state", "published") != "published":
             continue
+        if entry.get("disposition") == "rejected":
+            continue
         if run_id in published and published[run_id] != entry:
             raise OutputContractError("conflicting publications for one run")
         published[run_id] = entry
@@ -98,6 +100,10 @@ def _render_kv_section(title: str, items: Any) -> str:
 
 def _render_optional_sections(optional: dict[str, Any] | None) -> str:
     """Render ONLY the optional sections a run actually declares (non-empty)."""
+    if optional is None:
+        return ""
+    if not isinstance(optional, dict):
+        raise OutputContractError("run optional sections must be a dict")
     if not optional:
         return ""
     parts = []
@@ -127,9 +133,12 @@ def _render_run(run: dict[str, Any], *, pinned: bool, latest: bool) -> str:
 
     if status not in (_SUCCEEDED, _REPRODUCIBLE_FAILURE):
         raise OutputContractError("expected a successful run or a reproducible failure")
+    raw_optional = run.get("optional")
+    if raw_optional is not None and not isinstance(raw_optional, dict):
+        raise OutputContractError("run optional sections must be a dict")
     is_failed = status == _REPRODUCIBLE_FAILURE
     if is_failed:
-        for surface in run.get("optional") or ():
+        for surface in raw_optional or ():
             assert_surface_allowed(status, surface)
     css = "run failed-run" if is_failed else "run succeeded-run"
     if latest:
@@ -172,11 +181,18 @@ def render_report(
     publications = _publications(ledger)
 
     succeeded, failed = [], []
+    seen_run_ids = set()
     first = True
     for run in runs or ():
-        publication = publications.get(run.get("run_id"))
+        if not isinstance(run, dict):
+            raise OutputContractError("each run entry must be a dict")
+        run_id = run.get("run_id")
+        publication = publications.get(run_id)
         if publication is None:
             continue
+        if run_id in seen_run_ids:
+            raise OutputContractError(f"duplicate run_id {run_id!r} in report runs")
+        seen_run_ids.add(run_id)
         if publication.get("terminal_status", run.get("status")) != run.get("status"):
             raise OutputContractError("run status differs from the accepted publication")
         for source in (publication, run):
