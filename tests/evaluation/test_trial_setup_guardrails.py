@@ -143,7 +143,10 @@ def _ancestor_gitignore_paths(candidates: tuple[str, ...]) -> list[str]:
 def _check_tracked_ignores(
     repo_root: Path, isolated_dir: Path, candidates: tuple[str, ...]
 ) -> list[bytes]:
-    """Evaluate tracked regular .gitignore files along candidate paths in an isolated repo."""
+    """Evaluate tracked regular .gitignore files along candidate paths in an isolated repo.
+
+    Fails on any tracked symlink-mode (120000) ancestor .gitignore.
+    """
     tracked = subprocess.run(
         ["git", "ls-files", "-s", "-z", "--", *_ancestor_gitignore_paths(candidates)],
         cwd=repo_root,
@@ -166,9 +169,14 @@ def _check_tracked_ignores(
         header, sep, raw_rel = entry.partition(b"\t")
         assert sep == b"\t", f"unexpected git ls-files -s entry: {entry!r}"
         parts = header.split(b" ")
+        rel = raw_rel.decode("utf-8")
+        # A 120000 entry is a link on symlink checkouts but a plain file whose
+        # link text Git reads as rules when core.symlinks=false, so reject it.
+        assert not parts or parts[0] != b"120000", (
+            f"tracked symlink-mode .gitignore {rel!r} has checkout-dependent rules"
+        )
         if not parts or parts[0] not in {b"100644", b"100755"}:
             continue
-        rel = raw_rel.decode("utf-8")
         if rel in seen:
             continue
         seen.add(rel)
@@ -267,8 +275,8 @@ def test_fixture_git_commands_ignore_caller_git_environment(tmp_path, monkeypatc
     assert not caller_index.exists()
 
 
-def test_symlinked_gitignore_is_skipped_like_git(tmp_path):
-    """Git ignores symlinked .gitignore files; the helper must not copy their targets."""
+def test_symlinked_gitignore_is_rejected_or_skipped_like_git(tmp_path):
+    """Tracked symlink .gitignore entries fail; an on-disk link is not followed."""
     env = _clean_git_env(isolated_config=True)
     fixture = tmp_path / "fixture"
     fixture.mkdir()
@@ -291,21 +299,10 @@ def test_symlinked_gitignore_is_skipped_like_git(tmp_path):
         env=env,
         check=True,
     )
-
-    direct = subprocess.run(
-        ["git", "check-ignore", "--no-index", ".compound-engineering/config.local.yaml"],
-        cwd=fixture,
-        env=env,
-        capture_output=True,
-        check=False,
-    )
-    assert direct.returncode == 1
-
-    ignored = _check_tracked_ignores(
-        fixture, tmp_path / "isolated_symlink", SETUP_IGNORE_CANDIDATES
-    )
-    assert ignored == []
-    assert ignored != EXPECTED_IGNORED_SETUP_PATHS
+    with pytest.raises(AssertionError, match="symlink-mode"):
+        _check_tracked_ignores(
+            fixture, tmp_path / "isolated_symlink", SETUP_IGNORE_CANDIDATES
+        )
 
     # Also verify a tracked regular .gitignore replaced by an unstaged symlink on disk.
     unstaged_fixture = tmp_path / "unstaged_fixture"
@@ -327,31 +324,75 @@ def test_symlinked_gitignore_is_skipped_like_git(tmp_path):
     (unstaged_fixture / ".gitignore").unlink()
     (unstaged_fixture / ".gitignore").symlink_to("ignore.rules")
 
-    assert (
-        _check_tracked_ignores(
-            unstaged_fixture,
-            tmp_path / "isolated_unstaged_symlink",
-            SETUP_IGNORE_CANDIDATES,
-        )
-        == []
+    copied = _check_tracked_ignores(
+        unstaged_fixture,
+        tmp_path / "isolated_unstaged_symlink",
+        SETUP_IGNORE_CANDIDATES,
     )
+    assert copied == []
+    assert copied == _direct_check_ignore(unstaged_fixture, SETUP_IGNORE_CANDIDATES)
 
 
-def test_git_index_symlink_mode_gitignore_is_skipped(tmp_path):
-    """A 120000 symlink entry in Git's index is skipped even on non-symlink checkouts."""
+def _direct_check_ignore(repo: Path, candidates: tuple[str, ...]) -> list[bytes]:
+    """Ask Git itself which candidates the checkout ignores (isolated config)."""
+    result = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"],
+        input=b"\n".join(c.encode("utf-8") for c in candidates) + b"\n",
+        cwd=repo,
+        env=_clean_git_env(isolated_config=True),
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode in {0, 1}, result.stderr.decode("utf-8", "replace")
+    return result.stdout.splitlines()
+
+
+def test_helper_matches_direct_git_for_regular_nested_gitignore(tmp_path):
+    """The copied-rules helper must agree with Git run directly on the checkout."""
     env = _clean_git_env(isolated_config=True)
     fixture = tmp_path / "fixture"
     fixture.mkdir()
+    subprocess.run(["git", "init", "-q", "--template="], cwd=fixture, env=env, check=True)
+    root_gitignore = _read_regular_file(REPO_ROOT, ".gitignore")
+    assert root_gitignore is not None, "root .gitignore must be a regular file"
+    (fixture / ".gitignore").write_bytes(root_gitignore)
+    (fixture / ".claude").mkdir()
+    (fixture / ".claude" / ".gitignore").write_bytes(b"plugins/\n")
     subprocess.run(
-        ["git", "init", "-q", "--template="],
+        ["git", "add", ".gitignore", ".claude/.gitignore"],
         cwd=fixture,
         env=env,
         check=True,
     )
+    direct = _direct_check_ignore(fixture, SETUP_IGNORE_CANDIDATES)
+    copied = _check_tracked_ignores(
+        fixture, tmp_path / "isolated", SETUP_IGNORE_CANDIDATES
+    )
+    assert copied == direct
+    assert b".claude/plugins/compound-engineering/plugin.json" in copied
+
+
+def test_symlink_mode_gitignore_on_plain_file_checkout_is_rejected(tmp_path):
+    """core.symlinks=false checks a 120000 entry out as a plain file Git reads as rules.
+
+    The guardrail cannot know which representation a checkout uses, so a tracked
+    symlink-mode ancestor .gitignore must fail the guardrail outright.
+    """
+    env = _clean_git_env(isolated_config=True)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "--template="], cwd=repo, env=env, check=True)
+    subprocess.run(
+        ["git", "config", "core.symlinks", "false"], cwd=repo, env=env, check=True
+    )
+    root_gitignore = _read_regular_file(REPO_ROOT, ".gitignore")
+    assert root_gitignore is not None, "root .gitignore must be a regular file"
+    (repo / ".gitignore").write_bytes(root_gitignore)
+    subprocess.run(["git", "add", ".gitignore"], cwd=repo, env=env, check=True)
     blob = subprocess.check_output(
         ["git", "hash-object", "-w", "--stdin"],
-        input=b"ignore.rules",
-        cwd=fixture,
+        input=b"plugins/",
+        cwd=repo,
         env=env,
     ).strip()
     subprocess.run(
@@ -362,20 +403,22 @@ def test_git_index_symlink_mode_gitignore_is_skipped(tmp_path):
             "--cacheinfo",
             "120000",
             blob.decode("ascii"),
-            ".gitignore",
+            ".claude/.gitignore",
         ],
-        cwd=fixture,
+        cwd=repo,
         env=env,
         check=True,
     )
-    # Simulate a working tree file (e.g. core.symlinks=false) holding passing rules.
-    root_gitignore = _read_regular_file(REPO_ROOT, ".gitignore")
-    assert root_gitignore is not None, "root .gitignore must be a regular file"
-    (fixture / ".gitignore").write_bytes(root_gitignore)
-
-    assert (
-        _check_tracked_ignores(
-            fixture, tmp_path / "isolated_mode", SETUP_IGNORE_CANDIDATES
-        )
-        == []
+    subprocess.run(
+        ["git", "checkout-index", "--", ".claude/.gitignore"],
+        cwd=repo,
+        env=env,
+        check=True,
     )
+    # Git itself reads the plain-file link text as a pattern and hides the plugin.
+    direct = _direct_check_ignore(repo, SETUP_IGNORE_CANDIDATES)
+    assert b".claude/plugins/compound-engineering/plugin.json" in direct
+    assert direct != EXPECTED_IGNORED_SETUP_PATHS
+
+    with pytest.raises(AssertionError, match="symlink-mode"):
+        _check_tracked_ignores(repo, tmp_path / "isolated", SETUP_IGNORE_CANDIDATES)
