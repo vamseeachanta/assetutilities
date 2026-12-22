@@ -1,5 +1,6 @@
 """Pin pull-request coverage and preserve the existing test gate contract."""
 
+from functools import cache
 from pathlib import Path
 import ast
 import json
@@ -16,8 +17,9 @@ import yaml
 WORKFLOW_PATH = Path(__file__).resolve().parents[2] / ".github/workflows/tests.yml"
 
 
+@cache
 def _workflow() -> dict:
-    """Read the workflow with YAML 1.1 event-key handling."""
+    """Parse the read-only workflow once across all routing cases."""
     return yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
 
 
@@ -325,6 +327,34 @@ def test_non_pull_request_runs_have_unique_groups(event: str) -> None:
     assert first[0] != second[0]
 
 
+@pytest.mark.parametrize(
+    "file, job, consumer",
+    [
+        ("tests.yml", "gates", "pytest"),
+        ("nightly-full.yml", "full-tests", "pytest"),
+        ("docs.yml", "docs", "mkdocs build"),
+        ("pages.yml", "build", "mkdocs build"),
+    ],
+)
+def test_calculation_source_precedes_consumers(file, job, consumer):
+    workflow = yaml.safe_load(WORKFLOW_PATH.with_name(file).read_text())
+    steps = workflow["jobs"][job]["steps"]
+    source = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("uses") == "./.github/actions/calculation-source"
+    )
+    assert "if" not in steps[source]
+    assert not steps[source].get("continue-on-error", False)
+    first_use = next(
+        i for i, step in enumerate(steps) if consumer in step.get("run", "")
+    )
+    assert source < first_use
+    if job == "gates":
+        merge = next(i for i, s in enumerate(steps) if s.get("id") == "local_merge")
+        assert merge < source
+
+
 def test_gate_contracts_run_before_the_selector() -> None:
     """These suites run on every PR, whatever the selector later chooses."""
     commands = [step.get("run", "") for step in _workflow()["jobs"]["gates"]["steps"]]
@@ -344,6 +374,19 @@ def test_gate_contracts_run_before_the_selector() -> None:
         if "scripts/ci/select_test_targets.py" in run
     )
     assert contracts < selector
+
+
+def test_selected_run_omits_only_contracts_already_run() -> None:
+    """A full selection must run the same checks exactly once."""
+    steps = _workflow()["jobs"]["gates"]["steps"]
+    first = next(s for s in steps if "test_ci_triggers.py" in s.get("run", ""))
+    selected = next(s for s in steps if s.get("name") == "Run selected tests")
+    contracts = {p for p in first["run"].split() if p.startswith("tests/")}
+    assert "if" not in first
+    assert not first.get("continue-on-error", False)
+    omitted = re.findall(r"--deselect=(tests/\S+)", selected["run"])
+    assert {p.rstrip("/") for p in omitted} == contracts
+    assert "tests/release/" in omitted
 
 
 def test_source_hygiene_runs_once_per_pull_request() -> None:
@@ -576,12 +619,36 @@ def test_auxiliary_prs_cancel_only_superseded_runs(file: str) -> None:
     assert workflow["concurrency"] == _workflow()["concurrency"]
 
 
-def test_docs_cache_tracks_the_lockfile() -> None:
-    workflow = yaml.safe_load(WORKFLOW_PATH.with_name("docs.yml").read_text())
-    steps = workflow["jobs"]["docs"]["steps"]
+@pytest.mark.parametrize(
+    "file, job",
+    [
+        ("tests.yml", "gates"),
+        ("pdf-integration.yml", "pdf-integration"),
+        ("docs.yml", "docs"),
+        ("nightly-full.yml", "full-tests"),
+    ],
+)
+def test_uv_cache_and_environment_use_the_same_lockfile(file, job) -> None:
+    workflow = yaml.safe_load(WORKFLOW_PATH.with_name(file).read_text())
+    steps = workflow["jobs"][job]["steps"]
     uv = next(s for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv@"))
     assert uv["with"]["enable-cache"] is True
     assert uv["with"]["cache-dependency-glob"] == "uv.lock"
+    assert workflow["env"]["UV_LOCKED"] == "true"
+    # PDF still shares the test cache after its PR checks moved into Gates.
+    if job != "full-tests":
+        assert workflow["env"]["UV_NO_DEV"] == "true"
+        assert uv["with"]["cache-suffix"] == ("docs" if job == "docs" else "test")
+    if job == "docs":
+        # The main-branch build populates the cache for new pull requests.
+        pages = yaml.safe_load(WORKFLOW_PATH.with_name("pages.yml").read_text())
+        main_steps = pages["jobs"]["build"]["steps"]
+        main_uv = next(
+            s for s in main_steps if s.get("uses", "").startswith("astral-sh/setup-uv@")
+        )
+        assert main_uv["with"] == uv["with"]
+        for key in ("UV_PYTHON", "UV_NO_DEV", "UV_LOCKED"):
+            assert pages["env"][key] == workflow["env"][key]
 
 
 def test_main_runs_the_whole_fast_suite(tmp_path: Path) -> None:

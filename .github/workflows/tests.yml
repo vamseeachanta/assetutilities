@@ -26,13 +26,13 @@ concurrency:
 
 env:
   UV_PYTHON: "3.12"
+  UV_LOCKED: "true"
+  # Keep uv run from adding the default development tools after sync.
+  UV_NO_DEV: "true"
 
 jobs:
   # Source hygiene, repo-structure contract, the wheel-package-data guard
-  # (assetutilities#88) and the selected tests. The tests used to fan out into
-  # one job per domain through workspace-hub's reusable domain-matrix.yml; the
-  # whole tree runs in under a minute on one runner, so the extra jobs only
-  # added start-up time.
+  # (assetutilities#88) and the selected tests share one runner and environment.
   gates:
     timeout-minutes: 20
     name: Gates
@@ -107,10 +107,11 @@ jobs:
 
       # uv keeps its download cache between runs, keyed on uv.lock.
       - name: Install uv (with cache)
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
+          cache-suffix: test
 
       - name: Install dependencies
         run: uv sync --group test --python 3.12
@@ -153,8 +154,7 @@ jobs:
       # The PR runs the smoke set (tests/unit, tests/data_store, tests/hygiene,
       # tests/ci) plus the tests of the modules it touches. A change to shared
       # code (pyproject, uv.lock, conftest, pytest.ini, common/base modules, CI
-      # files) selects the whole tree: it runs in about a minute with xdist, so
-      # there is no need to guess at importers. Main and manual runs cover
+      # files) selects the whole tree to cover all importers. Main and manual runs cover
       # the full fast suite. Nightly adds slow tests and benchmark timings.
       - name: Select tests for the changed files
         id: select
@@ -197,10 +197,15 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             report=(--junitxml="$RUNNER_TEMP/selected.xml")
           fi
+          # The four contract suites already passed before selection.
           # shellcheck disable=SC2086 # TARGETS is a space-separated list
           uv run python -m pytest $TARGETS -q -n logical --tb=short \
             --benchmark-disable --durations=15 --timeout=60 \
             -m "not slow and not live_data and not pdf_integration" \
+            --deselect=tests/workflows/test_ci_triggers.py \
+            --deselect=tests/release/ \
+            --deselect=tests/devtools/test_test_target_explain.py \
+            --deselect=tests/ci/test_select_test_targets.py \
             "${deselect[@]}" "${report[@]}"
 
       - name: Keep test timings

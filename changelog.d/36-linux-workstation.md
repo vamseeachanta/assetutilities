@@ -1,0 +1,1 @@
+- Add a read-only Linux diagnostic for display connectors, audio playback devices and wired links that prints counts without machine identifiers (#36).

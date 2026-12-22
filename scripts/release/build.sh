@@ -19,6 +19,7 @@ uv_command="${UV:-uv}"
 "$python_command" "$script_dir/validate_release.py" "$project" "$tag" "$output"
 mkdir -p -- "$output"
 "$uv_command" build --no-sources --out-dir "$output" "$project"
+"$python_command" "$script_dir/validate_release.py" "$project" "$tag" "$output" --built
 # PyPA Twine documentation, twine check --strict (online edition, 2026-10-20).
 "$uv_command" run --no-project --with twine python -m twine check --strict \
   "$output"/*.whl "$output"/*.tar.gz

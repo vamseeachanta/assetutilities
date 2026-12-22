@@ -1,0 +1,1 @@
+- Check every release wheel against the tracked base configurations, registry and workflow files, including companion data (#121).

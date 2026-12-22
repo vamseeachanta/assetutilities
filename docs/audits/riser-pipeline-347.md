@@ -49,6 +49,64 @@ and the gallery is listed in `.github/actions/calculation-source/action.yml`.
 | `imas_scr_response_amplification` | No | not established |
 | `berner_riser_effective_tension` | Partial, `drilling_riser/stackup.py` · `effective_tension` omits offset | 10 − 2 × 3 + 1 lbf gives 5 lbf. Δ 0 after adding offset to the full-depth result |
 
+### Pressure adjustment evidence (#325)
+
+The likely match for the abbreviated Kim reference is
+[Kim and Hibbard, OTC-2192-MS (1975)](https://doi.org/10.4043/2192-MS).
+Its public abstract describes wave forces, particle velocities and hydrodynamic
+coefficients. It does not establish the pressure correction for a suspended
+riser. The full paper has not been verified. Treat the function name as a
+legacy identifier and the normalization as unqualified.
+
+For the implemented units, pressure difference (psi) times area (in²) gives
+a force (lbf). Dividing by total weight (lbf) over π² gives a dimensionless
+ratio. Multiplying that denominator by length (ft) would leave inverse feet
+inside a sum with unity. This dimensional check cannot establish the π² factor.
+
+The input sweep now covers the migration example above. At 3 psi internal
+pressure the net force is −2 lbf against a reference force of 1 lbf, so the
+radicand is negative and the call must raise. The regression in
+`tests/modules/calculations/test_drilling_riser_functions.py` also compares
+two lengths at fixed total weight to distinguish the two expressions.
+
+#### Compression at the rounding boundary
+
+The compatibility call now decides the sign of the radicand from the
+input decimals. It preserves the engine's floating-point reference force
+`W / π²` in lbf and compares its round-trip decimal value with the
+pressure difference times area, using exact fractions of the input
+decimals as in #341. The engine still validates the inputs first and
+supplies every result that this comparison confirms. This guard applies
+to the assetutilities import path only.
+
+With 1 Hz in vacuum, π² lbf total weight, 2 ft length and 3 in² area,
+binary subtraction and multiplication can move the force to either side
+of the 1 lbf reference. The checks in
+`tests/modules/calculations/test_drilling_riser_functions.py` separate them.
+
+| Internal / external pressure (psi) | Decimal compression (lbf) | Paired engine | Compatibility call |
+|---|---|---|---|
+| 0.3333333333333333 / 0 | 0.9999999999999999 | 0 Hz | 0.00000001 Hz |
+| 0.33333333333333337 / 0 | 1.00000000000000011 | 0 Hz | ValueError |
+| 1024.3383333333334 / 1024.005 | 1.0000000000002 | 4.77e-7 Hz | ValueError |
+| 2445.0650333333333 / 2444.7317 | 0.9999999999999 | ValueError | 3.16e-7 Hz |
+
+Exact cancellation still gives zero. This check tests arithmetic only.
+
+#### Independent comparison
+
+The public [Kim and Hibbard abstract and introduction](https://onepetro.org/OTCONF/proceedings-abstract/75OTC/75OTC/OTC-2192-MS/46264)
+concern wave measurements on a model structure. No equation there
+supports either proposed normalization. A separate model illustrates
+why matching dimensions alone is insufficient.
+[Irvine, *Natural Frequencies of Beams Subjected to a Uniform Axial Load*,
+revision C (2011), equation 2](https://citeseerx.ist.psu.edu/document?doi=d919d617975ee9700203efd70493747ea3d08dbc&repid=rep1&type=pdf#page=2)
+gives a first-mode reference force of π²EI/L² for a uniform beam pinned
+at both ends. For a synthetic stiffness of 16/π² lbf ft² and length of
+2 ft, this gives 4 lbf. At 1 lbf compression the squared frequency ratio
+is 3/4. The legacy screen with weight π² lbf gives zero. The beam model
+has different assumptions and cannot validate the suspended-riser method.
+
 ## drilling_riser_integrity.py → drilling_riser/integrity.py
 
 | Function | Already in digitalmodel | Comparison |
@@ -141,3 +199,12 @@ The tendon, platform set-down and wellhead functions have separate subjects.
 They remain in assetutilities along with casing, shared S-N utilities and
 the `riser_viv_mcp.mcp_tool` JSON adapter. The adapter calls the three VIV
 functions above. It adds no independent engineering calculation.
+
+### Withdrawn cross-flow calculation (#318)
+
+The six-argument compatibility call preserves the paired engine's
+`NoReturn` diagnostic. When the engine is absent, lacks the symbol or
+exposes the older numeric signature, the standalone wheel raises
+`NotImplementedError` locally. Installing another package cannot supply
+the missing damping model or force spectrum. The dimensionless A/D
+correlation in the VIV screen is a separate quantity.

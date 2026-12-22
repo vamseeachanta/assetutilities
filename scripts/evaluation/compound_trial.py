@@ -4,7 +4,9 @@
 import argparse
 import hashlib
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -62,8 +64,6 @@ def verify_evidence(evidence, root):
             and all(part not in {"", ".", ".."} for part in relative.split("/")),
             "evidence paths must be relative without traversal",
         )
-        require(relative not in seen, "duplicate evidence path")
-        seen.add(relative)
         # FIPS 180-4, section 6.2.2: SHA-256 produces 256 bits, hence 64 hex digits.
         # https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf
         require(
@@ -75,6 +75,11 @@ def verify_evidence(evidence, root):
         require(root in artifact.parents, "evidence path escapes root")
         require(artifact.is_file(), "evidence must be a regular file")
         with artifact.open("rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(info.st_size > 0, "empty evidence file")
+            file_id = (info.st_dev, info.st_ino)
+            require(file_id not in seen, "duplicate evidence file")
+            seen.add(file_id)
             digest = hashlib.sha256()
             # A 64 KiB buffer bounds memory while streaming large evidence files.
             # This is an implementation choice, not an acceptance threshold.
@@ -84,7 +89,53 @@ def verify_evidence(evidence, root):
             raise ValueError("evidence digest mismatch")
 
 
-def evaluate(record, root):
+def verify_plugin(plugin, repo):
+    """Read the committed plugin manifest, independent of local edits or tags."""
+    require(repo is not None, "passing observations require --plugin-repo")
+    revision = plugin["revision"]
+    manifest = "plugins/compound-engineering/.claude-plugin/plugin.json"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # Forbid all transports, including fallback fetching from a partial clone.
+    env.update(GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1")
+
+    def git(*args):
+        result = subprocess.run(
+            ["git", "--no-replace-objects", *args],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+        )
+        require(result.returncode == 0, "plugin commit or manifest unavailable locally")
+        return result.stdout
+
+    require(
+        not git("rev-parse", "--show-prefix").strip(),
+        "supply the plugin repository root",
+    )
+    require(
+        git("cat-file", "-t", revision).strip() == b"commit", "expected a plugin commit"
+    )
+    # Git stores a symlink's destination as a blob too. Inspect the tree mode
+    # before reading JSON, without consulting or changing the working tree.
+    entry = git("ls-tree", revision, "--", manifest)
+    require(
+        entry.startswith((b"100644 blob ", b"100755 blob ")),
+        "expected a regular plugin manifest",
+    )
+    data = json.loads(
+        git("cat-file", "blob", f"{revision}:{manifest}"),
+        object_pairs_hook=unique_object,
+        parse_constant=reject_constant,
+    )
+    require(
+        isinstance(data, dict)
+        and data.get("name") == "compound-engineering"
+        and data.get("version") == plugin["version"],
+        "plugin name or version does not match the committed manifest",
+    )
+
+
+def evaluate(record, root, plugin_repo=None):
     """Summarize observations without conferring adoption authority."""
     require_keys(record, ("schema_version", "plugin", "criteria"))
     # Version of this local record format; unrelated to the plugin release.
@@ -122,6 +173,8 @@ def evaluate(record, root):
             )
         verify_evidence(criterion["evidence"], root)
         counts[criterion["status"]] += 1
+    if counts["PASS"]:
+        verify_plugin(record["plugin"], plugin_repo)
     ready = counts["PASS"] == len(CRITERIA)
     disposition = "ready_for_review" if ready else "defer"
     if counts["FAIL"]:
@@ -139,6 +192,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", type=Path)
     parser.add_argument("--root", required=True, type=Path, help="Local evidence root")
+    parser.add_argument(
+        "--plugin-repo",
+        type=Path,
+        help="Local plugin source repository, required for any PASS",
+    )
     args = parser.parse_args(argv)
     try:
         record = json.loads(
@@ -146,7 +204,7 @@ def main(argv=None):
             object_pairs_hook=unique_object,
             parse_constant=reject_constant,
         )
-        report = evaluate(record, args.root)
+        report = evaluate(record, args.root, args.plugin_repo)
     except (OSError, RuntimeError):
         print(
             "invalid trial record: record or evidence unavailable or unresolvable",

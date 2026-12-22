@@ -25,6 +25,7 @@ from pathlib import Path
 
 from assetutilities.calculations import (
     lifecycle_cost,
+    riser_dynamics,
     riser_viv,
     scr_fatigue,
     wellhead_fatigue,
@@ -267,7 +268,9 @@ def pipeline_page():
         checks.append(
             {
                 "check": "containment",
-                "basis": "library-simplified burst expression; engineering acceptance NOT_EVALUATED",
+                "reference": "D201",
+                "basis": "library-simplified burst expression",
+                "engineering_acceptance": "NOT_EVALUATED",
                 "pressure_Pa": pressure,
                 "utilization": u,
                 "screening_status": "PASS" if u <= 1.0 else "FAIL",
@@ -286,10 +289,21 @@ def pipeline_page():
     # Unity is the library's combined-utilization definition (same module).
     combined = {
         "check": "combined loading",
+        "reference": "D605",
+        "basis": "library-simplified bending, pressure and axial interaction",
+        "engineering_acceptance": "NOT_EVALUATED",
+        "pressure_Pa": inputs["delta_p_Pa"],
         "utilization": buckling,
         "screening_status": "PASS" if buckling <= 1.0 else "FAIL",
     }
     results = {
+        "engineering_acceptance": "NOT_EVALUATED",
+        "comparison_standard": "DNV-OS-F101 (October 2013), Section 5",
+        "burst": {
+            "reference": "D202",
+            "basis": "library-simplified thin-wall expression",
+            "engineering_acceptance": "NOT_EVALUATED",
+        },
         "burst_Pa": burst,
         "containment": checks,
         "local_buckling": combined,
@@ -323,10 +337,16 @@ def pipeline_page():
             "burst",
         )
         + table(checks + [combined]),
-        "The source module cites DNV OS-F101 (2013); these burst and combined-loading "
-        "expressions are library-simplified and do not reproduce its cited equations. "
+        "Comparison only against DNV-OS-F101 (October 2013), Section 5. "
+        "D201 covers pressure containment, D202 burst resistance and D605 "
+        "load-controlled combined loading under internal overpressure. "
+        "The library-simplified expressions omit pressure-test limits and use "
+        "a different diameter basis and a linear pressure term. "
         "Pb=(2t/D) min(fy alpha_U, fu alpha_U / material divisor) alpha_fab; "
-        "U=P gamma_m gamma_SCPC/Pb. Library screening PASS/FAIL is not engineering acceptance.",
+        "U=P gamma_m gamma_SCPC/Pb. Combined loading uses (M/Mc)^2 + delta_p/pc + |S|/Sc. "
+        "Each resistance is divided by gamma_m gamma_SC. The pressure column gives local "
+        "incidental pressure for containment and net internal overpressure for combined loading. "
+        "Library screening PASS/FAIL is not engineering acceptance.",
     )
 
 
@@ -458,6 +478,14 @@ def riser_page():
     # Synthetic required-input Strouhal number, not the module's default correlation.
     inputs = {"U": 2.0, "D": 0.5, "St": 0.25, "f_n": 1.0}
     result = {
+        "crossflow_psd_amplitude": {
+            "status": "NOT_EVALUATED",
+            "value": None,
+            "reason": (
+                "Withdrawn (#318). The former expression gives velocity (m/s). "
+                "An RMS displacement needs a response model with damping and a lift spectrum."
+            ),
+        },
         "frequency_Hz": riser_viv.strouhal_frequency(
             inputs["U"], inputs["D"], inputs["St"]
         ),
@@ -471,7 +499,11 @@ def riser_page():
         result,
         COMMON_CAVEATS
         + " No empirical lock-in, drag, amplitude or fatigue correlation is qualified.",
-        [riser_viv.strouhal_frequency, riser_viv.reduced_velocity],
+        [
+            riser_viv.strouhal_frequency,
+            riser_viv.reduced_velocity,
+            riser_dynamics.crossflow_psd_amplitude,
+        ],
         method="f=St U/D; Vr=U/(fn D). Source: repository riser_viv.py, citing Strouhal (1878). "
         "St is supplied explicitly as a synthetic input; it is not a recommended coefficient.",
     )

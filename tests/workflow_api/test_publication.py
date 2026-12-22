@@ -724,3 +724,63 @@ def test_real_hf_adapter_is_env_backed_never_faked(monkeypatch):
     monkeypatch.setitem(sys.modules, "huggingface_hub", None)  # force ImportError
     with pytest.raises(hf_port_mod.HfUnavailableError):
         adapter.create_commit(objects={}, card=b"")
+
+
+def test_failed_projection_cannot_publish_metric_observations():
+    with pytest.raises(projection_mod.ProjectionError, match="metric"):
+        _build_projection(terminal_status="reproducible_failure")
+
+
+def test_published_failure_cannot_be_relabelled_for_analysis():
+    from assetutilities.workflow_api import report
+
+    projection = _build_projection(
+        terminal_status="reproducible_failure", metric_observations=[]
+    )
+    machine, _, ledger = _machine(projection=projection)
+    _drive(machine, "accepted")
+    run = {
+        "run_id": projection.run_id,
+        "hf_revision": machine.candidate_revision,
+        "status": "reproducible_failure",
+        "optional": {"diagnostics": "reproduced"},
+    }
+    page = report.render_report(
+        algorithm=projection.algorithm_id, runs=[run], ledger=ledger.records(), pinned=True
+    )
+    assert "reproduced" in page and "failed-run" in page
+
+    # A report author cannot upgrade an accepted failure in a detached copy.
+    ledger.records()[0]["terminal_status"] = "succeeded"
+    run.update(status="succeeded", optional={"insights": "unsupported"})
+    with pytest.raises(oc.OutputContractError, match="status"):
+        report.render_report(
+            algorithm=projection.algorithm_id, runs=[run], ledger=ledger.records(), pinned=True
+        )
+
+
+def test_publication_preserves_success_and_immutable_evidence():
+    import json
+
+    machine, _, ledger = _machine()
+    _drive(machine, "report_pinned")
+    record = ledger.append_publication(
+        projection=machine.projection,
+        journal_entries=machine.journal.entries,
+        accepted_proof={
+            "verified_hf_revision": machine.candidate_revision,
+            "verified_report_commit": machine.journal.proof_for("report_pinned")["source_report_commit"],
+            "cross_system_verification": True,
+        },
+    )
+    record["terminal_status"] = "reproducible_failure"
+    ledger.records()[0]["hf_revision"] = "main"
+    stored = json.loads(ledger.to_jsonl())
+    assert stored["terminal_status"] == "succeeded"
+    assert stored["hf_revision"] == machine.candidate_revision
+
+
+def test_projection_retains_validated_observations_from_an_iterator():
+    observations = _build_projection().metric_observations
+    projection = _build_projection(metric_observations=iter(observations))
+    assert projection.metric_observations == observations

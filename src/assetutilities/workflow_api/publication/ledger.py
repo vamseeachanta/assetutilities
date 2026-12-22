@@ -5,7 +5,8 @@
 
 The Publication acceptance ledger is the authority plane's SOLE eligibility source
 and lives in the SOURCE REPO, never in the Hugging Face dataset. A run is
-analysis-eligible iff an append-only Publication record accepts it here.
+eligible for display when accepted here. A published failure remains eligible
+only for diagnostics and run health.
 
 Design invariants (from the approved+remediated #3433 plan):
 
@@ -79,13 +80,14 @@ class Ledger:
         record = {
             "run_id": projection.run_id,
             "algorithm_id": projection.algorithm_id,
+            "terminal_status": projection.terminal_status,
             "hf_revision": accepted_proof["verified_hf_revision"],
             "report_commit": accepted_proof["verified_report_commit"],
             "state": "published",
             "published": True,
         }
         self._entries.append(record)
-        return record
+        return record.copy()
 
     def append_rejected_disposition(self, *, run_id: Any, revision: Any, reason: str) -> dict:
         """Append an irreparable candidate's terminal rejected disposition (append-only)."""
@@ -97,7 +99,7 @@ class Ledger:
             "published": False,
         }
         self._entries.append(record)
-        return record
+        return record.copy()
 
     # -- proof re-validation ----------------------------------------------
     @staticmethod
@@ -121,7 +123,7 @@ class Ledger:
 
     # -- eligibility (SOLE authority) -------------------------------------
     def records(self) -> list:
-        return list(self._entries)
+        return [record.copy() for record in self._entries]
 
     def eligible_run_ids(self) -> set:
         """The published run_ids (reuses :func:`report.eligible_run_ids`)."""

@@ -1,0 +1,1 @@
+- Add a read-only check for the isolated trial worktree, its starting commit and artifact policy. Permit the trial glossary in the repository structure (#83).

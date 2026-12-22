@@ -32,7 +32,7 @@ The build executes only the registered visualization workflow through
 | --- | --- | --- |
 | Pipeline | `calculations/pipeline_dnv.py`: burst, pressure containment, combined loading, von Mises; source module cites DNV OS-F101 (2013) | The burst and combined-loading routines use library-simplified expressions and do not reproduce the cited standard equations. Containment screening inherits the simplified burst capacity; linked docstrings do not establish standard compliance for this demonstration. Synthetic factors are explicit inputs. Buckle arrest is `NOT_EVALUATED`. |
 | SCR fatigue | `calculations/scr_fatigue.py`: S-N life, touchdown damage, VIV screening; cites OTC (1987, 2001) | Synthetic S-N curve. Low-KC damage is `NOT_EVALUATED` because its soil coefficient lacks an independently qualified basis. VIV coefficients are inherited implementation behavior, without independently qualified paper evidence. |
-| Riser VIV | `calculations/riser_viv.py`: frequency and reduced velocity; cites Strouhal (1878) | Strouhal number is explicitly supplied; no lock-in or amplitude assessment. |
+| Riser VIV | `calculations/riser_viv.py`: frequency and reduced velocity; cites Strouhal (1878) | Strouhal number is explicitly supplied; no lock-in assessment. Cross-flow RMS displacement is `NOT_EVALUATED` with a null value. The withdrawn expression returned velocity (#318). |
 | Wellhead fatigue | `calculations/wellhead_fatigue.py`: S-N cycles, annual damage and life; cites OTC (1989) | Synthetic curve and cycle rate; no service-life prediction. |
 | Lifecycle cost | `calculations/lifecycle_cost.py`: discounted cost and output; ISO 15663-2:2001 (BS EN ISO 15663-2:2001) | Library arithmetic only; arbitrary currency/output units and synthetic discount rates, with year zero first. |
 | Traceable units | `units/quantity.py`, `units/registry.py`, `units/traceability.py` | SI prefix conversion and rectangle area; no physical design criterion. |
@@ -43,6 +43,40 @@ Source names above identify the library's existing references, not independent
 validation of those publications. No licensed standard tables are reproduced.
 Every generated code link is pinned to the reported build revision and source
 line. Review the implementing function before using a result outside this demo.
+
+## Pipeline qualification limits
+
+The [DNV publisher catalogue](https://rules.dnv.com/servicedocuments/dnvpm)
+identifies the October 2013 edition of DNV-OS-F101, *Submarine Pipeline
+Systems*. Section 5 of that edition places pressure containment (bursting)
+in D200 and local buckling under combined loading in D600. The D300 and D500 pointers in the migrated
+module refer to general local buckling and propagation buckling respectively.
+
+| Library call | Section 5 comparison | What prevents qualification |
+| --- | --- | --- |
+| `burst_pressure_capacity` | D202, pressure resistance, p. 73 | The screen uses outside diameter and a fabrication multiplier. The reference uses diameter less wall and a different stress conversion. Nominal wall and caller strengths need a traceable design basis. |
+| `pressure_containment_check` | D201, pressure limits, p. 73 | The screen compares local incidental pressure with one factored resistance. It lacks external pressure and the mill and system test limits. |
+| `local_buckling_combined_loading` | D605, load control with internal overpressure, pp. 76–77 | The screen adds linear pressure and axial ratios to squared bending. The reference couples bending and axial force and squares a modified pressure ratio. The screen does not check the permitted diameter-to-wall and axial load ranges. |
+
+The comparison identifies differences only. Neither an authorized project
+copy nor independent verification of strengths, wall allowances, pressure
+conditions and safety classes is on record (#192). The default factors
+carry no design approval. In particular, the gallery's synthetic geometry
+and unity factors are for arithmetic checks only. No design decision can
+be inferred from them.
+
+The gallery exports `engineering_acceptance` as `NOT_EVALUATED` for the
+pipeline and each screening row. The following limits describe the software.
+
+- All inputs must be finite. Diameter and wall thickness (m), strengths (Pa)
+  and dimensionless factors must be positive.
+- Containment uses nonnegative local incidental pressure (Pa). The product of
+  material and containment safety factors multiplies the pressure demand.
+- Combined loading accepts signed moment (N m) and axial force (N), and
+  nonnegative net internal overpressure (Pa). It divides each resistance by
+  the product of material and buckling safety factors before squaring the
+  bending ratio and adding the pressure and absolute axial ratios.
+  External collapse falls outside this screen.
 
 ## Worked example: synthetic pressure containment
 

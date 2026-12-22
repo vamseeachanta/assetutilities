@@ -61,7 +61,7 @@ def branch_name(ref, remotes=()):
     return ref.removeprefix("refs/heads/")
 
 
-def classify(refs, merged, current, base, month=None, remotes=()):
+def classify(refs, merged, current, base, month=None, remotes=(), checked_out=()):
     """Classify reachability independently of the optional monthly convention."""
     retained = retention_months(month) if month is not None else set()
     merged = set(merged)
@@ -74,6 +74,8 @@ def classify(refs, merged, current, base, month=None, remotes=()):
             status = "protected"
         elif not remote and ref == current:
             status = "current"
+        elif ref in checked_out:
+            status = "protected"
         else:
             status = "merged_review" if ref in merged else "unmerged"
         row = {"ref": ref, "status": status}
@@ -85,6 +87,15 @@ def classify(refs, merged, current, base, month=None, remotes=()):
             )
         rows.append(row)
     return rows
+
+
+def _resolve_symref(ref, symbolic_targets):
+    """Follow symbolic refs without looping on cycles."""
+    seen = set()
+    while ref in symbolic_targets and ref not in seen:
+        seen.add(ref)
+        ref = symbolic_targets[ref]
+    return ref
 
 
 def inspect(repo, base, month=None):
@@ -105,35 +116,76 @@ def inspect(repo, base, month=None):
         if error.returncode != 1:
             raise
         current = None
-    listing = git(repo, "for-each-ref", "--format=%(refname)%09%(symref)",
+    # An occupied branch can point at the base before its first commit. Ask
+    # Git for a flag so local paths never enter the report or its parser.
+    # Ask Git for the upstream's full ref. Its branch name can differ from
+    # the local one, and a second remote may carry the same short name.
+    listing = git(repo, "for-each-ref",
+                  "--format=%(refname)%09%(symref)%09%(upstream)%09"
+                  "%(if)%(worktreepath)%(then)active%(end)",
                   "refs/heads/", "refs/remotes/")
     refs = []
+    symbolic_targets = {}
+    upstreams = {}
+    active_refs = set()
+    remote_heads = []
     for line in listing.splitlines():
-        ref, symbolic = line.split("\t", 1)
-        if not symbolic:
+        ref, symbolic, upstream, active = line.split("\t")
+        if symbolic:
+            symbolic_targets[ref] = symbolic
+            if ref.startswith("refs/remotes/") and ref.endswith("/HEAD"):
+                remote_heads.append(ref)
+        else:
             refs.append(ref)
+        if upstream:
+            upstreams[ref] = upstream
+        if active:
+            active_refs.add(ref)
+    protected_refs = set()
+    # A cached remote HEAD can name a default other than main or master.
+    # Preserve its exact target without protecting other remotes' peers.
+    for ref in remote_heads:
+        protected_refs.add(_resolve_symref(ref, symbolic_targets))
+    # Follow each occupied branch's upstream chain (e.g. working -> local
+    # integration -> origin/integration) without protecting idle branches.
+    # Track walked nodes separately so a remote HEAD targeting an intermediate
+    # branch cannot stop the active upstream walk.
+    visited_upstreams = set()
+    for ref in active_refs:
+        cursor = _resolve_symref(ref, symbolic_targets)
+        while cursor and cursor not in visited_upstreams:
+            visited_upstreams.add(cursor)
+            protected_refs.add(cursor)
+            next_ref = upstreams.get(cursor)
+            cursor = _resolve_symref(next_ref, symbolic_targets) if next_ref else None
     merged = git(repo, "for-each-ref", "--merged", base_commit,
                  "--format=%(refname)", "refs/heads/", "refs/remotes/").splitlines()
     return {
         "base": base, "base_commit": base_commit,
         "current": current.removeprefix("refs/heads/") if current else None,
         "remote_state": "local_cache_only",
-        "branches": classify(refs, merged, current, base_ref, month, remotes),
+        "branches": classify(refs, merged, current, base_ref, month, remotes, protected_refs),
     }
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", type=Path, default=Path("."))
+    parser.add_argument("--repo", type=Path, action="append",
+                        help="checkout to inspect (repeat for a batch, default: current directory)")
     parser.add_argument("--base", required=True, help="explicit integration base")
     parser.add_argument("--month", help="optional YYYYMM convention report")
     parser.add_argument("--fail-on-findings", action="store_true")
     args = parser.parse_args(argv)
     try:
-        report = inspect(args.repo, args.base, args.month)
-        output = json.dumps(report, indent=2, sort_keys=True)
-        findings = any(row["status"] == "merged_review" for row in report["branches"])
-        print(output)
+        # Finish every inspection before printing, so a failed batch never
+        # looks complete. Keep paths out of JSON and preserve input order.
+        reports = [inspect(repo, args.base, args.month) for repo in args.repo or [Path(".")]]
+        output = reports[0] if len(reports) == 1 else {"repositories": reports}
+        findings = any(
+            row["status"] == "merged_review"
+            for report in reports for row in report["branches"]
+        )
+        print(json.dumps(output, indent=2, sort_keys=True))
         return int(args.fail_on_findings and findings)
     except Exception:
         # Unexpected inspection errors use the same redacted exit contract.

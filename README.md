@@ -50,6 +50,31 @@ Where to change what: [docs/README.md](docs/README.md) has the routing table by 
 
 ## Development
 
+### First run on a shared workstation
+
+- Check that Git, Bash, uv and Python 3.12 are on the path. Work on a
+  feature branch in the existing checkout. Confirm `git status --short`
+  before editing and keep local configuration and data outside Git.
+- Locate the shared digitalmodel repository. The command below assumes
+  adjacent repositories. It exports just the version metadata and Python
+  sources from the commit pinned by CI into the ignored `.cache/digitalmodel`
+  directory. Local edits and the current branch in digitalmodel stay intact.
+- From the assetutilities root, run the following commands for a first check.
+
+```bash
+uv run --locked --no-dev --group test --python 3.12 python scripts/maintenance/prepare_calculation_source.py ../digitalmodel
+bash scripts/ci/fast_check.sh
+```
+
+Expect `fast_check: passed`. A missing revision requires fetching the
+pinned commit in the shared repository. The helper refuses to overwrite
+an existing cache. Compare its `.cache/digitalmodel/REVISION` with
+[`action.yml`](.github/actions/calculation-source/action.yml) before reusing
+it. Keep any older cache under a different name when updating the pin.
+The test command gives the cache precedence over `PYTHONPATH`.
+
+### Development tools
+
 ```bash
 uv sync --group dev
 uv run pre-commit install

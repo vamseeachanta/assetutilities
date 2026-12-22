@@ -1,0 +1,1 @@
+- Explain prefix contracts, root tests and non-module test suites in the test selection diagnostic without changing which tests run (#85).

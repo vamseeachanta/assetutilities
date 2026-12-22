@@ -1,0 +1,2 @@
+- Run pull request checks with locked test or documentation dependencies and run the gate contracts once.
+- Load the pinned calculation source before tests and gallery builds. Check pipeline, fatigue and units arithmetic on every pull request. Run the full gallery CLI checks nightly.
