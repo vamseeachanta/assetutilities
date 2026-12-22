@@ -430,3 +430,142 @@ def test_manifest_must_be_a_regular_file_in_the_pinned_tree(tmp_path):
     result = run_trial(tmp_path, observed_record(tmp_path, linked), linked)
     assert result.returncode == 2
     assert "manifest" in result.stderr and not result.stdout
+
+
+@pytest.mark.parametrize("ref_kind", ["branch", "tag", "annotated_tag"])
+def test_hex_ref_or_tag_cannot_spoof_plugin_commit_id(tmp_path, ref_kind):
+    """A 40-hex branch/tag name or annotated tag OID is not the commit's own SHA."""
+    repo = tmp_path / "spoof"
+    repo.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", str(repo), *args], text=True, env=env
+        ).strip()
+
+    git("init", "-b", "main", "--template=")
+    manifest = repo / "plugins/compound-engineering/.claude-plugin/plugin.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"name":"compound-engineering","version":"2.3.4"}')
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "fixture",
+    )
+    fake_id = "0" * 40
+    if ref_kind == "branch":
+        git("branch", fake_id, "HEAD")
+        claimed = fake_id
+    elif ref_kind == "tag":
+        git("tag", fake_id, "HEAD")
+        claimed = fake_id
+    else:
+        git(
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.org",
+            "-c",
+            "tag.gpgsign=false",
+            "tag",
+            "-a",
+            "v2.3.4",
+            "-m",
+            "annotated fixture tag",
+        )
+        claimed = git("rev-parse", "refs/tags/v2.3.4")
+
+    spoofed = (repo, claimed)
+    result = run_trial(tmp_path, observed_record(tmp_path, spoofed), spoofed)
+    assert result.returncode == 2
+    assert "plugin" in result.stderr
+    assert not result.stdout
+
+
+@pytest.mark.parametrize("bad_repo", ["missing", "file", "git_dir"])
+def test_invalid_plugin_repo_paths_are_rejected_cleanly(tmp_path, plugin_repo, bad_repo):
+    """Missing paths, files, and .git metadata dirs must not bypass root checks."""
+    record = observed_record(tmp_path, plugin_repo)
+    if bad_repo == "missing":
+        target = tmp_path / "does-not-exist"
+    elif bad_repo == "file":
+        target = tmp_path / "not-a-dir.txt"
+        target.write_text("fixture", encoding="utf-8")
+    else:
+        target = plugin_repo[0] / ".git"
+    result = run_trial(tmp_path, record, (target,))
+    assert result.returncode == 2
+    assert "plugin" in result.stderr
+    assert str(target) not in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+
+
+@pytest.mark.parametrize("bad_manifest", ["directory", "non_object_json"])
+def test_non_regular_or_non_object_manifest_is_rejected(tmp_path, bad_manifest):
+    """A directory or non-object JSON at plugin.json cannot verify a plugin."""
+    repo = tmp_path / "bad_manifest"
+    repo.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", str(repo), *args], text=True, env=env
+        ).strip()
+
+    git("init", "-b", "main", "--template=")
+    manifest = repo / "plugins/compound-engineering/.claude-plugin/plugin.json"
+    if bad_manifest == "directory":
+        (manifest / "nested.json").parent.mkdir(parents=True)
+        (manifest / "nested.json").write_text('{"name":"compound-engineering","version":"2.3.4"}')
+    else:
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('["compound-engineering", "2.3.4"]')
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "fixture",
+    )
+    broken = (repo, git("rev-parse", "HEAD"))
+    result = run_trial(tmp_path, observed_record(tmp_path, broken), broken)
+    assert result.returncode == 2
+    assert "invalid trial record" in result.stderr
+    assert not result.stdout
+
+
+def test_fail_only_record_does_not_require_plugin_repo(tmp_path):
+    """A FAIL observation without a pinned revision still governs disposition."""
+    artifact = tmp_path / "failure-note.txt"
+    artifact.write_text("Synthetic failure evidence.\n", encoding="utf-8")
+    record = deferred_record()
+    record["criteria"]["install_clean"] = {
+        "status": "FAIL",
+        "reason": "Synthetic failure before pinning a plugin revision.",
+        "evidence": [
+            {
+                "path": artifact.name,
+                "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+            }
+        ],
+    }
+    result = run_trial(tmp_path, record)
+    assert result.returncode == 1
+    report = json.loads(result.stdout)
+    assert report["disposition"] == "do_not_roll_out"
+    assert report["counts"] == {"PASS": 0, "FAIL": 1, "NOT_EVALUATED": 4}
+    assert report["ready_for_maintainer_review"] is False

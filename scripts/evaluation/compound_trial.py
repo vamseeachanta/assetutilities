@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -76,6 +77,7 @@ def verify_evidence(evidence, root):
         require(artifact.is_file(), "evidence must be a regular file")
         with artifact.open("rb") as stream:
             info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode), "evidence must be a regular file")
             require(info.st_size > 0, "empty evidence file")
             file_id = (info.st_dev, info.st_ino)
             require(file_id not in seen, "duplicate evidence file")
@@ -91,7 +93,10 @@ def verify_evidence(evidence, root):
 
 def verify_plugin(plugin, repo):
     """Read the committed plugin manifest, independent of local edits or tags."""
-    require(repo is not None, "passing observations require --plugin-repo")
+    require(
+        repo is not None and repo.is_dir(),
+        "passing observations require an existing --plugin-repo directory",
+    )
     revision = plugin["revision"]
     manifest = "plugins/compound-engineering/.claude-plugin/plugin.json"
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -108,22 +113,40 @@ def verify_plugin(plugin, repo):
         require(result.returncode == 0, "plugin commit or manifest unavailable locally")
         return result.stdout
 
+    inside_git_dir = git("rev-parse", "--is-inside-git-dir").strip() == b"true"
+    is_bare = git("rev-parse", "--is-bare-repository").strip() == b"true"
     require(
-        not git("rev-parse", "--show-prefix").strip(),
+        (not inside_git_dir or is_bare)
+        and not git("rev-parse", "--show-prefix").strip(),
         "supply the plugin repository root",
     )
+    # Reject branches or tags named like a 40-hex commit ID and annotated tag OIDs.
     require(
-        git("cat-file", "-t", revision).strip() == b"commit", "expected a plugin commit"
+        git("cat-file", "-t", revision).strip() == b"commit"
+        and git("rev-parse", "--verify", f"{revision}^{{commit}}").strip()
+        == revision.encode("ascii"),
+        "expected a plugin commit",
     )
     # Git stores a symlink's destination as a blob too. Inspect the tree mode
     # before reading JSON, without consulting or changing the working tree.
-    entry = git("ls-tree", revision, "--", manifest)
+    entries = [
+        item
+        for item in git("ls-tree", "-z", revision, "--", manifest).split(b"\0")
+        if item
+    ]
+    require(len(entries) == 1, "expected a regular plugin manifest")
+    header, sep, entry_path = entries[0].partition(b"\t")
+    parts = header.split(b" ")
     require(
-        entry.startswith((b"100644 blob ", b"100755 blob ")),
+        sep == b"\t"
+        and entry_path == manifest.encode("ascii")
+        and len(parts) == 3
+        and parts[0] in {b"100644", b"100755"}
+        and parts[1] == b"blob",
         "expected a regular plugin manifest",
     )
     data = json.loads(
-        git("cat-file", "blob", f"{revision}:{manifest}"),
+        git("cat-file", "blob", parts[2].decode("ascii")),
         object_pairs_hook=unique_object,
         parse_constant=reject_constant,
     )

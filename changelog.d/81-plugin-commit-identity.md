@@ -1,0 +1,1 @@
+- Verify exact commit OIDs, regular manifest blobs, and valid repository roots in `scripts/evaluation/compound_trial.py` (#81).
