@@ -41,14 +41,20 @@ def _group_files_by_stem(
     patterns = [
         (stem, _stem_pattern(stem)) for stem in sorted(groups, key=len, reverse=True)
     ]
-    suffixes = tuple(extensions)
-    for name in os.listdir(directory):
-        if not name.endswith(suffixes):
-            continue
-        for stem, pattern in patterns:
-            if pattern.search(name):
-                groups[stem].append(os.path.join(directory, name))
-                break
+    # Strip the complete extension before comparing stems (e.g. .csv.gz).
+    suffixes = sorted(
+        ("." + ext.lstrip(".") for ext in extensions), key=len, reverse=True
+    )
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            suffix = next((s for s in suffixes if entry.name.endswith(s)), None)
+            if suffix is None or not entry.is_file():
+                continue
+            file_stem = entry.name.removesuffix(suffix)
+            for stem, pattern in patterns:
+                if pattern.search(file_stem):
+                    groups[stem].append(entry.path)
+                    break
     return groups
 
 
