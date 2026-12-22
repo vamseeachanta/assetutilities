@@ -12,6 +12,8 @@ regression cannot silently reappear.
 
 The registered workflows (assetutilities#256) need the same care: setup.py copies the
 registry and the examples into the wheel, so that ``run_workflow(id)`` finds them there.
+For release builds, check the source archives alongside the wheels. A MANIFEST.in
+graft can include local results even when the wheel builder filters them out.
 
 Usage: python scripts/maintenance/check_wheel_package_data.py <dist_dir>
 """
@@ -20,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -63,7 +66,15 @@ def main(dist_dir: str) -> int:
         for wheel in wheels:
             if check_wheel(wheel, expected):
                 return 1
-    except (OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
+        for archive in sorted(Path(dist_dir).glob("*.tar.gz")):
+            check_sdist(archive, expected)
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        zipfile.BadZipFile,
+        tarfile.TarError,
+        ValueError,
+    ) as exc:
         print(
             f"ERROR: cannot verify package data against the checkout: {exc}",
             file=sys.stderr,
@@ -72,9 +83,53 @@ def main(dist_dir: str) -> int:
     return 0
 
 
+def check_sdist(archive: Path, expected: dict[str, Path]) -> None:
+    """Compare source resources in place, without extracting any files."""
+    remaining = {path.relative_to(ROOT).as_posix(): path for path in expected.values()}
+    prefix = archive.name.removesuffix(".tar.gz") + "/"
+    with tarfile.open(archive, "r:gz") as dist:
+        for member in dist:
+            if member.isdir():
+                continue
+            if not member.name.startswith(prefix):
+                raise ValueError(f"{archive.name} has an unexpected source root")
+            name = member.name.removeprefix(prefix)
+            if (
+                not name.startswith(
+                    ("src/assetutilities/base_configs/", "examples/workflows/")
+                )
+                and name != "docs/registry/workflows.yaml"
+            ):
+                continue
+            source = remaining.pop(name, None)
+            if source is None or not member.isfile():
+                raise ValueError(
+                    f"{archive.name} has an unexpected, repeated or linked resource"
+                )
+            with dist.extractfile(member) as stream:
+                if (
+                    member.size != source.stat().st_size
+                    or stream.read() != source.read_bytes()
+                ):
+                    raise ValueError(f"{archive.name} stale resource: {name}")
+    if remaining:
+        raise ValueError(f"{archive.name} missing resource: {min(remaining)}")
+    print(f"OK: {archive.name} matches the tracked runtime resources.")
+
+
 def check_wheel(wheel: Path, expected: dict[str, Path]) -> int:
     with zipfile.ZipFile(wheel) as z:
-        names = set(z.namelist())
+        names = set()
+        for member in z.infolist():
+            name = member.filename
+            if member.is_dir():
+                continue
+            if name.startswith(("assetutilities/base_configs/", WORKFLOW_DATA)):
+                if name not in expected or name in names:
+                    raise ValueError(
+                        f"{wheel.name} has an unexpected or repeated resource"
+                    )
+            names.add(name)
         for member, path in expected.items():
             if member not in names or z.read(member) != path.read_bytes():
                 print(
