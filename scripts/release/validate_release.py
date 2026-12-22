@@ -7,13 +7,65 @@ online edition retrieved 2026-10-20. See docs/sub_release/pypi.md for sources.
 """
 
 import argparse
+from email.parser import BytesHeaderParser
+import re
 import sys
+import tarfile
 from pathlib import Path
+import zipfile
 
 import tomllib
 
 
-def validate(project: Path, tag: str, output: Path) -> str:
+def _distribution_name(name: str) -> str:
+    """Use the normalized name shared by wheel and source filenames."""
+    return re.sub(r"[-_.]+", "_", name).lower()
+
+
+def _check_metadata(data: bytes, name: str, version: str, archive: Path) -> None:
+    headers = BytesHeaderParser().parsebytes(data)
+    names = headers.get_all("Name", [])
+    if (
+        len(names) != 1
+        or _distribution_name(names[0]) != name
+        or headers.get_all("Version") != [version]
+    ):
+        raise ValueError(f"{archive.name} metadata does not match the release")
+
+
+def _check_distributions(output: Path, name: str, version: str) -> None:
+    """Inspect exactly the files that the publisher will receive, without extraction."""
+    prefix = f"{name}-{version}"
+    source = output / f"{prefix}.tar.gz"
+    wheels = []
+    for path in output.iterdir():
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("unexpected entry in release output")
+        if path == source or path.name == ".gitignore":  # uv creates this hidden file
+            continue
+        if not (path.name.startswith(prefix + "-") and path.suffix == ".whl"):
+            raise ValueError(f"unexpected release file {path.name}")
+        wheels.append(path)
+    if not wheels or not source.is_file():
+        raise ValueError("release requires both a wheel and a source distribution")
+
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as archive:
+            members = [
+                n for n in archive.namelist() if n.endswith(".dist-info/METADATA")
+            ]
+            if members != [f"{prefix}.dist-info/METADATA"]:
+                raise ValueError(f"{wheel.name} needs one matching METADATA file")
+            _check_metadata(archive.read(members[0]), name, version, wheel)
+    with tarfile.open(source, "r:gz") as archive:
+        members = [m for m in archive if m.name == f"{prefix}/PKG-INFO"]
+        if len(members) != 1 or not members[0].isfile():
+            raise ValueError(f"{source.name} needs one regular root PKG-INFO file")
+        with archive.extractfile(members[0]) as stream:
+            _check_metadata(stream.read(), name, version, source)
+
+
+def validate(project: Path, tag: str, output: Path, *, built: bool = False) -> str:
     """Reject inconsistent metadata and stale outputs without changing files."""
     try:
         with (project / "pyproject.toml").open("rb") as stream:
@@ -29,7 +81,12 @@ def validate(project: Path, tag: str, output: Path) -> str:
         raise ValueError("cannot read a static project.version") from error
     if tag != f"v{version}":
         raise ValueError("release tag must equal v followed by project.version")
-    if output.exists() and (not output.is_dir() or any(output.iterdir())):
+    if built:
+        name = metadata.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("a project.name is required for distribution checks")
+        _check_distributions(output, _distribution_name(name), version)
+    elif output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(
             "output must be a new or empty directory; retain old artifacts"
         )
@@ -41,10 +98,19 @@ def main() -> int:
     parser.add_argument("project", type=Path)
     parser.add_argument("tag")
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--built", action="store_true", help="verify completed distributions"
+    )
     args = parser.parse_args()
     try:
-        version = validate(args.project, args.tag, args.output)
-    except (OSError, ValueError) as error:
+        version = validate(args.project, args.tag, args.output, built=args.built)
+    except (
+        OSError,
+        ValueError,
+        EOFError,
+        tarfile.TarError,
+        zipfile.BadZipFile,
+    ) as error:
         print(f"Release validation failed: {error}", file=sys.stderr)
         return 1
     print(f"Validated release {version}")

@@ -56,7 +56,12 @@ The helper first requires the exact tag `v` followed by the static project
 version. This prefix is a repository convention, not a PyPI requirement.
 Earlier repository tags omitted the prefix; new releases use `vX.Y.Z`.
 Dynamic versions are rejected by this helper. Then `uv build --no-sources`
-builds a source distribution and a wheel, and
+builds a source distribution and a wheel. Before running Twine, the helper
+checks each wheel's `METADATA` and the source archive's root `PKG-INFO`.
+Each archive must identify the same project and exact version as the tag
+and checkout. Missing archives, ambiguous metadata and unexpected files in
+the output directory stop the build. The helper allows uv's hidden
+`.gitignore` file. Finally,
 `uv run --no-project --with twine python -m twine check --strict` checks both.
 Use the helper's isolated Twine environment for this step. For example,
 Twine 5.1.1 with pkginfo 1.10.0 reports missing name and version for a valid
