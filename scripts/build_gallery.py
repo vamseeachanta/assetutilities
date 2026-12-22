@@ -267,7 +267,8 @@ def pipeline_page():
         checks.append(
             {
                 "check": "containment",
-                "basis": "library-simplified burst expression; engineering acceptance NOT_EVALUATED",
+                "basis": "library-simplified burst expression",
+                "engineering_acceptance": "NOT_EVALUATED",
                 "pressure_Pa": pressure,
                 "utilization": u,
                 "screening_status": "PASS" if u <= 1.0 else "FAIL",
@@ -286,10 +287,14 @@ def pipeline_page():
     # Unity is the library's combined-utilization definition (same module).
     combined = {
         "check": "combined loading",
+        "basis": "library-simplified bending, pressure and axial interaction",
+        "engineering_acceptance": "NOT_EVALUATED",
+        "pressure_Pa": inputs["delta_p_Pa"],
         "utilization": buckling,
         "screening_status": "PASS" if buckling <= 1.0 else "FAIL",
     }
     results = {
+        "engineering_acceptance": "NOT_EVALUATED",
         "burst_Pa": burst,
         "containment": checks,
         "local_buckling": combined,
@@ -326,7 +331,10 @@ def pipeline_page():
         "The source module cites DNV OS-F101 (2013); these burst and combined-loading "
         "expressions are library-simplified and do not reproduce its cited equations. "
         "Pb=(2t/D) min(fy alpha_U, fu alpha_U / material divisor) alpha_fab; "
-        "U=P gamma_m gamma_SCPC/Pb. Library screening PASS/FAIL is not engineering acceptance.",
+        "U=P gamma_m gamma_SCPC/Pb. Combined loading uses (M/Mc)^2 + delta_p/pc + |S|/Sc. "
+        "Each resistance is divided by gamma_m gamma_SC. The pressure column gives local "
+        "incidental pressure for containment and net internal overpressure for combined loading. "
+        "Library screening PASS/FAIL is not engineering acceptance.",
     )
 
 

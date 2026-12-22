@@ -44,6 +44,28 @@ validation of those publications. No licensed standard tables are reproduced.
 Every generated code link is pinned to the reported build revision and source
 line. Review the implementing function before using a result outside this demo.
 
+## Pipeline qualification limits
+
+The [DNV catalogue](https://rules.dnv.com/servicedocuments/dnvpm) identifies
+the October 2013 edition of DNV-OS-F101. The implementation in
+`digitalmodel.subsea.pipeline.simplified_checks` associates pressure containment
+with Section 5 D300 and combined loading with D500. These are topic locators.
+Clause titles, equations, factor definitions and applicability limits still need
+independent review against that edition (#192).
+
+The gallery exports `engineering_acceptance` as `NOT_EVALUATED` for the
+pipeline and each screening row. The following limits describe the software.
+
+- All inputs must be finite. Diameter and wall thickness (m), strengths (Pa)
+  and dimensionless factors must be positive.
+- Containment uses nonnegative local incidental pressure (Pa). The product of
+  material and containment safety factors multiplies the pressure demand.
+- Combined loading accepts signed moment (N m) and axial force (N), and
+  nonnegative net internal overpressure (Pa). It divides each resistance by
+  the product of material and buckling safety factors before squaring the
+  bending ratio and adding the pressure and absolute axial ratios.
+  External collapse falls outside this screen.
+
 ## Worked example: synthetic pressure containment
 
 Inputs are deliberately small arithmetic fixtures, rather than a pipe grade:

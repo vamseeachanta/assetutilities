@@ -17,6 +17,12 @@ def check_pipeline(result):
     U=(0.1/(pi/4))**2 + 0.1/2 + 0.1/pi. Equal normal stresses 5 Pa and zero
     shear give von Mises stress sqrt(25-25+25)=5 Pa.
     """
+    assert result["engineering_acceptance"] == "NOT_EVALUATED"
+    for row in [*result["containment"], result["local_buckling"]]:
+        assert row["engineering_acceptance"] == "NOT_EVALUATED"
+        assert "library-simplified" in row["basis"]
+    assert result["local_buckling"]["screening_status"] == "PASS"
+    assert [row["screening_status"] for row in result["containment"]] == ["PASS", "FAIL"]
     assert result["burst_Pa"][0] == pytest.approx(2)
     assert [r["utilization"] for r in result["containment"]] == pytest.approx(
         [0.5, 1.5]
