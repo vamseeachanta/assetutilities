@@ -1,4 +1,9 @@
-"""Compatibility imports for digitalmodel.drilling_riser.screening."""
+"""Compatibility imports for digitalmodel.drilling_riser.screening.
+
+The legacy pressure adjustment uses total weight in lbf divided by pi².
+Length is checked but does not enter the ratio. The attribution to Kim
+(1975) remains unverified. See docs/audits/riser-pipeline-347.md (#325).
+"""
 
 import warnings as _warnings
 

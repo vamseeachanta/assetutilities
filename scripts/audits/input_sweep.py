@@ -60,9 +60,17 @@ def cases():
             if fn.__module__ != module.__name__ and name not in getattr(module, "__all__", ()):
                 continue
             if name.startswith("_") or name in {
-                "crossflow_psd_amplitude", "kim_natural_frequency_with_pressure",  # #318, #325
+                "crossflow_psd_amplitude",  # withdrawn (#318)
                 "dnv_rp_c203_2011_d_curve", "excel_int_of_text",  # text only
             }:
+                continue
+            if name == "kim_natural_frequency_with_pressure":
+                # #325: synthetic migration case. Reference force is 1 lbf.
+                yield fn, dict(
+                    fn_vacuum_hz=1.0, internal_pressure_psi=0.0,
+                    external_pressure_psi=1.0, pipe_cross_section_in2=1.0,
+                    riser_length_ft=2.0, riser_weight_lbf=math.pi**2,
+                )
                 continue
             if name == "mcp_tool":
                 yield fn, {"payload": payloads[module.__name__.split(".")[-1]]}
@@ -170,6 +178,12 @@ def main():
         for path, value in leaves(args):
             field = "".join(f"[{k}]" if isinstance(k, int) else "." + k for k in path).lstrip(".")
             bad_values = [math.nan, math.inf, -math.inf, -value if value > 0 else -1]
+            if fn.__name__ == "kim_natural_frequency_with_pressure":
+                if field in ("riser_length_ft", "riser_weight_lbf"):
+                    bad_values.append(0.0)
+                elif field == "internal_pressure_psi":
+                    # 3 psi internal against 1 psi external gives a negative radicand.
+                    bad_values.append(3.0)
             if field in ("celsius", "fahrenheit", "temperature_f"):
                 bad_values.append(-500)
             for bad in bad_values:

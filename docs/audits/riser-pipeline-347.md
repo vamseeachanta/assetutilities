@@ -49,6 +49,26 @@ and the gallery is listed in `.github/actions/calculation-source/action.yml`.
 | `imas_scr_response_amplification` | No | not established |
 | `berner_riser_effective_tension` | Partial, `drilling_riser/stackup.py` · `effective_tension` omits offset | 10 − 2 × 3 + 1 lbf gives 5 lbf. Δ 0 after adding offset to the full-depth result |
 
+### Pressure adjustment evidence (#325)
+
+The likely match for the abbreviated Kim reference is
+[Kim and Hibbard, OTC-2192-MS (1975)](https://doi.org/10.4043/2192-MS).
+Its public abstract describes wave forces, particle velocities and hydrodynamic
+coefficients. It does not establish the pressure correction for a suspended
+riser. The full paper has not been verified. Treat the function name as a
+legacy identifier and the normalization as unqualified.
+
+For the implemented units, pressure difference (psi) times area (in²) gives
+a force (lbf). Dividing by total weight (lbf) over π² gives a dimensionless
+ratio. Multiplying that denominator by length (ft) would leave inverse feet
+inside a sum with unity. This dimensional check cannot establish the π² factor.
+
+The input sweep now covers the migration example above. At 3 psi internal
+pressure the net force is −2 lbf against a reference force of 1 lbf, so the
+radicand is negative and the call must raise. The regression in
+`tests/modules/calculations/test_drilling_riser_functions.py` also compares
+two lengths at fixed total weight to distinguish the two expressions.
+
 ## drilling_riser_integrity.py → drilling_riser/integrity.py
 
 | Function | Already in digitalmodel | Comparison |
