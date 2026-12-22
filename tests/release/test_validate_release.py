@@ -208,6 +208,13 @@ def test_wheel_regular_or_permission_only_metadata_accepted(validator, tmp_path,
         "sample_package-1.2.3/foo/../PKG-INFO",
         "sample_package-1.2.3/./PKG-INFO",
         "sample_package-1.2.3/../../PKG-INFO",
+        "sample_package-1.2.3/pkg-info",
+        r"sample_package-1.2.3\PKG-INFO",
+        "SAMPLE_PACKAGE-1.2.3/PKG-INFO",
+        r"sample_package-1.2.3\pkg-info",
+        "sample_package-1.2.3/PKG-INFO.",
+        r"C:\sample_package-1.2.3\PKG-INFO",
+        r"sample_package-1.2.3\foo\..\pkg-info",
     ],
 )
 def test_sdist_conflicting_root_or_alias_pkg_info_rejected(validator, tmp_path, rogue_name):
@@ -226,6 +233,79 @@ def test_sdist_conflicting_root_or_alias_pkg_info_rejected(validator, tmp_path, 
             archive.addfile(member, io.BytesIO(body))
     with pytest.raises(ValueError, match="PKG-INFO"):
         validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+@pytest.mark.parametrize(
+    "sole_name",
+    [
+        "sample_package-1.2.3/pkg-info",
+        r"sample_package-1.2.3\PKG-INFO",
+    ],
+)
+def test_sdist_non_canonical_sole_pkg_info_rejected(validator, tmp_path, sole_name):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    _, sdist = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    with tarfile.open(sdist, "w:gz") as archive:
+        member = tarfile.TarInfo(sole_name)
+        member.size = len(metadata)
+        archive.addfile(member, io.BytesIO(metadata))
+    with pytest.raises(ValueError, match="PKG-INFO"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+@pytest.mark.parametrize(
+    "rogue_name",
+    [
+        "sample_package-1.2.3.dist-info/metadata",
+        "SAMPLE_PACKAGE-1.2.3.DIST-INFO/METADATA",
+        r"sample_package-1.2.3.dist-info\METADATA",
+        r"sample_package-1.2.3.dist-info\metadata",
+        "sample_package-1.2.3.dist-info/METADATA.",
+        "sample_package-1.2.3.dist-info/foo/../metadata",
+        "sample_package-1.2.3.dist-info/../METADATA",
+        "other_pkg-9.9.9.dist-info/metadata",
+    ],
+)
+def test_wheel_conflicting_or_aliased_metadata_rejected(validator, tmp_path, rogue_name):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    rogue = b"Name: other-pkg\nVersion: 9.9.9\n"
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(rogue_name, rogue)
+    with pytest.raises(ValueError, match="METADATA"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+@pytest.mark.parametrize(
+    "sole_name",
+    [
+        "sample_package-1.2.3.dist-info/metadata",
+        r"sample_package-1.2.3.dist-info\METADATA",
+    ],
+)
+def test_wheel_non_canonical_sole_metadata_rejected(validator, tmp_path, sole_name):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    metadata = b"Name: sample-package\nVersion: 1.2.3\n"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(sole_name, metadata)
+    with pytest.raises(ValueError, match="METADATA"):
+        validator.validate(tmp_path, "v1.2.3", output, built=True)
+
+
+def test_wheel_legitimate_non_metadata_files_allowed(validator, tmp_path):
+    _write_project(tmp_path)
+    output = tmp_path / "dist"
+    wheel, _ = _build_valid_distributions(output)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("sample_package/__init__.py", b"")
+        archive.writestr("sample_package/metadata", b"Name: ignored\nVersion: 0.0.0\n")
+        archive.writestr("sample_package-1.2.3.dist-info/WHEEL", b"Wheel-Version: 1.0\n")
+    assert validator.validate(tmp_path, "v1.2.3", output, built=True) == "1.2.3"
 
 
 @pytest.mark.parametrize(

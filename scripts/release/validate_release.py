@@ -8,6 +8,7 @@ online edition retrieved 2026-10-20. See docs/sub_release/pypi.md for sources.
 
 import argparse
 from email.parser import BytesHeaderParser
+import ntpath
 import posixpath
 import re
 import stat
@@ -20,6 +21,7 @@ import tomllib
 
 # PEP 508 distribution name grammar.
 _VALID_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
+_WINDOWS_ILLEGAL_TRANS = str.maketrans(':<>|"?*', "_______")
 
 
 def _distribution_name(name: str) -> str:
@@ -46,13 +48,65 @@ def _is_regular_zip_member(info: zipfile.ZipInfo) -> bool:
     return file_type in (0, stat.S_IFREG)
 
 
+def _windows_zip_parts(member_name: str) -> tuple[str, ...]:
+    """Mirror ZipFile Windows extraction path normalization for collision checks."""
+    _, _, tail = ntpath.splitroot(member_name.replace("/", "\\"))
+    parts = []
+    for raw in tail.split("\\"):
+        if raw in ("", ".", ".."):
+            continue
+        cleaned = raw.translate(_WINDOWS_ILLEGAL_TRANS).rstrip(" .")
+        if cleaned:
+            parts.append(cleaned.casefold())
+    return tuple(parts)
+
+
+def _is_dist_info_metadata(member_name: str) -> bool:
+    """Match wheel .dist-info/METADATA members under POSIX and Windows path rules."""
+    _, _, tail = ntpath.splitroot(member_name.replace("\\", "/"))
+    normalized = posixpath.normpath(tail)
+    posix_parts = tuple(
+        cleaned
+        for part in PurePosixPath(normalized).parts
+        if part not in ("", ".", "/", "//")
+        and (cleaned := part.rstrip(" .").casefold())
+    )
+    for parts in (posix_parts, _windows_zip_parts(member_name)):
+        if (
+            len(parts) >= 2
+            and parts[-2].endswith(".dist-info")
+            and parts[-1] == "metadata"
+        ):
+            return True
+    return False
+
+
 def _is_root_pkg_info(member_name: str) -> bool:
-    """Match root or top-level PKG-INFO members, including parent-directory aliases."""
-    normalized = posixpath.normpath(member_name)
+    """Match root or top-level PKG-INFO members under POSIX and Windows path rules."""
+    unified = member_name.replace("\\", "/")
+    drive, root, tail = ntpath.splitroot(unified)
+    normalized = posixpath.normpath(tail)
     parts = PurePosixPath(normalized).parts
-    if not parts or parts[-1] != "PKG-INFO":
+    if not parts:
         return False
-    return len(parts) <= 2 or ".." in parts or normalized.startswith("/")
+    win_parts = tuple(
+        cleaned
+        for part in parts
+        if part not in ("", ".", "/", "//")
+        and (cleaned := part.split(":", 1)[0].rstrip(" .").casefold())
+    )
+    if not win_parts or win_parts[-1] != "pkg-info":
+        return False
+    has_dot_space_segment = any(
+        part.rstrip(" .") == "" for part in parts if part not in ("/", "//", ".")
+    )
+    return (
+        len(win_parts) <= 2
+        or ".." in parts
+        or has_dot_space_segment
+        or bool(drive)
+        or bool(root)
+    )
 
 
 def _check_distributions(output: Path, name: str, version: str) -> None:
@@ -76,7 +130,7 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
             members = [
                 info
                 for info in archive.infolist()
-                if posixpath.normpath(info.filename).endswith(".dist-info/METADATA")
+                if _is_dist_info_metadata(info.filename)
             ]
             if (
                 len(members) != 1
