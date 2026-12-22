@@ -8,6 +8,7 @@ Length is checked but does not enter the ratio. The attribution to Kim
 import warnings as _warnings
 
 from ._moved import resolve as _resolve
+from ._precision import guard_pressure_boundary as _guard_pressure_boundary
 
 _TARGET = "digitalmodel.drilling_riser.screening"
 __all__ = [
@@ -35,6 +36,8 @@ def __dir__():
 
 
 def __getattr__(name: str):
+    if name == "kim_natural_frequency_with_pressure":
+        return _guard_pressure_boundary(_resolve(_TARGET, name), __name__)
     if name in __all__:
         return _resolve(_TARGET, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

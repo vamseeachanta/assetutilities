@@ -2,6 +2,7 @@
 
 import math
 from fractions import Fraction
+from functools import lru_cache, wraps
 
 
 def decimal_fraction(value: float) -> Fraction:
@@ -33,3 +34,51 @@ def damage_sum(fractions: list[float]) -> float:
     if total == 1.0 and sum(map(decimal_fraction, fractions)) > 1:
         return math.nextafter(1.0, math.inf)
     return total
+
+
+@lru_cache(maxsize=1)
+def guard_pressure_boundary(screen, public_module):
+    """Recover the sign of a radicand rounded to zero in the paired engine."""
+
+    @wraps(screen)
+    def checked(
+        fn_vacuum_hz,
+        internal_pressure_psi,
+        external_pressure_psi,
+        pipe_cross_section_in2,
+        riser_length_ft,
+        riser_weight_lbf,
+    ):
+        frequency = screen(
+            fn_vacuum_hz,
+            internal_pressure_psi,
+            external_pressure_psi,
+            pipe_cross_section_in2,
+            riser_length_ft,
+            riser_weight_lbf,
+        )
+        if frequency != 0:
+            return frequency
+
+        # Keep the engine's W/pi² reference force. Compare the input
+        # decimals before subtraction or multiplication can round to it.
+        reference = decimal_fraction(riser_weight_lbf / math.pi**2)
+        compression = (
+            decimal_fraction(internal_pressure_psi)
+            - decimal_fraction(external_pressure_psi)
+        ) * decimal_fraction(pipe_cross_section_in2)
+        if compression > reference:
+            raise ValueError(
+                "internal_pressure_psi gives a negative radicand. The legacy "
+                "screen indicates a buckled riser (assetutilities #325)"
+            )
+        return fn_vacuum_hz * math.sqrt((reference - compression) / reference)
+
+    # Pickle must look up the guarded function at its public import path.
+    checked.__module__ = public_module
+    checked.__doc__ = (
+        "Legacy screen (#325). The Kim attribution is unverified. A zero "
+        "result is checked against the decimal pressure and area inputs "
+        "using the original reference force in lbf.\n\n" + (screen.__doc__ or "")
+    )
+    return checked

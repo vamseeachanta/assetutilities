@@ -69,6 +69,41 @@ radicand is negative and the call must raise. The regression in
 `tests/modules/calculations/test_drilling_riser_functions.py` also compares
 two lengths at fixed total weight to distinguish the two expressions.
 
+#### Compression at the rounding boundary
+
+The compatibility call now rechecks a zero from the pinned engine. It
+preserves the engine's floating-point reference force `W / π²` in lbf
+and compares its round-trip decimal value with the pressure difference
+times area, using exact fractions of the input decimals as in #341.
+The engine still validates the inputs and supplies all nonzero results.
+This guard applies to the assetutilities import path only.
+
+With 1 Hz in vacuum, π² lbf total weight, 2 ft length, 3 in² area and
+zero external pressure, two internal pressures round to the same force
+in binary arithmetic. The checks in
+`tests/modules/calculations/test_drilling_riser_functions.py` separate them.
+
+| Internal pressure (psi) | Decimal compression (lbf) | Paired engine | Compatibility call |
+|---|---|---|---|
+| 0.3333333333333333 | 0.9999999999999999 | 0 Hz | 0.00000001 Hz |
+| 0.33333333333333337 | 1.00000000000000011 | 0 Hz | ValueError |
+
+Exact cancellation still gives zero. This check tests arithmetic only.
+
+#### Independent comparison
+
+The public [Kim and Hibbard abstract and introduction](https://onepetro.org/OTCONF/proceedings-abstract/75OTC/75OTC/OTC-2192-MS/46264)
+concern wave measurements on a model structure. No equation there
+supports either proposed normalization. A separate model illustrates
+why matching dimensions alone is insufficient.
+[Irvine, *Natural Frequencies of Beams Subjected to a Uniform Axial Load*,
+revision C (2011), equation 2](https://citeseerx.ist.psu.edu/document?doi=d919d617975ee9700203efd70493747ea3d08dbc&repid=rep1&type=pdf#page=2)
+gives a first-mode reference force of π²EI/L² for a uniform beam pinned
+at both ends. For a synthetic stiffness of 16/π² lbf ft² and length of
+2 ft, this gives 4 lbf. At 1 lbf compression the squared frequency ratio
+is 3/4. The legacy screen with weight π² lbf gives zero. The beam model
+has different assumptions and cannot validate the suspended-riser method.
+
 ## drilling_riser_integrity.py → drilling_riser/integrity.py
 
 | Function | Already in digitalmodel | Comparison |

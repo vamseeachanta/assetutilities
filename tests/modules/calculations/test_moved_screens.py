@@ -24,7 +24,14 @@ def test_old_import_warns_and_exports_original_functions(old, new, count):
         reload(module)
     assert len(module.__all__) == count
     for name in module.__all__:
-        assert getattr(module, name) is getattr(target, name)
+        public = getattr(module, name)
+        if name == "kim_natural_frequency_with_pressure":
+            # The compatibility guard checks a rounded zero after delegating
+            # to this exact function. Ordinary values must pass through intact.
+            args = (0.5, 1000.0, 2000.0, 10.0, 5000.0, 500000.0)
+            assert public(*args) == getattr(target, name)(*args)
+            public = public.__wrapped__
+        assert public is getattr(target, name)
 
 
 def test_only_riser_functions_moved_from_tlp():
