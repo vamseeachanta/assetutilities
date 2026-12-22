@@ -243,27 +243,36 @@ def test_shipped_example_has_no_observed_plugin_results(tmp_path):
     }
 
 
-def test_local_plugin_config_is_ignored_without_ignoring_evidence():
+def test_local_plugin_config_is_ignored_without_ignoring_evidence(tmp_path):
     """The setup issue requires local config exclusion, not exclusion of trial docs."""
     env = {
         key: value
         for key, value in os.environ.items()
         if key not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
     }
+    # Exercise the committed rules in isolation from the user's global excludes.
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, env=env, check=True)
+    (tmp_path / ".gitignore").write_bytes((SCRIPT.parents[2] / ".gitignore").read_bytes())
     result = subprocess.run(
         ["git", "check-ignore", "--no-index", "--stdin"],
         # Bytes: in text mode Windows adds a carriage return to every name.
         input=(
             b".compound-engineering/config.local.yaml\n"
+            b".compound-engineering/config.local.example.yaml\n"
+            b".compound-engineering/shared.yaml\n"
             b"examples/compound-engineering/deferred-trial.json\n"
         ),
-        cwd=SCRIPT.parents[2],
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         check=False,
     )
     assert result.returncode == 0
-    assert result.stdout.splitlines() == [b".compound-engineering/config.local.yaml"]
+    assert result.stdout.splitlines() == [
+        b".compound-engineering/config.local.yaml",
+        b".compound-engineering/config.local.example.yaml",
+    ]
 
 
 def test_symlink_cycle_is_an_invalid_record_without_path_disclosure(tmp_path):
