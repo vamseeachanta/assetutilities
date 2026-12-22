@@ -49,7 +49,9 @@ def _reason(path: str, scope: str, selector: dict) -> str:
         if selector["_TEST_SUITE_DIR_RE"].match(path):
             return "test-suite"
         return "source-with-test-home"
-    if any(pattern.match(path) for pattern in selector["_MODULE_SRC_RES"]):
+    if any(pattern.match(path) for pattern in selector["_MODULE_SRC_RES"]) or any(
+        selector["_covers"](key, path) for key in selector["SOURCE_ROUTES"]
+    ):
         return "source-without-test-home"
     return "unclassified"
 
@@ -90,10 +92,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.audit == bool(args.paths):
         parser.error("changed paths are required, or --audit without paths")
+    if not args.root.is_dir():
+        parser.error("--root must be an existing directory")
     if args.audit:
+        if not (args.root / "src").is_dir():
+            parser.error("--audit requires a src directory under --root")
         rows = runpy.run_path(str(SELECTOR))["audit_sources"](args.root)
         print(json.dumps(rows, indent=2, sort_keys=True))
         return int(any(row["status"] == "unreachable" for row in rows))
+    if not (args.root / "tests").is_dir():
+        parser.error("--root requires a tests directory")
     print(json.dumps(explain(args.paths, args.root), indent=2, sort_keys=True))
     return 0
 

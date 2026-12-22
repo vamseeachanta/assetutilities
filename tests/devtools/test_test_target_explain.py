@@ -338,6 +338,68 @@ def test_audit_takes_no_paths(tree):
     assert result.stdout == ""
 
 
+def test_suffix_root_test_is_explained_in_individual_and_full_scopes(diagnostic, tree):
+    (tree / "tests/suffix_test.py").write_text(
+        "# fixture\n", encoding="utf-8", newline="\n"
+    )
+    single = diagnostic["explain"](["tests/suffix_test.py"], tree)
+    assert single["paths"] == [
+        {
+            "path": "tests/suffix_test.py",
+            "reason": "root-test",
+            "selection": selection("modules", ALWAYS + ["tests/suffix_test.py"]),
+        }
+    ]
+    full = diagnostic["explain"](["pyproject.toml"], tree)
+    assert "tests/suffix_test.py" in full["selection"]["xdist"]
+
+
+def test_routed_top_level_source_reports_missing_test_home(diagnostic, tmp_path):
+    (tmp_path / "tests").mkdir()
+    path = "src/assetutilities/data_inventory.py"
+    without_suite = diagnostic["explain"]([path], tmp_path)["paths"][0]
+    assert without_suite["reason"] == "source-without-test-home"
+    assert without_suite["selection"] == selection("skip", [])
+
+    (tmp_path / "tests/unit").mkdir()
+    with_suite = diagnostic["explain"]([path], tmp_path)["paths"][0]
+    assert with_suite["reason"] == "source-with-test-home"
+    assert with_suite["selection"] == selection("modules", ["tests/unit"])
+
+
+@pytest.mark.parametrize(
+    ("root_kind", "cli_args"),
+    [
+        ("missing", ["--audit"]),
+        ("file", ["--audit"]),
+        ("empty_dir", ["--audit"]),
+        ("missing", ["pyproject.toml"]),
+        ("empty_dir", ["pyproject.toml"]),
+    ],
+)
+def test_invalid_root_exits_with_usage_error_without_traceback(
+    tmp_path, root_kind, cli_args
+):
+    if root_kind == "missing":
+        root = tmp_path / "missing"
+    elif root_kind == "file":
+        root = tmp_path / "not_a_dir.txt"
+        root.write_text("fixture", encoding="utf-8")
+    else:
+        root = tmp_path / "empty"
+        root.mkdir()
+    result = subprocess.run(
+        [sys.executable, "-B", str(COMMAND), "--root", str(root), *cli_args],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr
+    assert "--root" in result.stderr or "--audit" in result.stderr
+
+
 def test_focused_suites_run_unconditionally_in_gates():
     """Keep diagnostic and selector regressions covered even for skip selection."""
     workflow_path = COMMAND.parents[2] / ".github/workflows/tests.yml"

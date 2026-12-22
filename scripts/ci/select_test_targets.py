@@ -306,9 +306,7 @@ def _full_tree(root: Path) -> list[str]:
     for child in sorted(tests.iterdir()):
         if child.is_dir() and child.name != "__pycache__":
             out.append(f"tests/{child.name}")
-        elif (
-            child.is_file() and child.name.startswith("test_") and child.suffix == ".py"
-        ):
+        elif child.is_file() and _ROOT_TEST_FILE_RE.match(f"tests/{child.name}"):
             out.append(f"tests/{child.name}")
     return out
 
@@ -364,11 +362,7 @@ def to_matrix(changed: list[str], root: Path) -> dict:
                         "mode": "xdist",
                     }
                 )
-            elif (
-                child.is_file()
-                and child.name.startswith("test_")
-                and child.suffix == ".py"
-            ):
+            elif child.is_file() and _ROOT_TEST_FILE_RE.match(f"tests/{child.name}"):
                 root_files.append(f"tests/{child.name}")
         if root_files:
             shards.append(

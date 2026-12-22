@@ -1,0 +1,1 @@
+- Include `tests/*_test.py` files in full CI test selection and validate `--root` directories in `scripts/diagnostics/explain_test_targets.py` (#85).

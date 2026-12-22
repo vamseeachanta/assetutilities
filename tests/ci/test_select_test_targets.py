@@ -103,20 +103,51 @@ def test_branch_hygiene_change_selects_its_own_tests():
 
 
 def _root_test_files() -> list[str]:
-    return sorted(
+    tests = REPO_ROOT / "tests"
+    paths = {
         f"tests/{p.name}"
-        for p in (REPO_ROOT / "tests").glob("test_*.py")
+        for pattern in ("test_*.py", "*_test.py")
+        for p in tests.glob(pattern)
         if p.is_file()
-    )
+    }
+    return sorted(paths)
 
 
 @pytest.mark.parametrize("path", _root_test_files())
 def test_every_root_test_file_is_selected(path):
-    """Drift guard: no top-level tests/test_*.py may silently map to skip."""
+    """Drift guard: no top-level tests/test_*.py or *_test.py may map to skip."""
     m = to_matrix([path], REPO_ROOT)
     assert m["scope"] == "modules"
     root = [s for s in m["include"] if s["name"] == "_root"]
     assert root and path in root[0]["targets"].split()
+
+
+def test_full_scope_and_matrix_include_suffix_root_test_files(tmp_path):
+    """Core full-tree selection must include tests/*_test.py alongside test_*.py."""
+    (tmp_path / "tests/unit").mkdir(parents=True)
+    (tmp_path / "tests/unit/test_core.py").write_text("# fixture\n", encoding="utf-8")
+    (tmp_path / "tests/test_alpha.py").write_text("# fixture\n", encoding="utf-8")
+    (tmp_path / "tests/beta_test.py").write_text("# fixture\n", encoding="utf-8")
+
+    scoped = select(["tests/beta_test.py"], tmp_path)
+    assert scoped["scope"] == "modules"
+    assert "tests/beta_test.py" in scoped["xdist"]
+
+    full = select(["pyproject.toml"], tmp_path)
+    assert full["scope"] == "full"
+    assert "tests/test_alpha.py" in full["xdist"]
+    assert "tests/beta_test.py" in full["xdist"]
+
+    matrix = to_matrix(["pyproject.toml"], tmp_path)
+    assert matrix["scope"] == "full"
+    root_shards = [s for s in matrix["include"] if s["name"] == "_root"]
+    assert root_shards == [
+        {
+            "name": "_root",
+            "targets": "tests/beta_test.py tests/test_alpha.py",
+            "mode": "xdist",
+        }
+    ]
 
 
 def test_unrouted_test_suite_dir_selects_that_dir():
