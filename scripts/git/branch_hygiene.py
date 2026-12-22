@@ -148,9 +148,13 @@ def inspect(repo, base, month=None):
         protected_refs.add(_resolve_symref(ref, symbolic_targets))
     # Follow each occupied branch's upstream chain (e.g. working -> local
     # integration -> origin/integration) without protecting idle branches.
+    # Track walked nodes separately so a remote HEAD targeting an intermediate
+    # branch cannot stop the active upstream walk.
+    visited_upstreams = set()
     for ref in active_refs:
         cursor = _resolve_symref(ref, symbolic_targets)
-        while cursor and cursor not in protected_refs:
+        while cursor and cursor not in visited_upstreams:
+            visited_upstreams.add(cursor)
             protected_refs.add(cursor)
             next_ref = upstreams.get(cursor)
             cursor = _resolve_symref(next_ref, symbolic_targets) if next_ref else None

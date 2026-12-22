@@ -571,6 +571,75 @@ def test_symbolic_remote_head_base_protects_target_branch_across_namespaces(
     assert json.loads(capsys.readouterr().out) == report
 
 
+def test_chained_two_hop_remote_head_protects_leaf_target(git_repository):
+    repo, run_git = git_repository
+    configure_remotes(repo, "origin", "mirror")
+    commit = run_git("rev-parse", "HEAD")
+    create_refs(
+        run_git,
+        commit,
+        "refs/heads/release/trunk",
+        "refs/remotes/origin/release/trunk",
+        "refs/remotes/mirror/release/trunk",
+        "refs/heads/topic/done",
+    )
+    run_git("symbolic-ref", "refs/remotes/origin/default", "refs/remotes/origin/release/trunk")
+    run_git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/default")
+
+    # With base=main, remote HEAD protects only origin's leaf target.
+    main_rows = module.inspect(repo, "main")["branches"]
+    assert {row["ref"]: row["status"] for row in main_rows} == {
+        "refs/heads/main": "protected",
+        "refs/heads/release/trunk": "merged_review",
+        "refs/remotes/origin/release/trunk": "protected",
+        "refs/remotes/mirror/release/trunk": "merged_review",
+        "refs/heads/topic/done": "merged_review",
+    }
+
+    # With base=origin/HEAD, the two-hop symref resolves to release/trunk across namespaces.
+    head_rows = module.inspect(repo, "origin/HEAD")["branches"]
+    assert {row["ref"]: row["status"] for row in head_rows} == {
+        "refs/heads/main": "protected",
+        "refs/heads/release/trunk": "protected",
+        "refs/remotes/origin/release/trunk": "protected",
+        "refs/remotes/mirror/release/trunk": "protected",
+        "refs/heads/topic/done": "merged_review",
+    }
+
+
+def test_chained_two_hop_symref_in_for_each_ref_listing(monkeypatch):
+    tmp_path = Path("fixture")
+
+    def fake_git(repo, *args):
+        if args[0] == "remote":
+            return "origin\nmirror"
+        if args[0] == "rev-parse":
+            return "refs/heads/main" if "--symbolic-full-name" in args else "a" * 40
+        if args[0] == "symbolic-ref":
+            return "refs/heads/main"
+        if "--merged" in args:
+            return (
+                "refs/heads/main\n"
+                "refs/remotes/origin/release/trunk\n"
+                "refs/remotes/mirror/release/trunk"
+            )
+        return (
+            "refs/heads/main\t\t\tactive\n"
+            "refs/remotes/origin/HEAD\trefs/remotes/origin/default\t\t\n"
+            "refs/remotes/origin/default\trefs/remotes/origin/release/trunk\t\t\n"
+            "refs/remotes/origin/release/trunk\t\t\t\n"
+            "refs/remotes/mirror/release/trunk\t\t\t"
+        )
+
+    monkeypatch.setattr(module, "git", fake_git)
+    rows = module.inspect(tmp_path, "main")["branches"]
+    assert {row["ref"]: row["status"] for row in rows} == {
+        "refs/heads/main": "protected",
+        "refs/remotes/origin/release/trunk": "protected",
+        "refs/remotes/mirror/release/trunk": "merged_review",
+    }
+
+
 @pytest.mark.parametrize("linked", [False, True])
 def test_active_branch_protects_transitive_upstream_chain(
     git_repository, tmp_path, linked
@@ -583,6 +652,35 @@ def test_active_branch_protects_transitive_upstream_chain(
     create_refs(run_git, commit, upstream, unrelated)
     run_git("branch", "--track", "integration", "origin/release/integration")
     run_git("branch", "--track", "working", "integration")
+    if linked:
+        run_git("worktree", "add", str(tmp_path / "linked checkout"), "working")
+    else:
+        run_git("switch", "working")
+
+    rows = module.inspect(repo, "main")["branches"]
+
+    assert {row["ref"]: row["status"] for row in rows} == {
+        "refs/heads/main": "protected",
+        "refs/heads/integration": "protected",
+        "refs/heads/working": "protected" if linked else "current",
+        upstream: "protected",
+        unrelated: "merged_review",
+    }
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_remote_head_does_not_truncate_active_upstream_chain(
+    git_repository, tmp_path, linked
+):
+    repo, run_git = git_repository
+    configure_remotes(repo, "origin", "mirror")
+    commit = run_git("rev-parse", "HEAD")
+    upstream = "refs/remotes/origin/release/integration"
+    unrelated = "refs/remotes/mirror/release/integration"
+    create_refs(run_git, commit, upstream, unrelated)
+    run_git("branch", "--track", "integration", "origin/release/integration")
+    run_git("branch", "--track", "working", "integration")
+    run_git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/integration")
     if linked:
         run_git("worktree", "add", str(tmp_path / "linked checkout"), "working")
     else:
