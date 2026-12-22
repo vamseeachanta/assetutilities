@@ -381,7 +381,9 @@ def wall_thickness_for_design_pressure(
 
     Raises:
         ValueError: If od_in or design_pressure_psi is not a positive finite
-            number (issue #330), naming it, or the yield strength is invalid.
+            number (issue #330), naming it, the yield strength is invalid, or
+            the required wall is od_in / 2 or more, which happens at
+            design_pressure_psi >= 0.875 * Yp (issue #374).
 
     Reference: derived here by solving the Barlow burst rating of
     :func:`burst_pressure_rating`, P = 0.875 * 2 * Yp * t / OD, for t.
@@ -393,7 +395,15 @@ def wall_thickness_for_design_pressure(
     yp = _resolve_yield_strength_psi(
         grade, yield_strength_psi, "wall_thickness_for_design_pressure", stacklevel=4
     )
-    return (design_pressure_psi * od_in) / (0.875 * 2.0 * yp)
+    wall = (design_pressure_psi * od_in) / (0.875 * 2.0 * yp)
+    if not wall < od_in / 2.0:
+        # t >= OD/2 leaves no bore; reached at P >= 0.875 * Yp (#374).
+        raise ValueError(
+            f"wall_thickness_for_design_pressure: design_pressure_psi {design_pressure_psi!r} "
+            f"needs a wall of {wall!r} in, at least od_in / 2 = {od_in / 2.0!r}; "
+            "no wall meets this pressure on the Barlow burst rating"
+        )
+    return wall
 
 
 # ---------------------------------------------------------------------------
