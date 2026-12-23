@@ -32,6 +32,8 @@ These pin the normative rules from the on-main
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -595,13 +597,83 @@ def test_report_accepts_a_run_with_no_optional_key():
     assert html.count("<article") == 1 and "optional-" not in html
 
 
-def test_release_note_matches_the_behaviour_change():
-    """The note must not claim every case used to raise or double-render.
+_CHANGELOG = _NOTE.parents[1] / "CHANGELOG.md"
 
-    Before #387, ``{}`` and a blank ``run_id`` were silently skipped and
-    ``optional=[]`` rendered one article; all now raise.
+# The two claims of the note, each checked as a whole sentence. Before #387,
+# ``{}`` and a blank ``run_id`` were silently skipped, ``optional=[]`` and
+# ``optional=""`` rendered one article, a non-dict run raised ``AttributeError``
+# and a list ``run_id`` raised ``TypeError``; the behaviour tests above pin the
+# new outcome of each.
+_NOTE_CLAIMS = (
+    "`workflow_api.report.render_report` now raises `OutputContractError` for non-dict runs, "
+    "missing, blank, non-string or duplicate run IDs, and non-dict `optional` values other "
+    "than `None`.",
+    "Previously, some malformed runs were silently skipped or rendered, and others raised "
+    "`AttributeError` or `TypeError`.",
+)
+
+
+def _release_note_text() -> str:
+    """The note, from its fragment or, once a release has folded it, CHANGELOG.md.
+
+    ``scripts/release/changelog_fragments.py fold`` copies the fragment into
+    CHANGELOG.md and deletes the file, so the claim is checked wherever it lives.
     """
-    text = " ".join(_NOTE.read_text(encoding="utf-8").split())
-    assert "These used to raise `AttributeError` or render a run twice" not in text
-    for phrase in ("blank", "`{}`", "silently skipped", "`None`", "`OutputContractError`"):
-        assert phrase in text, phrase
+    source = _NOTE if _NOTE.is_file() else _CHANGELOG
+    return " ".join(source.read_text(encoding="utf-8").split())
+
+
+def test_release_note_matches_the_behaviour_change():
+    """Each claim must appear word for word, after whitespace normalisation.
+
+    Checking single terms let a false sentence such as "no malformed runs were
+    silently skipped" pass, because it still contains "silently skipped".
+    """
+    text = _release_note_text()
+    for claim in _NOTE_CLAIMS:
+        assert claim in text, claim
+
+
+def test_release_note_check_rejects_a_false_history(tmp_path, monkeypatch):
+    """The second reader's counter-example must fail the check above."""
+    false = _NOTE.read_text(encoding="utf-8").replace(
+        "Previously, some\n  malformed runs were silently skipped or rendered, and others raised "
+        "`AttributeError` or\n  `TypeError`.",
+        "Previously, no malformed runs were silently skipped. All raised `AttributeError` or "
+        "rendered a run twice.",
+    )
+    assert "no malformed runs" in false
+    note = tmp_path / "changelog.d" / _NOTE.name
+    note.parent.mkdir()
+    note.write_text(false, encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "_NOTE", note)
+    with pytest.raises(AssertionError):
+        test_release_note_matches_the_behaviour_change()
+
+
+def test_release_note_check_reads_changelog_after_fold(tmp_path, monkeypatch):
+    """After ``fold`` deletes the fragment, the entry is found in CHANGELOG.md."""
+    fold = _load_fold()
+    (tmp_path / "changelog.d").mkdir()
+    note = tmp_path / "changelog.d" / _NOTE.name
+    note.write_text(_NOTE.read_text(encoding="utf-8"), encoding="utf-8")
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("# Changelog\n\n## [Unreleased]\n", encoding="utf-8")
+    fold(changelog, tmp_path / "changelog.d", None, None, False)
+    assert not note.exists()
+    monkeypatch.setattr(sys.modules[__name__], "_NOTE", note)
+    monkeypatch.setattr(sys.modules[__name__], "_CHANGELOG", changelog)
+    test_release_note_matches_the_behaviour_change()
+
+
+def _load_fold():
+    path = _NOTE.parents[1] / "scripts" / "release" / "changelog_fragments.py"
+    spec = importlib.util.spec_from_file_location("_changelog_fragments", path)
+    module = importlib.util.module_from_spec(spec)
+    # The script defines a dataclass, which looks its module up in sys.modules.
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module.fold
