@@ -103,20 +103,65 @@ def test_branch_hygiene_change_selects_its_own_tests():
 
 
 def _root_test_files() -> list[str]:
+    tests = REPO_ROOT / "tests"
     return sorted(
-        f"tests/{p.name}"
-        for p in (REPO_ROOT / "tests").glob("test_*.py")
-        if p.is_file()
+        {
+            f"tests/{p.name}"
+            for pattern in ("test_*.py", "*_test.py")  # pytest.ini python_files
+            for p in tests.glob(pattern)
+            if p.is_file()
+        }
     )
 
 
 @pytest.mark.parametrize("path", _root_test_files())
 def test_every_root_test_file_is_selected(path):
-    """Drift guard: no top-level tests/test_*.py may silently map to skip."""
+    """Drift guard: no top-level pytest file may silently map to skip."""
     m = to_matrix([path], REPO_ROOT)
     assert m["scope"] == "modules"
     root = [s for s in m["include"] if s["name"] == "_root"]
     assert root and path in root[0]["targets"].split()
+
+
+# pytest.ini collects ``test_*.py *_test.py`` and ``*`` may match nothing.
+_ROOT_PYTEST_NAMES = ("test_.py", "_test.py", "test_a.py", "a_test.py")
+_ROOT_NON_TEST_NAMES = ("helper.py", "test_a.txt", "testa.py", "a_test.pyc")
+
+
+def _fake_tests_root(tmp_path: Path) -> Path:
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for name in _ROOT_PYTEST_NAMES + _ROOT_NON_TEST_NAMES:
+        (tests / name).write_text("def test_ok():\n    pass\n")
+    return tmp_path
+
+
+@pytest.mark.parametrize("name", _ROOT_PYTEST_NAMES)
+def test_changed_root_pytest_file_selects_itself(tmp_path, name):
+    """Regression (#382): tests/test_.py and tests/_test.py mapped to skip."""
+    root = _fake_tests_root(tmp_path)
+    path = f"tests/{name}"
+    assert select([path], root) == {"scope": "modules", "xdist": [path], "seq": []}
+    m = to_matrix([path], root)
+    assert {"name": "_root", "targets": path, "mode": "xdist"} in m["include"]
+
+
+@pytest.mark.parametrize("name", _ROOT_NON_TEST_NAMES)
+def test_changed_root_non_test_file_is_not_a_target(tmp_path, name):
+    root = _fake_tests_root(tmp_path)
+    assert select([f"tests/{name}"], root)["xdist"] == []
+
+
+def test_full_scope_runs_every_root_pytest_file(tmp_path):
+    """Regression (#382): full scope ran tests/test_*.py but never *_test.py."""
+    root = _fake_tests_root(tmp_path)
+    expected = sorted(f"tests/{n}" for n in _ROOT_PYTEST_NAMES)
+    r = select(["pyproject.toml"], root)
+    assert r["scope"] == "full"
+    assert r["xdist"] == expected
+    m = to_matrix(["pyproject.toml"], root)
+    shard = [s for s in m["include"] if s["name"] == "_root"]
+    assert shard and sorted(shard[0]["targets"].split()) == expected
 
 
 def test_unrouted_test_suite_dir_selects_that_dir():

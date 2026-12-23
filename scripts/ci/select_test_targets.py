@@ -148,9 +148,11 @@ _MODULE_SRC_RES = (
 _MODULE_TEST_RE = re.compile(r"^tests/modules/([^/]+)/")
 # Catch-alls for test code that no module/contract rule claims, so a change to
 # a test never silently maps to ``skip``:
-#   * a top-level test file (tests/test_*.py) runs itself (``_root`` shard);
+#   * a top-level test file (tests/test_*.py, tests/*_test.py) runs itself (``_root`` shard);
 #   * a file under another top-level suite dir (tests/<dir>/...) runs that dir.
-_ROOT_TEST_FILE_RE = re.compile(r"^tests/(test_[^/]+\.py|[^/]+_test\.py)$")
+# Mirrors pytest.ini ``python_files = test_*.py *_test.py``; ``*`` may be empty,
+# so tests/test_.py and tests/_test.py are test files too.
+_ROOT_TEST_FILE_RE = re.compile(r"^tests/(test_[^/]*\.py|[^/]*_test\.py)$")
 _TEST_SUITE_DIR_RE = re.compile(r"^tests/([^/]+)/")
 
 
@@ -306,9 +308,7 @@ def _full_tree(root: Path) -> list[str]:
     for child in sorted(tests.iterdir()):
         if child.is_dir() and child.name != "__pycache__":
             out.append(f"tests/{child.name}")
-        elif (
-            child.is_file() and child.name.startswith("test_") and child.suffix == ".py"
-        ):
+        elif child.is_file() and _ROOT_TEST_FILE_RE.match(f"tests/{child.name}"):
             out.append(f"tests/{child.name}")
     return out
 
@@ -364,11 +364,7 @@ def to_matrix(changed: list[str], root: Path) -> dict:
                         "mode": "xdist",
                     }
                 )
-            elif (
-                child.is_file()
-                and child.name.startswith("test_")
-                and child.suffix == ".py"
-            ):
+            elif child.is_file() and _ROOT_TEST_FILE_RE.match(f"tests/{child.name}"):
                 root_files.append(f"tests/{child.name}")
         if root_files:
             shards.append(
