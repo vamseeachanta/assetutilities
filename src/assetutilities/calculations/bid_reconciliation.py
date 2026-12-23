@@ -192,7 +192,7 @@ def reconcile_bid_tab(
         ``arithmetic`` (one entry per extension error),
         ``scope_gaps`` (``missing`` and ``extra`` item codes by vendor) and
         ``outliers`` (one entry per item and vendor with |z| > ``z_limit``,
-        for every item priced by two or more vendors).
+        for every BOQ item priced by two or more vendors).
 
     Raises:
         ValueError: If a quantity, rate, amount or limit is missing, not a
