@@ -211,3 +211,38 @@ def test_total_just_above_the_float_maximum_raises():
 def test_input_beyond_the_float_range_names_the_field(boq, quotes, field):
     with pytest.raises(ValueError, match=field.replace("[", r"\[").replace("]", r"\]")):
         reconcile_bid_tab(boq, quotes)
+
+
+def test_integral_results_are_not_rounded_by_the_float():
+    # n + 1 = 9007199254740993 has no float; 1 x n and 1 x 1 extend correctly
+    totals = reconcile_bid_tab({"A": 1, "B": 1}, {"V": {"A": (N, N), "B": (1, 1)}})["totals"]
+    assert totals == {"V": N + 1} and isinstance(totals["V"], int)
+    # 1 x (n + 1) = n + 1 expected against n quoted: difference n - (n + 1) = -1
+    (entry,) = reconcile_bid_tab({"A": 1}, {"V": {"A": (N + 1, N)}},
+                                 rel_tolerance=0)["arithmetic"]
+    assert (entry["quoted"], entry["expected"], entry["difference"]) == (N, N + 1, -1)
+    assert entry["quoted"] - entry["expected"] == entry["difference"]
+    assert isinstance(entry["expected"], int)
+    # a value a float holds exactly is still reported as a float
+    assert _total(1500, 0) == 1500.0 and isinstance(_total(1500, 0), float)
+
+
+def test_nonzero_score_below_the_float_range_names_the_vendor():
+    # median 0; |dev| 2e200, 1e200, 0, 1e-200, 1e200 -> MAD 1e200;
+    # D: 0.6745 x 1e-200 / 1e200 = 6.745e-401, below 2**-1074 (about 4.94e-324)
+    rates = {"A": -2e200, "B": -1e200, "C": 0, "D": 1e-200, "E": 1e200}
+    with pytest.raises(ValueError, match=r"z-score of rates\['D'\]"):
+        modified_z_scores(rates)
+    # the outlier check compares exactly and only converts flagged scores
+    # (largest |M| is 0.6745 x 2 = 1.349 for A), so the tab still reconciles
+    boq = {"X": 1}
+    quotes = {v: {"X": (r, r)} for v, r in rates.items()}
+    assert reconcile_bid_tab(boq, quotes)["outliers"] == []
+
+
+def test_fraction_with_numpy_integer_parts():
+    np = pytest.importorskip("numpy")
+    # 3 x 1/3 = 1 exactly, so no extension error and the total is 1
+    rate = Fraction(np.int64(1), np.int64(3))
+    result = reconcile_bid_tab({"A": 3}, {"V": {"A": (rate, 1)}})
+    assert result["arithmetic"] == [] and result["totals"] == {"V": 1.0}

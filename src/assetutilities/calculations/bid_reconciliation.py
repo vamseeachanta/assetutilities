@@ -20,7 +20,9 @@ binary fraction; integers and fractions keep their exact value, so 2**53 + 1
 is not rounded to 2**53). A quote exactly at a tolerance or at the z-score
 limit is therefore accepted, and no intermediate result can overflow. An input
 or reported value whose exact magnitude is above the largest float, or that is
-nonzero but would convert to zero, raises ``ValueError`` naming it.
+nonzero but would convert to zero, raises ``ValueError`` naming it. A reported
+amount is a float unless it is a whole number the float cannot hold exactly
+(2**53 + 1, for example); that one is returned as an ``int``.
 """
 from __future__ import annotations
 
@@ -64,6 +66,18 @@ def _as_float(name: str, value: Fraction) -> float:
     return number
 
 
+def _report(name: str, value: Fraction):
+    """A reported amount: a float, or an int when it is whole and a float would change it.
+
+    "Change" is judged on the float's shortest decimal form, the same reading
+    used for inputs, so 1.7976931348623157e308 stays a float.
+    """
+    number = _as_float(name, value)
+    if value.denominator == 1 and _exact(number) != value:
+        return int(value)
+    return number
+
+
 def _exact_input(name: str, value: object, check=_checks.require_finite) -> Fraction:
     """A validated input as an exact Fraction, naming ``name`` on refusal.
 
@@ -72,7 +86,8 @@ def _exact_input(name: str, value: object, check=_checks.require_finite) -> Frac
     shortest decimal form. A value beyond the float range raises.
     """
     if isinstance(value, numbers.Rational) and not isinstance(value, bool):
-        exact = Fraction(int(value)) if isinstance(value, numbers.Integral) else Fraction(value)
+        # Python ints, so fixed-width parts (numpy.int64) cannot overflow later
+        exact = Fraction(int(value.numerator), int(value.denominator))
         _as_float(name, exact)  # range first, so ``check`` cannot overflow
         check(name, value)
         return exact
@@ -90,12 +105,14 @@ def _scores(values: Mapping[str, Fraction]) -> dict:
     return {v: scale * (x - median) / mad for v, x in values.items()}
 
 
-def _score_float(score) -> float:
-    """An exact score as a float; ±inf when it is beyond the float range."""
-    try:
-        return float(score)
-    except OverflowError:
+def _score_float(name: str, score) -> float:
+    """An exact score as a float; ±inf when it is beyond the float range.
+
+    A nonzero score too small to be a nonzero float raises ValueError naming it.
+    """
+    if math.isinf(score) or abs(score) > _FLOAT_MAX:
         return math.inf if score > 0 else -math.inf
+    return _as_float(name, score)
 
 
 def _validated_rates(rates: Mapping[str, float]) -> dict:
@@ -122,12 +139,15 @@ def modified_z_scores(rates: Mapping[str, float]) -> dict:
         Modified z-score by vendor name (dimensionless).
 
     Raises:
-        ValueError: If fewer than two rates are given or a rate is not finite.
+        ValueError: If fewer than two rates are given, a rate is not finite
+            or beyond the float range, or a nonzero score is too small to be a
+            nonzero float (about 4.9e-324; the message names the vendor).
 
     Reference: Iglewicz, B. and Hoaglin, D.C. (1993), How to Detect and
     Handle Outliers, ASQC Basic References in Quality Control, vol. 16.
     """
-    return {v: _score_float(s) for v, s in _scores(_validated_rates(rates)).items()}
+    return {v: _score_float(f"z-score of rates[{v!r}]", s)
+            for v, s in _scores(_validated_rates(rates)).items()}
 
 
 def reconcile_bid_tab(
@@ -156,7 +176,8 @@ def reconcile_bid_tab(
 
     Returns:
         A dict with ``totals`` (sum of extended amounts by vendor, in the
-        quote currency), ``arithmetic`` (one entry per extension error),
+        quote currency; amounts are floats, or ints for whole numbers a float
+        cannot hold exactly), ``arithmetic`` (one entry per extension error),
         ``scope_gaps`` (``missing`` and ``extra`` item codes by vendor) and
         ``outliers`` (one entry per item and vendor with |z| > ``z_limit``,
         for every item priced by two or more vendors).
@@ -199,10 +220,10 @@ def reconcile_bid_tab(
             if abs(difference) > max(tol, rel * abs(expected)):
                 arithmetic.append({
                     "vendor": vendor, "item": item, "quoted": quoted,
-                    "expected": _as_float(f"{field} quantity × unit_rate", expected),
-                    "difference": _as_float(f"{field} extension difference", difference),
+                    "expected": _report(f"{field} quantity × unit_rate", expected),
+                    "difference": _report(f"{field} extension difference", difference),
                 })
-        totals[vendor] = _as_float(f"totals[{vendor!r}]", total)
+        totals[vendor] = _report(f"totals[{vendor!r}]", total)
         missing = sorted(set(quantities) - set(lines))
         extra = sorted(set(lines) - set(quantities))
         if missing or extra:
@@ -216,7 +237,8 @@ def reconcile_bid_tab(
             if abs(score) > limit:  # exact; a score equal to the limit passes
                 outliers.append({"item": item, "vendor": vendor,
                                  "unit_rate": rates_given[item][vendor],
-                                 "z_score": _score_float(score)})
+                                 "z_score": _score_float(
+                                     f"z-score of {item!r} for {vendor!r}", score)})
 
     return {"totals": totals, "arithmetic": arithmetic,
             "scope_gaps": scope_gaps, "outliers": outliers}
