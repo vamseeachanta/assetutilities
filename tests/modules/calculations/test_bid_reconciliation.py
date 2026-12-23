@@ -280,3 +280,36 @@ def test_score_beyond_the_float_range_is_infinite():
     quotes = {v: {"X": (x, x)} for v, x in rates.items()}
     outliers = reconcile_bid_tab({"X": 1}, quotes)["outliers"]
     assert [(o["vendor"], o["z_score"]) for o in outliers] == [("C", math.inf)]
+
+
+def _errors(rate, amount):
+    return reconcile_bid_tab({"X": 1}, {"V": {"X": (rate, amount)}},
+                             rel_tolerance=0)["arithmetic"]
+
+
+def test_reported_expected_amount_reads_back_as_itself():
+    # n = 1e18 + 128 = 128 x 7812500000000001 is a float, but its shortest form
+    # 1.0000000000000001e18 reads as 1e18 + 100, which is 28 below n
+    n = 10**18 + 128
+    (entry,) = _errors(n, 0)
+    t = entry["expected"]
+    assert t == n and isinstance(t, int)
+    assert _errors(n, t) == []  # quoting the reported amount passes
+    (entry,) = _errors(n - 28, t)  # n - (n - 28) = +28 > 0.01
+    assert (entry["expected"], entry["difference"]) == (n - 28, 28)
+
+
+@pytest.mark.parametrize("zero", [0, 0.0])
+def test_a_float_line_does_not_round_an_integer_total(zero):
+    # 2**53 + 1 + 0 = 9007199254740993; the float would be 2**53 (tie rounds down)
+    n = 2**53 + 1
+    result = reconcile_bid_tab({"A": 1, "B": 1},
+                               {"V": {"A": (n, n), "B": (zero, zero)}})
+    assert result == {"totals": {"V": n}, "arithmetic": [],
+                      "scope_gaps": {}, "outliers": []}
+    assert isinstance(result["totals"]["V"], int)
+    # 1.0 x n expected against n - 1 quoted: difference -1, not 0
+    (entry,) = reconcile_bid_tab({"X": 1.0}, {"V": {"X": (n, n - 1)}},
+                                 rel_tolerance=0)["arithmetic"]
+    assert (entry["expected"], entry["difference"]) == (n, -1)
+    assert entry["quoted"] - entry["expected"] == entry["difference"]
