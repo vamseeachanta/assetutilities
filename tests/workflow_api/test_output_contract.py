@@ -32,7 +32,9 @@ These pin the normative rules from the on-main
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from assetutilities.workflow_api import identity, output_contract, report
@@ -547,3 +549,59 @@ def test_rejected_disposition_is_never_eligible_even_if_marked_published():
     assert report.eligible_run_ids([entry]) == set()
     html = report.render_report(algorithm="alpha", runs=[_run()], ledger=[entry])
     assert "r-1" not in html
+
+
+# ---------------------------------------------------------------------------
+# after-merge read of #387: unusual inputs and the public release note
+# ---------------------------------------------------------------------------
+
+_NOTE = Path(__file__).resolve().parents[2] / "changelog.d" / "311-report-run-validation.md"
+
+
+@pytest.mark.parametrize("run_id", [float("nan"), np.int64(1), np.int32(0), b"r-1", "\t\n"])
+def test_report_rejects_unusual_run_ids(run_id):
+    with pytest.raises(output_contract.OutputContractError, match="run_id"):
+        report.render_report(
+            algorithm="alpha", runs=[_run(run_id=run_id)], ledger=_ledger("r-1")
+        )
+
+
+def test_report_rejects_a_run_with_no_run_id_key():
+    """``{}`` used to be skipped silently; it now fails (review of #387)."""
+    with pytest.raises(output_contract.OutputContractError, match="run_id"):
+        report.render_report(algorithm="alpha", runs=[{}], ledger=_ledger("r-1"))
+
+
+def test_report_accepts_a_numpy_string_run_id():
+    html = report.render_report(
+        algorithm="alpha", runs=[_run(run_id=np.str_("r-1"))], ledger=_ledger("r-1")
+    )
+    assert html.count("<article") == 1
+
+
+@pytest.mark.parametrize("optional", [[], "", 0, float("nan"), np.int64(0), ()])
+def test_report_rejects_empty_or_falsy_non_dict_optional(optional):
+    """``[]`` and ``""`` used to hit the early return and render (review of #387)."""
+    with pytest.raises(output_contract.OutputContractError, match="optional sections"):
+        report.render_report(
+            algorithm="alpha", runs=[_run(optional=optional)], ledger=_ledger("r-1")
+        )
+
+
+def test_report_accepts_a_run_with_no_optional_key():
+    run = _run()
+    assert "optional" not in run
+    html = report.render_report(algorithm="alpha", runs=[run], ledger=_ledger("r-1"))
+    assert html.count("<article") == 1 and "optional-" not in html
+
+
+def test_release_note_matches_the_behaviour_change():
+    """The note must not claim every case used to raise or double-render.
+
+    Before #387, ``{}`` and a blank ``run_id`` were silently skipped and
+    ``optional=[]`` rendered one article; all now raise.
+    """
+    text = " ".join(_NOTE.read_text(encoding="utf-8").split())
+    assert "These used to raise `AttributeError` or render a run twice" not in text
+    for phrase in ("blank", "`{}`", "silently skipped", "`None`", "`OutputContractError`"):
+        assert phrase in text, phrase
