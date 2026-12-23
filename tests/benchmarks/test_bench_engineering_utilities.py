@@ -38,7 +38,7 @@ KNOWN_GAPS: dict[str, str] = {
     "interp-table-numpy-uint16-values": _WRAP,
     "integ-trapezoid-numpy-uint16-decreasing-grid": _WRAP,
     "integ-simpson-numpy-int8-grid": _WRAP,
-    "pipe-inertia-numpy-int32-millimetres": _WRAP,
+    "pipe-inertia-numpy-int32-synthetic-metres": _WRAP,
 }
 
 SOURCE_TYPES = {"standard", "published_table", "hand_calculation"}
@@ -152,3 +152,56 @@ def test_runner_builds_numpy_scalars_and_arrays():
     array = run._build({"array": [1, 2], "dtype": "uint16"})
     assert array.dtype == np.uint16
     assert run._build({"array": [1, 2]}).dtype == np.float64
+
+
+def test_runner_or_raises_match_needs_the_message():
+    case = _case(kwargs={"name": "s", "value": -1.0}, expected={"y": 1.0},
+                 or_raises="ValueError", or_raises_match="must be positive")
+    assert run.run_case(case)["passes"]
+    assert not run.run_case({**case, "or_raises_match": "overflow"})["passes"]
+
+
+# Review round 2: controlled false answers must fail their cases.
+_BY_ID = {c["id"]: c for c in CASES}
+
+
+def test_tiny_stress_case_rejects_an_unrelated_refusal():
+    from unittest.mock import patch
+
+    case = _BY_ID["sn-tiny-stress-underflow"]
+    target = "assetutilities.calculations.sn_curve.sn_cycles_to_failure"
+    with patch(target, side_effect=ValueError("unrelated")):
+        assert not run.run_case(case)["passes"]
+    with patch(target, side_effect=ValueError("stress_range must be positive, got -1")):
+        assert not run.run_case(case)["passes"]
+    with patch(target, side_effect=ValueError("stress_range 1e-120: life overflows")):
+        assert run.run_case(case)["passes"]
+    with patch(target, return_value=float("inf")):
+        assert run.run_case(case)["passes"]
+    with patch(target, return_value=float("nan")):
+        assert not run.run_case(case)["passes"]
+    with patch(target, side_effect=ValueError("")):  # no message at all
+        assert not run.run_case(case)["passes"]
+
+
+def test_inhg_case_rejects_the_next_rounded_value():
+    from unittest.mock import patch
+
+    case = _BY_ID["meto-pressure-inhg-to-pa"]
+    target = "assetutilities.units.domains.metocean.convert_pressure"
+    # 3386.389505 rounds to 3386.390, not the printed 3386.389.
+    with patch(target, return_value=3386.389505):
+        assert not run.run_case(case)["passes"]
+    with patch(target, return_value=3386.388640341):  # the module's real result
+        assert run.run_case(case)["passes"]
+    with patch(target, return_value=float("nan")):
+        assert not run.run_case(case)["passes"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
+def test_metre_arguments_are_labelled_in_metres(case):
+    """An argument named *_m takes metres; the case must not relabel it."""
+    units = case.get("units") or {}
+    for name in case.get("kwargs", {}):
+        if name.endswith("_m"):
+            assert units.get(name) == "m", f"{name} is in metres, labelled {units.get(name)!r}"

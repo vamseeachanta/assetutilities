@@ -26,7 +26,9 @@ Case format (see cases.yaml for the full description):
 * ``expected``: output name -> expected value (number, string, bool, null,
   ``.nan`` or ``.inf``). A NaN expected value passes only on NaN.
 * ``raises``: the call must raise this exception class (by name, or a subclass
-  of it). ``or_raises`` with ``expected``: that documented exception passes too.
+  of it). ``or_raises`` with ``expected``: that documented exception passes too;
+  ``or_raises_match`` (a regular expression) then also requires its message to
+  match, so an unrelated error of the same class does not pass.
 * ``tolerance``: ``{rel: x}`` and/or ``{abs: x}``; a mapping keyed by output
   name overrides it for that output.
 * ``units``: unit of every kwarg and every expected output.
@@ -40,6 +42,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import math
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -197,7 +200,9 @@ def run_case(case: dict) -> dict:
         return {**base, "passes": ok, "rows": [row]}
 
     if raised is not None:
-        if _raised_matches(raised, case.get("or_raises")):
+        pattern = case.get("or_raises_match")
+        if _raised_matches(raised, case.get("or_raises")) and (
+                pattern is None or re.search(pattern, str(raised))):
             row = {"output": "raises", "expected": case["or_raises"],
                    "actual": type(raised).__name__, "rel_error": None, "passes": True}
             return {**base, "passes": True, "rows": [row]}

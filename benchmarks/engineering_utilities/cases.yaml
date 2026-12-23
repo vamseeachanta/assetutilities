@@ -15,6 +15,7 @@
 #   expected     output name -> expected value (.nan and .inf allowed)
 #   raises       exception class name the call must raise (instead of expected)
 #   or_raises    with expected: a documented exception that also passes
+#   or_raises_match  with or_raises: regular expression the message must match
 #   tolerance    {rel: x} and/or {abs: x}
 #   units        unit of every kwarg and every expected output ("-" = none)
 #   source       type: standard | published_table | hand_calculation
@@ -481,16 +482,17 @@ cases:
   call: assetutilities.units.domains.metocean:convert_pressure
   kwargs: {value: 1.0, from_unit_str: inHg, to_unit_str: Pa}
   expected: {p: 3386.389}
-  tolerance: {rel: 1.5e-7}
+  tolerance: {abs: 0.0005}
   units: {value: inHg, from_unit_str: "-", to_unit_str: "-", p: Pa}
   source:
     type: standard
     ref: "[NIST-B8] inch of mercury, conventional to pascal, 3.386 389 E+03"
     assumed: true
-    reason: "One source found; the 7-figure value is the only check (tolerance is half a unit in its last figure)"
+    reason: "One source found; the 7-figure value is the only check (tolerance is half a unit in its last figure, 0.0005 Pa)"
   hand_calculation: >-
-    3.386 389 E+03 Pa as printed. A conventional mercury density of 13.5951 g/cm3
-    gives 13595.1 x 0.0254 x 9.80665 = 3386.38864 Pa, inside the tolerance.
+    3.386 389 E+03 Pa as printed; any value within 0.0005 Pa rounds to it. A
+    conventional mercury density of 13.5951 g/cm3 gives 13595.1 x 0.0254 x
+    9.80665 = 3386.38864 Pa, 0.00036 Pa from the printed value, inside the tolerance.
 
 - id: meto-speed-negative-refused
   function: assetutilities.units.domains.metocean:convert_speed
@@ -579,7 +581,11 @@ cases:
   source:
     type: published_table
     ref: "[EIA-U] 1 therm = 100,000 Btu"
-    confirmed_by: "[NIST-B8] therm (EC) to J, 1.055 06 E+08 = 1e5 x Btu_IT 1.055 056 E+03"
+    assumed: true
+    reason: >-
+      One source for the 100,000 Btu convention. NIST SP 811 B.8 does not confirm it
+      exactly: its EC therm is 1.055 06 E+08 J, while 1e5 x Btu_IT 1.055 056 E+03 J
+      = 1.055 056 E+08 J, 400 J less.
   hand_calculation: "10 x 1e5 Btu = 1e6 Btu = 1 MMBtu."
 
 - id: energy-kwh-to-btu
@@ -1000,6 +1006,7 @@ cases:
   kwargs: {stress_range: 1.0e-120, curve: {new: "assetutilities.calculations.sn_curve:SNCurve", args: [1.0e+12, 3.0]}}
   expected: {N: .inf}
   or_raises: ValueError
+  or_raises_match: "stress_range\\b.*(overflow|underflow|out of range|too small)"
   units: {stress_range: MPa, curve: "-", N: cycles}
   source:
     type: hand_calculation
@@ -1007,7 +1014,9 @@ cases:
     confirmed_by: "Function docstring: a positive finite stress is valid input; the only documented error is ValueError"
   hand_calculation: >-
     S^3 = 1e-360 underflows to 0.0 in double precision, so the life must come out as
-    inf (or be refused with the documented ValueError), not as ZeroDivisionError.
+    inf, not as ZeroDivisionError. A ValueError passes only if its message names
+    stress_range and an overflow, underflow or out-of-range result (issue #401
+    acceptance); none of the other refusal conditions applies to these inputs.
 
 # ===========================================================================
 # math_helpers: interpolation
@@ -1110,7 +1119,7 @@ cases:
   source:
     type: hand_calculation
     ref: "Linear interpolation, closed form; x = 0 is the midpoint of [-100, 100]"
-    confirmed_by: "Function docstring: finite inputs (all are in range for int8)"
+    confirmed_by: "Finite-input check in linear_interp (math_helpers.py:41, require_finite on every argument); all values are in range for int8"
   hand_calculation: "0 + (0 - (-100)) x 2 / 200 = 1.0. In int8, 100 - (-100) wraps to -56."
 
 - id: interp-linear-numpy-uint16-falling-values
@@ -1172,7 +1181,7 @@ cases:
   units: {x: "-", xs: "-", ys: "-", y: "-"}
   source:
     type: hand_calculation
-    ref: "IEEE 754: an operation on NaN gives NaN"
+    ref: "Explicit NaN rule in table_interp_1d (math_helpers.py:76, if math.isnan(x): return math.nan); without it every comparison with NaN is False and the lookup would return a table value"
     confirmed_by: "Function docstring: NaN gives NaN"
   hand_calculation: "NaN in, NaN out (not the last table value)."
 
@@ -1198,8 +1207,8 @@ cases:
   units: {x: cycles, x0: cycles, y0: MPa, x1: cycles, y1: MPa, y: MPa}
   source:
     type: hand_calculation
-    ref: "Log-log interpolation along a straight S-N line (slope m = 2 here)"
-    confirmed_by: "Closed form: S = 200 x (N / 1e5)^(-1/2)"
+    ref: "Log-log interpolation along a straight S-N line; the endpoints give m = ln(1e7/1e5) / ln(200/50) = ln 100 / ln 4 = 3.321928"
+    confirmed_by: "Closed form: S = 200 x (N / 1e5)^(-1/m) = 200 x 10^(-1/3.321928) = 200 x 0.5 = 100 MPa; equally the geometric midpoint sqrt(200 x 50) = 100 MPa"
   hand_calculation: "t = 0.5 in log N; S = exp(ln 200 + 0.5 ln(50/200)) = 200 x 0.5 = 100 MPa."
 
 - id: interp-log-log-zero-refused
@@ -1303,7 +1312,7 @@ cases:
   source:
     type: hand_calculation
     ref: "Simpson's 1/3 rule needs an even number of intervals"
-    confirmed_by: "Function docstring"
+    confirmed_by: "Point-count check in simpsons (math_helpers.py:142, n < 3 or n even raises ValueError)"
   hand_calculation: "3 intervals: ValueError."
 
 - id: integ-simpson-numpy-int8-grid
@@ -1371,20 +1380,23 @@ cases:
   source:
     type: hand_calculation
     ref: "wt = D/2 is a solid bar (no bore); the pipe formulas need wt < D/2"
-    confirmed_by: "Function docstring: wt_m must be less than od_m/2"
+    confirmed_by: "Wall check in _validate_pipe_dims (math_helpers.py:166, wt_m >= od_m / 2 raises ValueError)"
   hand_calculation: "ValueError."
 
-- id: pipe-inertia-numpy-int32-millimetres
+- id: pipe-inertia-numpy-int32-synthetic-metres
   function: assetutilities.math_helpers:pipe_moment_of_inertia
   call: assetutilities.math_helpers:pipe_moment_of_inertia
   kwargs: {od_m: {np: int32, value: 273}, wt_m: {np: int32, value: 13}}
   expected: {I: 89951345.34862603}
   tolerance: {rel: 1.0e-12}
-  units: {od_m: mm, wt_m: mm, I: mm4}
+  units: {od_m: m, wt_m: m, I: m4}
   source:
     type: hand_calculation
-    ref: "Second moment of an annulus I = pi/64 (D^4 - d^4), in consistent units (mm here)"
+    ref: "Second moment of an annulus I = pi/64 (D^4 - d^4); the API takes metres and returns m4"
     confirmed_by: "Equivalent form I = A (D^2 + d^2) / 16"
   hand_calculation: >-
-    pi/64 x (273^4 - 247^4) = pi/64 x 1,832,473,760 = 8.99513e7 mm4. In int32,
-    273^4 = 5.55e9 exceeds 2^31 and wraps, which gives a negative I.
+    A synthetic 273 m pipe with a 13 m wall (whole numbers, to test int32 overflow):
+    d = 273 - 2 x 13 = 247 m; pi/64 x (273^4 - 247^4) = pi/64 x 1,832,473,760
+    = 8.99513e7 m4. In int32, 273^4 = 5.55e9 exceeds 2^31 - 1 and wraps, which
+    gives a negative I. (A real 273 mm pipe with 13 mm wall is 0.273 m and 0.013 m:
+    pi/64 x (0.273^4 - 0.247^4) = 8.995134535e-5 m4.)
