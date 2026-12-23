@@ -193,6 +193,10 @@ jobs:
           # Tests marked slow (over 5 s on this runner) run nightly instead.
           # -m replaces the pytest.ini filter, so it repeats live_data and
           # pdf_integration. --timeout stops a hung test after 60 s.
+          report=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            report=(--junitxml="$RUNNER_TEMP/selected.xml")
+          fi
           # The four contract suites already passed before selection.
           # shellcheck disable=SC2086 # TARGETS is a space-separated list
           uv run python -m pytest $TARGETS -q -n logical --tb=short \
@@ -202,4 +206,36 @@ jobs:
             --deselect=tests/release/ \
             --deselect=tests/devtools/test_test_target_explain.py \
             --deselect=tests/ci/test_select_test_targets.py \
-            "${deselect[@]}"
+            "${deselect[@]}" "${report[@]}"
+
+      - name: Keep test timings
+        if: always() && github.event_name == 'push'
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          # Omit runner details, parameter values, output and tracebacks.
+          suite = ET.Element("testsuite")
+          for case in ET.parse(root / "selected.xml").iter("testcase"):
+              name, _, params = case.get("name").partition("[")
+              if params:
+                  name += "_" + hashlib.sha256(params.encode()).hexdigest()[:12]
+              cls = case.get("classname", "")
+              if not re.fullmatch(r"[\w.-]+", cls + name):
+                  raise ValueError("Unexpected test identifier")
+              ET.SubElement(suite, "testcase", classname=cls, name=name, time=case.get("time"))
+          ET.ElementTree(suite).write(root / "test-results-gates.xml")
+          PY
+
+      - name: Upload test timings
+        if: always() && github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-results-gates
+          path: ${{ runner.temp }}/test-results-gates.xml
+          if-no-files-found: warn
