@@ -1,6 +1,7 @@
 # ABOUTME: Hand-worked synthetic bid tabs for calculations.bid_reconciliation (refs #380):
 # ABOUTME: extension errors, scope gaps and modified z-score outliers.
 import math
+from fractions import Fraction
 
 import pytest
 
@@ -165,3 +166,48 @@ def test_two_quotes_follow_a_custom_limit():
         ("1", pytest.approx(0.6745)),
     ]
     assert _tab(10.0, 40.0)["outliers"] == []  # default 3.5
+
+
+N = 2**53  # 9007199254740992: N and N + 1 are the same float, but distinct integers
+
+
+def test_integer_inputs_are_kept_exact():
+    # A: 1 x N against N + 1 -> over by 1 > 0.01; total (N + 1) - N = 1
+    result = reconcile_bid_tab({"A": 1, "B": 1},
+                               {"V": {"A": (N, N + 1), "B": (-N, -N)}}, rel_tolerance=0)
+    assert result["totals"] == {"V": 1.0}
+    assert [(e["item"], e["quoted"], e["expected"], e["difference"])
+            for e in result["arithmetic"]] == [("A", N + 1, float(N), 1.0)]
+    # rates N, N, N + 1: median N, |dev| 0, 0, 1 -> MAD 0, the third scores +inf
+    outliers = _tab(N, N, N + 1)["outliers"]
+    assert [(o["vendor"], o["unit_rate"], o["z_score"]) for o in outliers] == [
+        ("2", N + 1, math.inf)]
+    assert modified_z_scores({"a": N, "b": N, "c": N + 1})["c"] == math.inf
+
+
+def test_nonzero_value_below_the_float_range_raises():
+    # expected 1e-200 x 1e-200 = 1e-400: nonzero, but it would print as 0.0
+    with pytest.raises(ValueError, match=r"quotes\['V'\]\['A'\] quantity × unit_rate"):
+        reconcile_bid_tab({"A": 1e-200}, {"V": {"A": (1e-200, 0.0)}}, abs_tolerance=0)
+
+
+def test_total_just_above_the_float_maximum_raises():
+    # 1.7976931348623157e308 + 1e292 = 1.7976931348623158e308 as written, above
+    # the largest float (2 - 2**-52) x 2**1023 = 1.797693134862315708...e308
+    m = 1.7976931348623157e308
+    with pytest.raises(ValueError, match=r"totals\['V'\]"):
+        reconcile_bid_tab({"A": 1, "B": 1}, {"V": {"A": (m, m), "B": (1e292, 1e292)}})
+    assert _total(m, 0.0) == m  # the maximum itself is still accepted
+
+
+@pytest.mark.parametrize(
+    "boq, quotes, field",
+    [
+        ({"A": 10**400}, {}, "boq['A']"),
+        ({"A": 1}, {"V": {"A": (1, -(10**400))}}, "extended_amount"),
+        ({"A": 1}, {"V": {"A": (Fraction(1, 10**400), 0)}}, "unit_rate"),
+    ],
+)
+def test_input_beyond_the_float_range_names_the_field(boq, quotes, field):
+    with pytest.raises(ValueError, match=field.replace("[", r"\[").replace("]", r"\]")):
+        reconcile_bid_tab(boq, quotes)

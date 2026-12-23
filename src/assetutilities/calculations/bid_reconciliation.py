@@ -16,14 +16,18 @@ All amounts are in one currency (for example USD). Nothing is converted.
 
 Every comparison and sum is exact decimal arithmetic on the numbers as
 written (each float's shortest decimal form, so 1.01 is 1.01, not the nearest
-binary fraction). A quote exactly at a tolerance or at the z-score limit is
-therefore accepted, and no intermediate result can overflow. A reported value
-that lies beyond the floating-point range raises ``ValueError`` naming it.
+binary fraction; integers and fractions keep their exact value, so 2**53 + 1
+is not rounded to 2**53). A quote exactly at a tolerance or at the z-score
+limit is therefore accepted, and no intermediate result can overflow. An input
+or reported value whose exact magnitude is above the largest float, or that is
+nonzero but would convert to zero, raises ``ValueError`` naming it.
 """
 from __future__ import annotations
 
 import math
+import numbers
 import statistics
+import sys
 from fractions import Fraction
 from typing import Mapping
 
@@ -35,20 +39,44 @@ _MAD_SCALE = 0.6745
 DEFAULT_Z_LIMIT = 3.5
 
 
+# The largest finite float, (2 - 2**-52) x 2**1023, as an exact fraction.
+_FLOAT_MAX = Fraction(sys.float_info.max)
+
+
 def _exact(number: float) -> Fraction:
     """The decimal value of a finite float as written (its shortest repr), exactly."""
     return Fraction(repr(float(number)))
 
 
 def _as_float(name: str, value: Fraction) -> float:
-    """``value`` as a float, or ValueError naming it when beyond the float range."""
-    try:
-        number = float(value)
-    except OverflowError:
-        number = math.inf
-    if not math.isfinite(number):
+    """``value`` as a float, or ValueError naming it when it is beyond the float range.
+
+    The exact value is compared with the largest float before conversion, so a
+    value just above the maximum is not rounded down to it; a nonzero value
+    that would convert to zero is refused as well.
+    """
+    if abs(value) > _FLOAT_MAX:
         raise ValueError(f"{name} is beyond the floating-point range (about ±1.8e308)")
+    number = float(value)
+    if number == 0.0 and value != 0:
+        raise ValueError(f"{name} is nonzero but below the floating-point range "
+                         "(about 4.9e-324), so it would read as zero")
     return number
+
+
+def _exact_input(name: str, value: object, check=_checks.require_finite) -> Fraction:
+    """A validated input as an exact Fraction, naming ``name`` on refusal.
+
+    Integers and fractions keep their exact value (2**53 + 1 is not rounded
+    to 2**53); any other number is checked by ``check`` and taken at its
+    shortest decimal form. A value beyond the float range raises.
+    """
+    if isinstance(value, numbers.Rational) and not isinstance(value, bool):
+        exact = Fraction(int(value)) if isinstance(value, numbers.Integral) else Fraction(value)
+        _as_float(name, exact)  # range first, so ``check`` cannot overflow
+        check(name, value)
+        return exact
+    return _exact(check(name, value))
 
 
 def _scores(values: Mapping[str, Fraction]) -> dict:
@@ -73,14 +101,14 @@ def _score_float(score) -> float:
 def _validated_rates(rates: Mapping[str, float]) -> dict:
     if len(rates) < 2:
         raise ValueError(f"rates must hold at least two vendors, got {len(rates)}")
-    return {v: _exact(_checks.require_finite(f"rates[{v!r}]", r)) for v, r in rates.items()}
+    return {v: _exact_input(f"rates[{v!r}]", r) for v, r in rates.items()}
 
 
 def modified_z_scores(rates: Mapping[str, float]) -> dict:
     """Return the modified z-score of each vendor's unit rate for one item.
 
     M_i = 0.6745 (x_i - median) / MAD, where MAD is the median of
-    |x_i - median|. When MAD is zero (at least half the rates are equal),
+    |x_i - median|. When MAD is zero (more than half the rates are equal),
     a rate equal to the median scores 0 and any other rate scores ±inf.
     The median, MAD and score are computed exactly, so rates near the float
     limit do not overflow; a score beyond the float range is reported as ±inf.
@@ -135,34 +163,37 @@ def reconcile_bid_tab(
 
     Raises:
         ValueError: If a quantity, rate, amount or limit is missing, not a
-            finite number, or out of range; or if a vendor total, or the
-            expected amount or difference of a reported extension error, is
-            beyond the floating-point range (the message names it).
+            finite number, or out of range; or if an input, a vendor total, or
+            the expected amount or difference of a reported extension error,
+            is above the largest float or nonzero but too small to be a
+            nonzero float (the message names it).
 
     Reference: arithmetic check and the modified z-score of Iglewicz and
     Hoaglin (1993); no cost-estimating standard is implemented here.
     """
-    limit = _exact(_checks.require_positive("z_limit", z_limit))
-    rel = _exact(_checks.require_non_negative("rel_tolerance", rel_tolerance))
-    tol = _exact(_checks.require_non_negative("abs_tolerance", abs_tolerance))
-    quantities = {i: _exact(_checks.require_non_negative(f"boq[{i!r}]", q))
+    limit = _exact_input("z_limit", z_limit, _checks.require_positive)
+    rel = _exact_input("rel_tolerance", rel_tolerance, _checks.require_non_negative)
+    tol = _exact_input("abs_tolerance", abs_tolerance, _checks.require_non_negative)
+    quantities = {i: _exact_input(f"boq[{i!r}]", q, _checks.require_non_negative)
                   for i, q in boq.items()}
 
     totals, arithmetic, scope_gaps = {}, [], {}
     rates_by_item: dict[str, dict[str, Fraction]] = {}
+    rates_given: dict[str, dict[str, object]] = {}
     for vendor, lines in quotes.items():
         total = Fraction(0)
         for item, line in lines.items():
             field = f"quotes[{vendor!r}][{item!r}]"
             if not isinstance(line, (tuple, list)) or len(line) != 2:
                 raise ValueError(f"{field} must be (unit_rate, extended_amount), got {line!r}")
-            rate = _exact(_checks.require_finite(f"{field} unit_rate", line[0]))
-            quoted = _checks.require_finite(f"{field} extended_amount", line[1])
-            amount = _exact(quoted)
+            rate = _exact_input(f"{field} unit_rate", line[0])
+            quoted = line[1]  # reported as given; an integer is not rounded
+            amount = _exact_input(f"{field} extended_amount", quoted)
             total += amount
             if item not in quantities:
                 continue
             rates_by_item.setdefault(item, {})[vendor] = rate
+            rates_given.setdefault(item, {})[vendor] = line[0]
             expected = quantities[item] * rate
             difference = amount - expected
             if abs(difference) > max(tol, rel * abs(expected)):
@@ -184,7 +215,7 @@ def reconcile_bid_tab(
         for vendor, score in _scores(rates).items():
             if abs(score) > limit:  # exact; a score equal to the limit passes
                 outliers.append({"item": item, "vendor": vendor,
-                                 "unit_rate": float(rates[vendor]),
+                                 "unit_rate": rates_given[item][vendor],
                                  "z_score": _score_float(score)})
 
     return {"totals": totals, "arithmetic": arithmetic,
