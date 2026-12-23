@@ -1,0 +1,1 @@
+- Tests pin plugin commit identity: a hex-named tag or branch, or an annotated tag ID, cannot stand in for the recorded commit.
