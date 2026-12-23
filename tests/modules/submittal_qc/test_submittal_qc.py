@@ -141,6 +141,21 @@ def test_malformed_date_text_is_bad_date(text):
     assert _checks(check_register(rows, {}, as_of=AS_OF)) == [(0, "bad_date", "due_date")]
 
 
+@pytest.mark.parametrize("text", [
+    "2026-12-15T08:00:60Z",        # 15 Dec is after the cutoff, so overdue cannot catch it
+    "20261215T080060Z",
+    "2026-11-30t23:59:60z",        # no leap second since 2016 (IERS Bulletin C 72)
+    "2016-12-31T23:59:60",         # no offset: the UTC instant cannot be checked
+    "2016-12-31T23:59:60+01:00",   # 22:59:60 UTC
+    "2017-01-01T05:29:60+05:00",   # 00:29:60 UTC on 1 Jan 2017
+    "2016-12-30T23:59:60Z",        # the day before the leap second
+    "2016-12-31T23:58:60Z",
+])
+def test_second_60_outside_a_real_leap_second_is_bad_date(text):
+    rows = [{"document_number": "D1", "status": "S1", "due_date": text}]
+    assert _checks(check_register(rows, {}, as_of=AS_OF)) == [(0, "bad_date", "due_date")]
+
+
 @pytest.mark.parametrize("text, overdue", [
     ("2026-334", True),                          # ordinal: 30 November
     ("2026-335", False),                         # ordinal: 1 December, the cutoff
@@ -152,7 +167,12 @@ def test_malformed_date_text_is_bad_date(text):
     ("20261130", True),
     ("20261130T0800Z", True),
     ("2026-11-30 08:00", True),                  # RFC 3339 section 5.6 allows a space
-    ("2026-11-30t23:59:60z", True),              # lower-case t and z, leap second
+    ("2026-11-30t23:59:59z", True),              # lower-case t and z
+    ("2016-12-31T23:59:60Z", True),              # IERS Bulletin C 52 leap second
+    ("2017-01-01T05:29:60+05:30", True),         # same instant: 05:29:60 - 5:30 = 23:59:60 UTC
+    ("2016-12-31T18:59:60-05:00", True),         # same instant: 18:59:60 + 5:00 = 23:59:60 UTC
+    ("20161231T235960Z", True),                  # basic form
+    ("1972-06-30T23:59:60.5Z", True),            # first leap second, mid-second
     ("2026-11-30T08:00:00.123456789+05:30", True),
     ("2026-11-30T08:00:00,5-03:00", True),       # ISO 8601 decimal comma
     ("2026-11-30T08", True),                     # reduced precision: hour only

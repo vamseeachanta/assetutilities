@@ -21,8 +21,11 @@ is overdue when its due date is before ``as_of`` and its status is not closed.
 ISO 8601 text is a calendar (``2026-11-30``), ordinal (``2026-334``) or week
 (``2026-W49-1``) date, in extended or basic form, optionally followed by ``T``,
 ``t`` or one space (RFC 3339 section 5.6) and a time ``hh[:mm[:ss[.f]]]`` with an
-optional ``Z`` or ``+hh[:mm]`` offset in the same form; the date as written counts.
-Hours run 00-23, minutes 00-59 and seconds 00-60; anything else is ``bad_date``.
+optional ``Z``, ``+hh[:mm]`` or ``-hh[:mm]`` offset in the same form; the date as
+written counts. Hours run 00-23, minutes 00-59 and seconds 00-59; second 60 is
+accepted only with an offset and only at a real leap second, 23:59:60 UTC on a day
+listed by IERS Bulletin C (e.g. ``2016-12-31T23:59:60Z`` or its equivalent
+``2017-01-01T05:29:60+05:30``). Anything else is ``bad_date``.
 A DataFrame with a repeated checked column is rejected with a ``ValueError``.
 Booleans are text ``True``/``False``, never the digits 1 and 0.
 """
@@ -64,17 +67,44 @@ def _text(value: Any) -> str:
 _ISO_EXTENDED = re.compile(
     r"(?P<y>[0-9]{4})-(?:(?P<m>[0-9]{2})-(?P<d>[0-9]{2})|(?P<o>[0-9]{3})"
     r"|W(?P<w>[0-9]{2})-(?P<wd>[1-7]))"
-    r"(?:[Tt ](?:[01][0-9]|2[0-3])(?::[0-5][0-9](?::(?:[0-5][0-9]|60)(?:[.,][0-9]+)?)?)?"
-    r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?::[0-5][0-9])?)?)?", re.ASCII)
+    r"(?:[Tt ](?P<H>[01][0-9]|2[0-3])(?::(?P<M>[0-5][0-9])"
+    r"(?::(?P<S>[0-5][0-9]|60)(?:[.,][0-9]+)?)?)?"
+    r"(?P<z>[Zz]|(?P<sign>[+-])(?P<zh>[01][0-9]|2[0-3])(?::(?P<zm>[0-5][0-9]))?)?)?", re.ASCII)
 _ISO_BASIC = re.compile(
     r"(?P<y>[0-9]{4})(?:(?P<m>[0-9]{2})(?P<d>[0-9]{2})|(?P<o>[0-9]{3})"
     r"|W(?P<w>[0-9]{2})(?P<wd>[1-7]))"
-    r"(?:[Tt ](?:[01][0-9]|2[0-3])(?:[0-5][0-9](?:(?:[0-5][0-9]|60)(?:[.,][0-9]+)?)?)?"
-    r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?:[0-5][0-9])?)?)?", re.ASCII)
+    r"(?:[Tt ](?P<H>[01][0-9]|2[0-3])(?:(?P<M>[0-5][0-9])"
+    r"(?:(?P<S>[0-5][0-9]|60)(?:[.,][0-9]+)?)?)?"
+    r"(?P<z>[Zz]|(?P<sign>[+-])(?P<zh>[01][0-9]|2[0-3])(?:(?P<zm>[0-5][0-9]))?)?)?", re.ASCII)
+
+# UTC days that ended in an inserted leap second (23:59:60 UTC), per IERS Bulletin C.
+# 27 in all (TAI-UTC 10 s -> 37 s); Bulletin C 72 announces none after 2016-12-31.
+_LEAP_SECOND_DAYS = frozenset(dt.date.fromisoformat(d) for d in (
+    "1972-06-30", "1972-12-31", "1973-12-31", "1974-12-31", "1975-12-31", "1976-12-31",
+    "1977-12-31", "1978-12-31", "1979-12-31", "1981-06-30", "1982-06-30", "1983-06-30",
+    "1985-06-30", "1987-12-31", "1989-12-31", "1990-12-31", "1992-06-30", "1993-06-30",
+    "1994-06-30", "1995-12-31", "1997-06-30", "1998-12-31", "2005-12-31", "2008-12-31",
+    "2012-06-30", "2015-06-30", "2016-12-31"))
+
+
+def _check_leap_second(match: re.Match, day: dt.date, text: str) -> None:
+    """Second 60 is valid only at a real leap second: 23:59:60 UTC after applying the offset."""
+    if match["S"] != "60":
+        return
+    if match["z"] is None:
+        raise ValueError(f"second 60 needs a UTC offset to be checked: {text!r}")
+    offset = 0
+    if match["sign"] is not None:
+        offset = int(match["zh"]) * 60 + int(match["zm"] or 0)
+        offset = -offset if match["sign"] == "-" else offset
+    utc = dt.datetime.combine(day, dt.time(int(match["H"]), int(match["M"]), 59)) \
+        - dt.timedelta(minutes=offset)
+    if (utc.hour, utc.minute) != (23, 59) or utc.date() not in _LEAP_SECOND_DAYS:
+        raise ValueError(f"no leap second at {text!r}")
 
 
 def _iso_date(text: str) -> dt.date:
-    """Calendar date of ISO 8601 text, validated in full before conversion."""
+    """Calendar date of ISO 8601 text, validated in full (incl. any leap second) before conversion."""
     match = _ISO_EXTENDED.fullmatch(text) or _ISO_BASIC.fullmatch(text)
     if match is None:
         raise ValueError(f"not ISO 8601: {text!r}")
@@ -83,10 +113,13 @@ def _iso_date(text: str) -> dt.date:
         day = int(match["o"])
         if not 1 <= day <= (366 if calendar.isleap(year) else 365):
             raise ValueError(f"day {day} is not in {year}")
-        return dt.date(year, 1, 1) + dt.timedelta(days=day - 1)
-    if match["w"] is not None:
-        return dt.date.fromisocalendar(year, int(match["w"]), int(match["wd"]))
-    return dt.date(year, int(match["m"]), int(match["d"]))
+        date = dt.date(year, 1, 1) + dt.timedelta(days=day - 1)
+    elif match["w"] is not None:
+        date = dt.date.fromisocalendar(year, int(match["w"]), int(match["wd"]))
+    else:
+        date = dt.date(year, int(match["m"]), int(match["d"]))
+    _check_leap_second(match, date, text)
+    return date
 
 
 def _date(value: Any) -> dt.date:
