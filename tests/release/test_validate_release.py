@@ -3,6 +3,8 @@
 import importlib.util
 import io
 import json
+import os
+import stat
 import tarfile
 import tomllib
 import zipfile
@@ -85,8 +87,10 @@ def _wheel(output, members=None):
     if members is None:
         members = {f"{PREFIX}.dist-info/METADATA": METADATA}
     with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl", "w") as archive:
-        archive.writestr(f"{NAME}/__init__.py", b"")
+        archive.writestr(_zip_member(f"{NAME}/__init__.py"), b"")
         for member, data in members.items():
+            if isinstance(member, str):
+                member = _zip_member(member)
             archive.writestr(member, data)
 
 
@@ -377,3 +381,97 @@ def test_built_release_needs_output_directory(validator, tmp_path, kind):
         (tmp_path / "dist").write_text("retained")
     with pytest.raises(ValueError, match="existing directory"):
         _validate(validator, tmp_path)
+
+
+def _zip_member(name, mode=None):
+    # ZipInfo turns os.sep into "/" on Windows; keep the spelling under test.
+    info = zipfile.ZipInfo(name)
+    info.filename = info.orig_filename = name
+    if mode is not None:
+        info.external_attr = mode << 16
+    return info
+
+
+def _stored_names(output):
+    with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl") as archive:
+        return {info.orig_filename for info in archive.infolist()}
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [stat.S_IFDIR | 0o755, stat.S_IFLNK | 0o777, stat.S_IFIFO | 0o644],
+    ids=["directory", "symlink", "fifo"],
+)
+def test_built_wheel_metadata_must_be_regular(validator, tmp_path, mode):
+    output = _project(tmp_path)
+    _sdist(output)
+    with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl", "w") as archive:
+        archive.writestr(_zip_member(f"{PREFIX}.dist-info/METADATA", mode), METADATA)
+    with pytest.raises(ValueError, match="regular file"):
+        _validate(validator, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "/abs.txt",
+        "//host/share/x.txt",
+        "C:x.txt",
+        "C:/x.txt",
+        f"{NAME}\\x.txt",
+        "../x.txt",
+        f"{NAME}/../x.txt",
+        f"./{NAME}/x.txt",
+        f"{NAME}//x.txt",
+        f"{PREFIX}.dist-info/METADATA/notes.txt",
+        f"{PREFIX}.dist-info",
+        f"{PREFIX}.dist-info/metadata",
+        f"{PREFIX.upper()}.DIST-INFO/METADATA",
+    ],
+)
+@pytest.mark.parametrize("before", [True, False], ids=["before", "after"])
+def test_built_wheel_rejects_unsafe_members(validator, tmp_path, name, before):
+    other = {name: b"x"}
+    canonical = {f"{PREFIX}.dist-info/METADATA": METADATA}
+    output = _project(tmp_path)
+    _wheel(output, {**other, **canonical} if before else {**canonical, **other})
+    assert name in _stored_names(output)
+    _sdist(output)
+    with pytest.raises(ValueError, match="wheel member"):
+        _validate(validator, tmp_path)
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["before", "after"])
+def test_built_wheel_rejects_backslash_with_windows_separator(
+    validator, tmp_path, monkeypatch, before
+):
+    name = f"{NAME}\\x.txt"
+    canonical = {f"{PREFIX}.dist-info/METADATA": METADATA}
+    output = _project(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "sep", "\\")  # what ZipInfo sees on Windows
+        members = {name: b"x", **canonical} if before else {**canonical, name: b"x"}
+        _wheel(output, members)
+    assert name in _stored_names(output)
+    _sdist(output)
+    with pytest.raises(ValueError, match="wheel member"):
+        _validate(validator, tmp_path)
+
+
+def test_built_wheel_ordinary_members_pass(validator, tmp_path):
+    output = _project(tmp_path)
+    _wheel(
+        output,
+        {
+            _zip_member(f"{PREFIX}.dist-info/", stat.S_IFDIR | 0o755): b"",
+            f"{PREFIX}.dist-info/licenses/LICENSE": b"MIT",
+            f"{NAME}/demo pkg~(1).py": b"",
+            _zip_member(f"{PREFIX}.dist-info/METADATA", stat.S_IFREG | 0o644): METADATA,
+        },
+    )
+    _sdist(output)
+    assert _validate(validator, tmp_path) == VERSION
+    target = tmp_path / "extracted"
+    with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl") as archive:
+        archive.extractall(target)
+    assert (target / f"{PREFIX}.dist-info" / "METADATA").read_bytes() == METADATA

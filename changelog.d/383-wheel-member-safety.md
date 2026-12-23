@@ -1,0 +1,1 @@
+- Reject wheels whose METADATA is not a regular file, or with a member that is rooted, drive-qualified, has a backslash or `..`/`.`/empty segment, is a case variant of or lies under `{name}-{version}.dist-info/METADATA`, or is a file named like that `.dist-info` folder (#383).
