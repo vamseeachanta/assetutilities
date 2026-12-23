@@ -1,0 +1,2 @@
+### Bid-tab reconciliation
+- Add `calculations.bid_reconciliation`: checks vendor quotes against a bill of quantities for extension errors, missing and extra items, and unit-rate outliers by modified z-score (Iglewicz and Hoaglin, 1993). Comparisons and totals use exact decimal arithmetic (integers kept exact; a whole total, expected amount or difference with an integer input is returned as an exact int when the nearest float would change its value or its shortest decimal), so values exactly at a limit pass and nothing overflows or underflows silently. First slice of #380.
