@@ -18,12 +18,21 @@ Each finding is a dict with ``row`` (0-based position), ``document``,
 column missing from the register is reported for every row when mandatory.
 A due date is a date, datetime, pandas Timestamp, NumPy datetime64 or ISO 8601 text; a document
 is overdue when its due date is before ``as_of`` and its status is not closed.
+ISO 8601 text is a calendar (``2026-11-30``), ordinal (``2026-334``) or week
+(``2026-W49-1``) date, in extended or basic form, optionally followed by ``T``,
+``t`` or one space (RFC 3339 section 5.6) and a time ``hh[:mm[:ss[.f]]]`` with an
+optional ``Z`` or ``+hh[:mm]`` offset in the same form; the date as written counts.
+Hours run 00-23, minutes 00-59 and seconds 00-60; anything else is ``bad_date``.
+A DataFrame with a repeated checked column is rejected with a ``ValueError``.
+Booleans are text ``True``/``False``, never the digits 1 and 0.
 """
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import numbers
 import re
+from collections import Counter
 from typing import Any, Iterable, Mapping
 
 import numpy as np
@@ -43,11 +52,41 @@ def _blank(value: Any) -> bool:
 
 def _text(value: Any) -> str:
     """Field value as text; integral numbers (incl. NumPy int32, 3.0) without a decimal point."""
+    if isinstance(value, (bool, np.bool_)):  # bool is an Integral: keep True/False, not 1/0
+        return str(bool(value))
     if isinstance(value, numbers.Integral):
         return str(int(value))
     if isinstance(value, numbers.Real) and float(value).is_integer():
         return str(int(value))
     return str(value).strip()
+
+
+_ISO_EXTENDED = re.compile(
+    r"(?P<y>[0-9]{4})-(?:(?P<m>[0-9]{2})-(?P<d>[0-9]{2})|(?P<o>[0-9]{3})"
+    r"|W(?P<w>[0-9]{2})-(?P<wd>[1-7]))"
+    r"(?:[Tt ](?:[01][0-9]|2[0-3])(?::[0-5][0-9](?::(?:[0-5][0-9]|60)(?:[.,][0-9]+)?)?)?"
+    r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?::[0-5][0-9])?)?)?", re.ASCII)
+_ISO_BASIC = re.compile(
+    r"(?P<y>[0-9]{4})(?:(?P<m>[0-9]{2})(?P<d>[0-9]{2})|(?P<o>[0-9]{3})"
+    r"|W(?P<w>[0-9]{2})(?P<wd>[1-7]))"
+    r"(?:[Tt ](?:[01][0-9]|2[0-3])(?:[0-5][0-9](?:(?:[0-5][0-9]|60)(?:[.,][0-9]+)?)?)?"
+    r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?:[0-5][0-9])?)?)?", re.ASCII)
+
+
+def _iso_date(text: str) -> dt.date:
+    """Calendar date of ISO 8601 text, validated in full before conversion."""
+    match = _ISO_EXTENDED.fullmatch(text) or _ISO_BASIC.fullmatch(text)
+    if match is None:
+        raise ValueError(f"not ISO 8601: {text!r}")
+    year = int(match["y"])
+    if match["o"] is not None:
+        day = int(match["o"])
+        if not 1 <= day <= (366 if calendar.isleap(year) else 365):
+            raise ValueError(f"day {day} is not in {year}")
+        return dt.date(year, 1, 1) + dt.timedelta(days=day - 1)
+    if match["w"] is not None:
+        return dt.date.fromisocalendar(year, int(match["w"]), int(match["wd"]))
+    return dt.date(year, int(match["m"]), int(match["d"]))
 
 
 def _date(value: Any) -> dt.date:
@@ -58,7 +97,7 @@ def _date(value: Any) -> dt.date:
     if isinstance(value, dt.date):
         return value
     if isinstance(value, str):
-        return dt.datetime.fromisoformat(value.strip()).date()
+        return _iso_date(value.strip())
     raise ValueError(f"not a date: {value!r}")
 
 
@@ -78,6 +117,21 @@ def _names(rules: Mapping[str, Any], key: str) -> list[str]:
     return [str(v) for v in value]
 
 
+def _records(register: Any, checked: set) -> list:
+    """Rows as dicts; a DataFrame keeps only the checked columns, each of which must be unique."""
+    if not isinstance(register, pd.DataFrame):
+        return list(register)
+    counts = Counter(register.columns)
+    repeated = sorted(str(c) for c, n in counts.items() if n > 1 and c in checked)
+    if repeated:
+        raise ValueError(f"register has duplicate checked columns {repeated}; "
+                         "rename or drop them so each row has one value per field")
+    keep = [i for i, c in enumerate(register.columns) if c in checked]
+    if not keep:  # to_dict would drop every row; mandatory checks still need them
+        return [{} for _ in range(len(register))]
+    return register.iloc[:, keep].to_dict("records")
+
+
 def check_register(register: Any, rules: Mapping[str, Any], *,
                    as_of: dt.date) -> list[dict[str, Any]]:
     """Return every rule violation in ``register``, in row order."""
@@ -91,7 +145,7 @@ def check_register(register: Any, rules: Mapping[str, Any], *,
     due_f = rules.get("due_field", "due_date")
     as_of = _date(as_of)
 
-    rows = register.to_dict("records") if isinstance(register, pd.DataFrame) else list(register)
+    rows = _records(register, {name_f, rev_f, status_f, due_f, *mandatory})
     findings: list[dict[str, Any]] = []
     for i, row in enumerate(rows):
         doc = None if _blank(row.get(name_f)) else _text(row[name_f])
