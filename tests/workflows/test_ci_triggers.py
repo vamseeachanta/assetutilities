@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -664,6 +665,35 @@ def test_main_runs_the_whole_fast_suite(tmp_path: Path) -> None:
     )
     assert output.read_text() == "xdist_targets=tests\n"
     assert selected["env"]["TARGETS"] == "${{ steps.select.outputs.xdist_targets }}"
+
+
+def test_push_keeps_only_selected_case_timings(tmp_path: Path) -> None:
+    steps = _workflow()["jobs"]["gates"]["steps"]
+    selected = next(step for step in steps if step.get("name") == "Run selected tests")
+    report = next(step for step in steps if step.get("name") == "Keep test timings")
+    upload = next(step for step in steps if step.get("with", {}).get("name") == "test-results-gates")
+    assert report["if"] == upload["if"] == "always() && github.event_name == 'push'"
+    assert upload["with"]["path"] == "${{ runner.temp }}/test-results-gates.xml"
+    assert upload["uses"].startswith("actions/upload-artifact@")
+    assert 'if [[ "$GITHUB_EVENT_NAME" == push ]]' in selected["run"]
+    assert '--junitxml="$RUNNER_TEMP/selected.xml"' in selected["run"]
+    assert '"${report[@]}"' in selected["run"]
+    (tmp_path / "selected.xml").write_text(
+        '<testsuite hostname="omit"><testcase classname="tests.test_a" '
+        'name="test_x[omit]" time="1.25"><failure>omit</failure></testcase>'
+        '<testcase classname="tests.test_a" name="test_y" time="0"/></testsuite>'
+    )
+    subprocess.run(
+        ["bash", "-c", report["run"]],
+        env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
+        check=True,
+    )
+    xml = (tmp_path / "test-results-gates.xml").read_text()
+    assert "omit" not in xml
+    cases = ET.fromstring(xml).findall("testcase")
+    assert [c.get("time") for c in cases] == ["1.25", "0"]
+    assert cases[0].get("name").startswith("test_x")
+    assert cases[1].get("classname") == "tests.test_a"
 
 
 def test_nightly_includes_pdf_conversion() -> None:
