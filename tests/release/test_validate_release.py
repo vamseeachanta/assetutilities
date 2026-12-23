@@ -2,6 +2,7 @@
 
 import importlib.util
 import io
+import json
 import tarfile
 import zipfile
 from pathlib import Path
@@ -236,3 +237,70 @@ def test_main_reports_corrupt_wheel(validator, tmp_path, monkeypatch, capsys):
     )
     assert validator.main() == 1
     assert "Release validation failed" in capsys.readouterr().err
+
+
+# --- Input checks before any build or archive read, refs #383 ---------------
+
+
+@pytest.mark.parametrize(
+    "version", ["1.2.3 ", " 1.2.3", "1.2\t3", "1/2.3", "..", "1\\2", "../1.2.3"]
+)
+def test_padded_or_path_like_version_rejected(validator, tmp_path, version):
+    """The version becomes part of output file names, so it must be one plain segment."""
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{version}"\n')
+    with pytest.raises(ValueError, match="project.version"):
+        validator.validate(tmp_path, "v" + version, tmp_path / "dist")
+
+
+@pytest.mark.parametrize("target_exists", [True, False])
+def test_symlinked_output_rejected(validator, tmp_path, target_exists):
+    """A link, even a dangling one, would send the build to another directory."""
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n')
+    target = tmp_path / "elsewhere"
+    if target_exists:
+        target.mkdir()
+    output = tmp_path / "dist"
+    output.symlink_to(target, target_is_directory=True)
+    for built in (False, True):
+        with pytest.raises(ValueError, match="symbolic link"):
+            validator.validate(tmp_path, "v1.2.3", output, built=built)
+    assert target.exists() == target_exists
+
+
+@pytest.mark.parametrize(
+    "name", ["", " ", "demo pkg", "../demo", "demo/pkg", "-demo", "demo.", "demo\n"]
+)
+def test_built_release_rejects_invalid_project_name(validator, tmp_path, name):
+    # json.dumps gives a valid TOML basic string for these names.
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = {json.dumps(name)}\nversion = "{VERSION}"\n'
+    )
+    (tmp_path / "dist").mkdir()
+    with pytest.raises(ValueError, match="valid project.name"):
+        _validate(validator, tmp_path)
+
+
+@pytest.mark.parametrize("name", ["a", "A1", "demo-pkg", "Demo.Pkg", "demo__pkg"])
+def test_built_release_accepts_pep508_project_name(validator, tmp_path, name):
+    output = _project(tmp_path, name=name)
+    normalized = validator._distribution_name(name)
+    prefix = f"{normalized}-{VERSION}"
+    metadata = METADATA.replace(b"demo-pkg", name.encode())
+    with zipfile.ZipFile(output / f"{prefix}-py3-none-any.whl", "w") as archive:
+        archive.writestr(f"{prefix}.dist-info/METADATA", metadata)
+    with tarfile.open(output / f"{prefix}.tar.gz", "w:gz") as archive:
+        info = tarfile.TarInfo(f"{prefix}/PKG-INFO")
+        info.size = len(metadata)
+        archive.addfile(info, io.BytesIO(metadata))
+    assert _validate(validator, tmp_path) == VERSION
+
+
+@pytest.mark.parametrize("kind", ["missing", "file"])
+def test_built_release_needs_output_directory(validator, tmp_path, kind):
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = "demo-pkg"\nversion = "{VERSION}"\n'
+    )
+    if kind == "file":
+        (tmp_path / "dist").write_text("retained")
+    with pytest.raises(ValueError, match="existing directory"):
+        _validate(validator, tmp_path)

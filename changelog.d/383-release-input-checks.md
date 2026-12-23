@@ -1,0 +1,1 @@
+- `scripts/release/validate_release.py` rejects a symbolic-link output path (including a dangling one), a `project.version` with whitespace, a slash, a backslash or `..`, a `project.name` outside the PEP 508 name grammar, and, with `--built`, an output that is not an existing directory (refs #383, #121).
