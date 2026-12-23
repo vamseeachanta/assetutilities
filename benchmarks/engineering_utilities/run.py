@@ -1,0 +1,278 @@
+"""Run the engineering utilities benchmark (conversions, S-N curve, interpolation, integration).
+
+Every case in ``cases.yaml`` goes through the public API of its module. The
+script prints one line per case (PASS or FAIL, worst error against tolerance)
+and a pass count.
+
+Usage::
+
+    python benchmarks/engineering_utilities/run.py [--cases PATH] [--id CASE_ID ...]
+
+Exit status is 0 when the run completes, whatever the pass count: a failing
+case is a finding to report, not a broken benchmark. ``--strict`` exits 1 when
+any case fails.
+
+Case format (see cases.yaml for the full description):
+
+* ``call``: ``"package.module:function"``.
+* ``kwargs``: inputs. A value ``{new: "module:Callable", args, kwargs}`` calls a
+  class or function and passes the result; ``{np: DTYPE, value: V}`` is a NumPy
+  scalar of that dtype (``int64``, ``uint8``, ``float32``...); ``{array: [...]}``
+  is a NumPy array, float unless ``dtype`` is given; ``{linspace: [start, stop,
+  num]}`` is ``numpy.linspace`` and ``{sin_linspace: [...]}`` its sine.
+* ``outputs``: output name -> path into the result. Path steps are separated
+  by ``.``; a step is an attribute, a mapping key or an integer index. An
+  empty path is the result itself.
+* ``expected``: output name -> expected value (number, string, bool, null,
+  ``.nan`` or ``.inf``). A NaN expected value passes only on NaN.
+* ``raises``: the call must raise this exception class (by name, or a subclass
+  of it). ``or_raises`` with ``expected``: that documented exception passes too.
+* ``tolerance``: ``{rel: x}`` and/or ``{abs: x}``; a mapping keyed by output
+  name overrides it for that output.
+* ``units``: unit of every kwarg and every expected output.
+
+Warnings raised by the call (NumPy integer overflow, for example) are recorded
+and printed with the case; they do not change the verdict.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import math
+import sys
+import warnings
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import yaml
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_CASES = HERE / "cases.yaml"
+
+
+# ---------------------------------------------------------------------------
+# Resolution of the case description into calls
+# ---------------------------------------------------------------------------
+def _resolve(target: str) -> Any:
+    module_name, _, attr = target.partition(":")
+    if not attr:
+        raise ValueError(f"target {target!r} must be 'module:name'")
+    obj: Any = importlib.import_module(module_name)
+    for part in attr.split("."):
+        obj = getattr(obj, part)
+    return obj
+
+
+def _build(value: Any) -> Any:
+    if isinstance(value, dict):
+        if "new" in value:
+            factory = _resolve(value["new"])
+            return factory(*[_build(v) for v in value.get("args", [])],
+                           **{k: _build(v) for k, v in value.get("kwargs", {}).items()})
+        if "np" in value:
+            return np.dtype(value["np"]).type(value["value"])
+        if "array" in value:
+            return np.asarray(value["array"], dtype=value.get("dtype", float))
+        if "linspace" in value:
+            start, stop, num = value["linspace"]
+            return np.linspace(float(start), float(stop), int(num))
+        if "sin_linspace" in value:
+            start, stop, num = value["sin_linspace"]
+            return np.sin(np.linspace(float(start), float(stop), int(num)))
+        return {k: _build(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_build(v) for v in value]
+    return value
+
+
+def _step(obj: Any, step: str) -> Any:
+    if step.lstrip("-").isdigit() and isinstance(obj, (list, tuple, np.ndarray)):
+        return obj[int(step)]
+    if isinstance(obj, dict):
+        return obj[step]
+    return getattr(obj, step)
+
+
+def _extract(result: Any, path: str) -> Any:
+    value = result
+    for step in path.split("."):
+        if step:
+            value = _step(value, step)
+    if isinstance(value, np.ndarray) and value.size == 1:
+        value = value.reshape(-1)[0]
+    if isinstance(value, np.generic):
+        value = value.item()
+    return value
+
+
+# ---------------------------------------------------------------------------
+# Comparison and reporting
+# ---------------------------------------------------------------------------
+def _within(actual: Any, expected: Any, tol: dict) -> tuple[bool, float | None]:
+    if isinstance(expected, bool) or isinstance(expected, str) or expected is None:
+        return actual == expected, None
+    if actual is None or isinstance(actual, (str, bool)):
+        return False, None
+    actual = float(actual)
+    if math.isnan(expected):
+        return math.isnan(actual), None
+    if math.isinf(expected):
+        return actual == expected, None
+    if not math.isfinite(actual):
+        return False, math.inf
+    error = actual - expected
+    rel = abs(error) / abs(expected) if expected else (math.inf if error else 0.0)
+    limit_ok = False
+    if "abs" in tol and abs(error) <= tol["abs"]:
+        limit_ok = True
+    if "rel" in tol and rel <= tol["rel"]:
+        limit_ok = True
+    return limit_ok, rel
+
+
+def _tolerance_for(case: dict, name: str) -> dict:
+    tol = case.get("tolerance", {"rel": 1e-9})
+    if name in tol and isinstance(tol[name], dict):
+        return tol[name]
+    return {k: v for k, v in tol.items() if k in ("rel", "abs")}
+
+
+def _check_units(case: dict) -> None:
+    units = case.get("units") or {}
+    keys = set(case.get("expected") or {}) | set(case.get("kwargs", {}))
+    missing = sorted(k for k in keys if k not in units)
+    if missing:
+        raise ValueError(f"units missing for {missing}")
+
+
+def _no_numeric_strings(value: Any, where: str) -> None:
+    """PyYAML reads 1.0e8 (no exponent sign) as a string; refuse it."""
+    if isinstance(value, str):
+        try:
+            float(value)
+        except ValueError:
+            return
+        if value.strip().lower() in ("nan", "inf", "-inf", "infinity"):
+            return  # a unit or name, never written for a number here
+        raise ValueError(f"{where}: {value!r} is a string; write numbers like 1.0e+8")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _no_numeric_strings(item, f"{where}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _no_numeric_strings(item, f"{where}[{index}]")
+
+
+def _raised_matches(exc: BaseException, name: str | None) -> bool:
+    return bool(name) and any(cls.__name__ == name for cls in type(exc).__mro__)
+
+
+def run_case(case: dict) -> dict:
+    """Run one case; return its outputs, comparison rows and verdict."""
+    _check_units(case)
+    if ("raises" in case) == ("expected" in case):
+        raise ValueError(f"{case['id']}: give either expected or raises")
+    for key in ("kwargs", "expected"):
+        _no_numeric_strings(case.get(key), key)
+    func = _resolve(case["call"])
+    kwargs = {k: _build(v) for k, v in case.get("kwargs", {}).items()}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            result = func(**kwargs)
+        except Exception as exc:  # noqa: BLE001 - the exception is the outcome scored
+            raised = exc
+        else:
+            raised = None
+    notes = sorted({f"{w.category.__name__}: {w.message}" for w in caught})
+    base = {"id": case["id"], "warnings": notes}
+
+    if "raises" in case:
+        ok = raised is not None and _raised_matches(raised, case["raises"])
+        got = "no exception" if raised is None else f"{type(raised).__name__}: {raised}"
+        row = {"output": "raises", "expected": case["raises"], "actual": got,
+               "rel_error": None, "passes": ok}
+        return {**base, "passes": ok, "rows": [row]}
+
+    if raised is not None:
+        if _raised_matches(raised, case.get("or_raises")):
+            row = {"output": "raises", "expected": case["or_raises"],
+                   "actual": type(raised).__name__, "rel_error": None, "passes": True}
+            return {**base, "passes": True, "rows": [row]}
+        return {**base, "passes": False, "rows": [],
+                "error": f"{type(raised).__name__}: {raised}"}
+
+    paths = case.get("outputs", {})
+    rows = []
+    for name, expected in case["expected"].items():
+        actual = _extract(result, paths.get(name, ""))
+        ok, rel = _within(actual, expected, _tolerance_for(case, name))
+        rows.append({"output": name, "expected": expected, "actual": actual,
+                     "rel_error": rel, "passes": ok})
+    return {**base, "passes": all(r["passes"] for r in rows), "rows": rows}
+
+
+def load_cases(path: Path = DEFAULT_CASES) -> list[dict]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cases = data["cases"]
+    ids = [c["id"] for c in cases]
+    duplicates = {i for i in ids if ids.count(i) > 1}
+    if duplicates:
+        raise ValueError(f"duplicate case ids: {sorted(duplicates)}")
+    return cases
+
+
+def run(cases: list[dict]) -> list[dict]:
+    results = []
+    for case in cases:
+        try:
+            results.append(run_case(case))
+        except Exception as exc:  # a broken case description is a failing case
+            results.append({"id": case["id"], "passes": False, "rows": [], "warnings": [],
+                            "error": f"{type(exc).__name__}: {exc}"})
+    return results
+
+
+def _fmt(value: Any) -> str:
+    if isinstance(value, float):
+        return f"{value:.10g}"
+    return str(value)
+
+
+def report(results: list[dict], out=sys.stdout) -> int:
+    passed = sum(r["passes"] for r in results)
+    for r in results:
+        tag = "PASS" if r["passes"] else "FAIL"
+        if "error" in r:
+            print(f"{tag}  {r['id']}: {r['error']}", file=out)
+        else:
+            worst = max((row["rel_error"] or 0.0 for row in r["rows"]), default=0.0)
+            print(f"{tag}  {r['id']}  max rel error {worst:.2e}", file=out)
+            for row in r["rows"]:
+                if not row["passes"]:
+                    print(f"        {row['output']}: expected {_fmt(row['expected'])}, "
+                          f"got {_fmt(row['actual'])}", file=out)
+        for note in r.get("warnings", []):
+            print(f"        warning {note}", file=out)
+    print(f"\n{passed}/{len(results)} cases pass", file=out)
+    return passed
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
+    parser.add_argument("--id", action="append", help="run only these case ids")
+    parser.add_argument("--strict", action="store_true", help="exit 1 if any case fails")
+    args = parser.parse_args(argv)
+    cases = load_cases(args.cases)
+    if args.id:
+        cases = [c for c in cases if c["id"] in set(args.id)]
+    results = run(cases)
+    passed = report(results)
+    return 1 if args.strict and passed < len(results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -171,6 +171,13 @@ def test_unrouted_test_suite_dir_selects_that_dir():
     assert "tests/repo_structure" in r["xdist"]
 
 
+def test_benchmark_cases_route_to_the_benchmark_suite():
+    """Editing a benchmark's cases.yaml alone must still run its scored test."""
+    r = select(["benchmarks/engineering_utilities/cases.yaml"], REPO_ROOT)
+    assert r["scope"] == "modules"
+    assert "tests/benchmarks" in r["xdist"]
+
+
 def test_config_repo_structure_routes_to_its_contract():
     r = select(["config/repo_structure.yml"], REPO_ROOT)
     assert r["scope"] == "modules"
