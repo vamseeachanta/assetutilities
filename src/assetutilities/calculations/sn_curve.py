@@ -26,9 +26,10 @@ The D-curve rows below agree with digitalmodel ``fatigue/c203_sn_tables.py``
 """
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from typing import NamedTuple
+
+from assetutilities.calculations._checks import require_positive
 
 
 class SNCurve(NamedTuple):
@@ -89,25 +90,31 @@ def dnv_rp_c203_2011_d_curve(environment: str) -> SNCurve:
     )
 
 
-def _require_positive(name: str, value: float) -> None:
-    if not (isinstance(value, (int, float)) and math.isfinite(value) and value > 0.0):
-        raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+def _check_curve(curve: SNCurve) -> SNCurve:
+    """Return ``curve`` with its constants as floats, or raise naming the field.
 
-
-def _check_curve(curve: SNCurve) -> None:
-    _require_positive("a1_stress_unit_pow_m1_cycles", curve.a1_stress_unit_pow_m1_cycles)
-    _require_positive("m1", curve.m1)
+    Uses the shared checks, so None, booleans and strings are refused and
+    any real number type (NumPy scalars included) is accepted (#375).
+    """
+    a1 = require_positive("a1_stress_unit_pow_m1_cycles", curve.a1_stress_unit_pow_m1_cycles)
+    m1 = require_positive("m1", curve.m1)
     second = (curve.a2_stress_unit_pow_m2_cycles, curve.m2, curve.knee_cycles)
     if all(v is None for v in second):
-        return
+        return curve._replace(a1_stress_unit_pow_m1_cycles=a1, m1=m1)
     if any(v is None for v in second):
         raise ValueError(
             "a two-slope curve needs a2_stress_unit_pow_m2_cycles, m2 and "
             "knee_cycles; a one-slope curve gives none of them"
         )
-    _require_positive("a2_stress_unit_pow_m2_cycles", curve.a2_stress_unit_pow_m2_cycles)
-    _require_positive("m2", curve.m2)
-    _require_positive("knee_cycles", curve.knee_cycles)
+    return curve._replace(
+        a1_stress_unit_pow_m1_cycles=a1,
+        m1=m1,
+        a2_stress_unit_pow_m2_cycles=require_positive(
+            "a2_stress_unit_pow_m2_cycles", curve.a2_stress_unit_pow_m2_cycles
+        ),
+        m2=require_positive("m2", curve.m2),
+        knee_cycles=require_positive("knee_cycles", curve.knee_cycles),
+    )
 
 
 def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
@@ -127,12 +134,12 @@ def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
         increases predicted life.
 
     Raises:
-        ValueError: If the stress range is not positive and finite, or the
-            curve constants are not positive and finite, or a two-slope curve
-            lacks one of a2, m2 and knee_cycles.
+        ValueError: If the stress range or a curve constant is missing, a
+            boolean, not a number, or not positive and finite, or a two-slope
+            curve lacks one of a2, m2 and knee_cycles.
     """
-    _require_positive("stress_range", stress_range)
-    _check_curve(curve)
+    stress_range = require_positive("stress_range", stress_range)
+    curve = _check_curve(curve)
     n1 = curve.a1_stress_unit_pow_m1_cycles / (stress_range ** curve.m1)
     knee = curve.knee_cycles
     if knee is None:
