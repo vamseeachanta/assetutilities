@@ -599,71 +599,92 @@ def test_report_accepts_a_run_with_no_optional_key():
 
 _CHANGELOG = _NOTE.parents[1] / "CHANGELOG.md"
 
-# The two claims of the note, each checked as a whole sentence. Before #387,
-# ``{}`` and a blank ``run_id`` were silently skipped, ``optional=[]`` and
-# ``optional=""`` rendered one article, a non-dict run raised ``AttributeError``
-# and a list ``run_id`` raised ``TypeError``; the behaviour tests above pin the
-# new outcome of each.
-_NOTE_CLAIMS = (
-    "`workflow_api.report.render_report` now raises `OutputContractError` for non-dict runs, "
+# The complete entry, word for word. Before #387, ``{}`` and a blank ``run_id``
+# were silently skipped, ``optional=[]`` and ``optional=""`` rendered one
+# article, a non-dict run raised ``AttributeError`` and a list ``run_id`` raised
+# ``TypeError``; the behaviour tests above pin the new outcome of each. Every
+# sentence is a claim (including which ``optional`` values stay valid), so the
+# whole entry is compared rather than chosen sentences or terms.
+_NOTE_ENTRY = (
+    "- `workflow_api.report.render_report` now raises `OutputContractError` for non-dict runs, "
     "missing, blank, non-string or duplicate run IDs, and non-dict `optional` values other "
-    "than `None`.",
-    "Previously, some malformed runs were silently skipped or rendered, and others raised "
-    "`AttributeError` or `TypeError`.",
+    "than `None`. An omitted `optional`, `None` and `{}` remain valid. Previously, some "
+    "malformed runs were silently skipped or rendered, and others raised `AttributeError` or "
+    "`TypeError`. Ledger records with `disposition=\"rejected\"` are never eligible "
+    "(refs #311, #383)."
 )
 
 
-def _release_note_text() -> str:
-    """The note, from its fragment or, once a release has folded it, CHANGELOG.md.
+def _normalise(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _check_release_note(note: Path, changelog: Path) -> None:
+    """The fragment must equal the entry; once folded, CHANGELOG.md must contain it.
 
     ``scripts/release/changelog_fragments.py fold`` copies the fragment into
-    CHANGELOG.md and deletes the file, so the claim is checked wherever it lives.
+    CHANGELOG.md and deletes the file, so the entry is checked wherever it lives.
     """
-    source = _NOTE if _NOTE.is_file() else _CHANGELOG
-    return " ".join(source.read_text(encoding="utf-8").split())
+    entry = _normalise(_NOTE_ENTRY)
+    if note.is_file():
+        assert _normalise(note.read_text(encoding="utf-8")) == entry
+    else:
+        assert entry in _normalise(changelog.read_text(encoding="utf-8"))
 
 
 def test_release_note_matches_the_behaviour_change():
-    """Each claim must appear word for word, after whitespace normalisation.
+    """The real note, from its fragment or, after a release, CHANGELOG.md.
 
-    Checking single terms let a false sentence such as "no malformed runs were
-    silently skipped" pass, because it still contains "silently skipped".
+    Checking single terms let "no malformed runs were silently skipped" pass, and
+    checking two chosen sentences let ``{}`` become ``[]`` in the third.
     """
-    text = _release_note_text()
-    for claim in _NOTE_CLAIMS:
-        assert claim in text, claim
+    _check_release_note(_NOTE, _CHANGELOG)
 
 
-def test_release_note_check_rejects_a_false_history(tmp_path, monkeypatch):
-    """The second reader's counter-example must fail the check above."""
-    false = _NOTE.read_text(encoding="utf-8").replace(
-        "Previously, some\n  malformed runs were silently skipped or rendered, and others raised "
-        "`AttributeError` or\n  `TypeError`.",
-        "Previously, no malformed runs were silently skipped. All raised `AttributeError` or "
-        "rendered a run twice.",
-    )
-    assert "no malformed runs" in false
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # Round 2: a false history.
+        (
+            "Previously, some malformed runs were silently skipped or rendered, and others "
+            "raised `AttributeError` or `TypeError`.",
+            "Previously, no malformed runs were silently skipped. All raised `AttributeError` "
+            "or rendered a run twice.",
+        ),
+        # Round 3: a false list of valid values (``optional=[]`` raises).
+        ("`None` and `{}` remain valid", "`None` and `[]` remain valid"),
+    ],
+    ids=["false-history", "false-valid-values"],
+)
+def test_release_note_check_rejects_a_false_claim(tmp_path, old, new):
+    """The second reader's counter-examples, built from the fixed entry, must fail."""
+    assert old in _NOTE_ENTRY
     note = tmp_path / "changelog.d" / _NOTE.name
     note.parent.mkdir()
-    note.write_text(false, encoding="utf-8")
-    monkeypatch.setattr(sys.modules[__name__], "_NOTE", note)
+    note.write_text(_NOTE_ENTRY.replace(old, new) + "\n", encoding="utf-8")
     with pytest.raises(AssertionError):
-        test_release_note_matches_the_behaviour_change()
-
-
-def test_release_note_check_reads_changelog_after_fold(tmp_path, monkeypatch):
-    """After ``fold`` deletes the fragment, the entry is found in CHANGELOG.md."""
-    fold = _load_fold()
-    (tmp_path / "changelog.d").mkdir()
-    note = tmp_path / "changelog.d" / _NOTE.name
-    note.write_text(_NOTE.read_text(encoding="utf-8"), encoding="utf-8")
+        _check_release_note(note, tmp_path / "CHANGELOG.md")
+    # The same false entry also fails once folded into a changelog.
     changelog = tmp_path / "CHANGELOG.md"
     changelog.write_text("# Changelog\n\n## [Unreleased]\n", encoding="utf-8")
-    fold(changelog, tmp_path / "changelog.d", None, None, False)
+    _load_fold()(changelog, note.parent, None, None, False)
     assert not note.exists()
-    monkeypatch.setattr(sys.modules[__name__], "_NOTE", note)
-    monkeypatch.setattr(sys.modules[__name__], "_CHANGELOG", changelog)
-    test_release_note_matches_the_behaviour_change()
+    with pytest.raises(AssertionError):
+        _check_release_note(note, changelog)
+
+
+def test_release_note_check_reads_changelog_after_fold(tmp_path):
+    """After ``fold`` deletes the fragment, the entry is found in CHANGELOG.md."""
+    note = tmp_path / "changelog.d" / _NOTE.name
+    note.parent.mkdir()
+    note.write_text(_NOTE_ENTRY.replace("non-dict runs, ", "non-dict runs,\n  ") + "\n",
+                    encoding="utf-8")
+    _check_release_note(note, tmp_path / "CHANGELOG.md")
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("# Changelog\n\n## [Unreleased]\n\n- An older entry.\n", encoding="utf-8")
+    _load_fold()(changelog, note.parent, None, None, False)
+    assert not note.exists()
+    _check_release_note(note, changelog)
 
 
 def _load_fold():
