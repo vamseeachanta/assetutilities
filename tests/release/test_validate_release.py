@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -35,6 +36,8 @@ def test_exact_tag_and_version(validator, tmp_path, version):
         "[project]\ndynamic = ['version']\n",
         "[project]\nversion = ''\n",
         "[project]\nversion = 123\n",
+        "[project]\nversion = nan\n",
+        "[project]\nname = 'demo-pkg'\n",
         "[project]\nversion = '1.2.3'\ndynamic = ['version']\n",
         "[project]\nversion = [\n",
         "[build-system]\nrequires = []\n",
@@ -313,7 +316,11 @@ def test_main_reports_corrupt_wheel(validator, tmp_path, monkeypatch, capsys):
 )
 def test_padded_or_path_like_version_rejected(validator, tmp_path, version):
     """The version becomes part of output file names, so it must be one plain segment."""
-    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{version}"\n')
+    # json.dumps gives a valid TOML basic string; a raw "1\2" would be a TOML
+    # syntax error and pass without reaching the version check.
+    text = f"[project]\nversion = {json.dumps(version)}\n"
+    assert tomllib.loads(text)["project"]["version"] == version
+    (tmp_path / "pyproject.toml").write_text(text)
     with pytest.raises(ValueError, match="project.version"):
         validator.validate(tmp_path, "v" + version, tmp_path / "dist")
 
