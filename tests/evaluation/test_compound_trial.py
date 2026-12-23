@@ -430,3 +430,85 @@ def test_manifest_must_be_a_regular_file_in_the_pinned_tree(tmp_path):
     result = run_trial(tmp_path, observed_record(tmp_path, linked), linked)
     assert result.returncode == 2
     assert "manifest" in result.stderr and not result.stdout
+
+
+@pytest.fixture
+def two_commit_repo(tmp_path):
+    """Commit A pins 2.3.4; commit B pins 9.9.9. Refs may try to alias A."""
+    repo = tmp_path / "pinned"
+    repo.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", *args], cwd=repo, text=True, env=env
+        ).strip()
+
+    def commit(version):
+        manifest = repo / "plugins/compound-engineering/.claude-plugin/plugin.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(f'{{"name":"compound-engineering","version":"{version}"}}')
+        git("add", ".")
+        git(
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            "commit",
+            "-m",
+            version,
+        )
+        return git("rev-parse", "HEAD")
+
+    git("init", "-b", "main", "--template=")
+    return repo, git, commit("2.3.4"), commit("9.9.9")
+
+
+def test_hex_named_tag_cannot_redirect_the_pinned_commit(tmp_path, two_commit_repo):
+    """A tag spelled as commit A but pointing at B must not change what A reads."""
+    repo, git, first, second = two_commit_repo
+    git("tag", first, second)
+    record = observed_record(tmp_path, (repo, first))
+    assert run_trial(tmp_path, record, (repo,)).returncode == 0
+    record["plugin"]["version"] = "9.9.9"
+    result = run_trial(tmp_path, record, (repo,))
+    assert result.returncode == 2
+    assert "plugin" in result.stderr and not result.stdout
+
+
+def test_hex_named_branch_is_not_a_commit_id(tmp_path, two_commit_repo):
+    """A missing object ID must fail even when a branch carries that name."""
+    repo, git, _first, second = two_commit_repo
+    spoof = "f" * 40
+    git("branch", spoof, second)
+    record = observed_record(tmp_path, (repo, spoof))
+    record["plugin"]["version"] = "9.9.9"
+    result = run_trial(tmp_path, record, (repo,))
+    assert result.returncode == 2
+    assert "plugin" in result.stderr and not result.stdout
+
+
+def test_annotated_tag_object_id_is_not_a_commit_id(tmp_path, two_commit_repo):
+    repo, git, first, _second = two_commit_repo
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "-c",
+        "tag.gpgsign=false",
+        "tag",
+        "-a",
+        "-m",
+        "release",
+        "v2.3.4",
+        first,
+    )
+    tag_id = git("rev-parse", "v2.3.4")
+    result = run_trial(tmp_path, observed_record(tmp_path, (repo, tag_id)), (repo,))
+    assert result.returncode == 2
+    assert "commit" in result.stderr and not result.stdout
