@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import stat
 import tarfile
 import tomllib
 import zipfile
@@ -377,3 +378,71 @@ def test_built_release_needs_output_directory(validator, tmp_path, kind):
         (tmp_path / "dist").write_text("retained")
     with pytest.raises(ValueError, match="existing directory"):
         _validate(validator, tmp_path)
+
+
+def _zip_member(name, mode):
+    info = zipfile.ZipInfo(name)
+    info.external_attr = mode << 16
+    return info
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [stat.S_IFDIR | 0o755, stat.S_IFLNK | 0o777, stat.S_IFIFO | 0o644],
+    ids=["directory", "symlink", "fifo"],
+)
+def test_built_wheel_metadata_must_be_regular(validator, tmp_path, mode):
+    output = _project(tmp_path)
+    _sdist(output)
+    with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl", "w") as archive:
+        archive.writestr(_zip_member(f"{PREFIX}.dist-info/METADATA", mode), METADATA)
+    with pytest.raises(ValueError, match="regular file"):
+        _validate(validator, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "/abs.txt",
+        "//host/share/x.txt",
+        "C:x.txt",
+        "C:/x.txt",
+        f"{NAME}\\x.txt",
+        "../x.txt",
+        f"{NAME}/../x.txt",
+        f"./{NAME}/x.txt",
+        f"{NAME}//x.txt",
+        f"{PREFIX}.dist-info/METADATA/notes.txt",
+        f"{PREFIX}.dist-info",
+        f"{PREFIX}.dist-info/metadata",
+        f"{PREFIX.upper()}.DIST-INFO/METADATA",
+    ],
+)
+@pytest.mark.parametrize("before", [True, False], ids=["before", "after"])
+def test_built_wheel_rejects_unsafe_members(validator, tmp_path, name, before):
+    other = {name: b"x"}
+    canonical = {f"{PREFIX}.dist-info/METADATA": METADATA}
+    output = _project(tmp_path)
+    _wheel(output, {**other, **canonical} if before else {**canonical, **other})
+    _sdist(output)
+    with pytest.raises(ValueError, match="wheel member"):
+        _validate(validator, tmp_path)
+
+
+def test_built_wheel_ordinary_members_pass(validator, tmp_path):
+    output = _project(tmp_path)
+    _wheel(
+        output,
+        {
+            _zip_member(f"{PREFIX}.dist-info/", stat.S_IFDIR | 0o755): b"",
+            f"{PREFIX}.dist-info/licenses/LICENSE": b"MIT",
+            f"{NAME}/demo pkg~(1).py": b"",
+            _zip_member(f"{PREFIX}.dist-info/METADATA", stat.S_IFREG | 0o644): METADATA,
+        },
+    )
+    _sdist(output)
+    assert _validate(validator, tmp_path) == VERSION
+    target = tmp_path / "extracted"
+    with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl") as archive:
+        archive.extractall(target)
+    assert (target / f"{PREFIX}.dist-info" / "METADATA").read_bytes() == METADATA

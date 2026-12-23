@@ -9,6 +9,7 @@ online edition retrieved 2026-10-20. See docs/sub_release/pypi.md for sources.
 import argparse
 from email.parser import BytesHeaderParser
 import re
+import stat
 import sys
 import tarfile
 from pathlib import Path
@@ -18,6 +19,7 @@ import tomllib
 
 # PEP 508 distribution name grammar (PyPA "Names and normalization").
 _VALID_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
 def _distribution_name(name: str) -> str:
@@ -58,6 +60,35 @@ def _check_sdist_member(member: tarfile.TarInfo, prefix: str, source: Path) -> N
         raise ValueError(f"{source.name} root {prefix} is not a directory")
 
 
+def _check_wheel_member(info: zipfile.ZipInfo, prefix: str, wheel: Path) -> None:
+    """Keep wheel members relative and away from the checked METADATA path.
+
+    A rooted, drive-qualified or dotted name, a case variant of METADATA, a
+    member under METADATA or a file named like its .dist-info folder can make
+    an installer read, or fail to extract, other metadata than was checked.
+    Both the stored name and the name zipfile reports are checked.
+    """
+    metadata = f"{prefix}.dist-info/METADATA"
+    parent = f"{prefix}.dist-info".casefold()
+    for name in {info.filename, info.orig_filename}:
+        stem = name[:-1] if info.is_dir() else name
+        folded = stem.casefold()
+        if (
+            "\\" in name
+            or _DRIVE_RE.match(name)
+            or any(part in ("", ".", "..") for part in stem.split("/"))
+            or (folded == metadata.casefold() and stem != metadata)
+            or folded.startswith(metadata.casefold() + "/")
+            or (folded == parent and not info.is_dir())
+        ):
+            raise ValueError(f"{wheel.name} wheel member {name!r} is unsafe")
+    if info.filename == metadata and (
+        info.is_dir()
+        or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)
+    ):
+        raise ValueError(f"{wheel.name} METADATA must be a regular file")
+
+
 def _check_distributions(output: Path, name: str, version: str) -> None:
     """Inspect exactly the files that the publisher will receive, without extraction."""
     prefix = f"{name}-{version}"
@@ -76,6 +107,8 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
 
     for wheel in wheels:
         with zipfile.ZipFile(wheel) as archive:
+            for info in archive.infolist():
+                _check_wheel_member(info, prefix, wheel)
             members = [
                 n for n in archive.namelist() if n.endswith(".dist-info/METADATA")
             ]
