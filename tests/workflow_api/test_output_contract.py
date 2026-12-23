@@ -497,3 +497,53 @@ def test_free_text_cannot_stand_in_for_derived_evidence(surface):
     ledger = [dict(_ledger("r-1")[0], terminal_status="succeeded", hf_revision=_EXACT_REV)]
     with pytest.raises(output_contract.OutputContractError, match="evidence"):
         report.render_report(algorithm="alpha", runs=[run], ledger=ledger, pinned=True)
+
+
+# ---------------------------------------------------------------------------
+# malformed run lists fail with the contract error, not AttributeError (#311)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad_run", [None, "r-1", ["r-1"], 7])
+def test_report_rejects_a_run_entry_that_is_not_a_dict(bad_run):
+    with pytest.raises(output_contract.OutputContractError, match="must be a dict"):
+        report.render_report(algorithm="alpha", runs=[bad_run], ledger=_ledger("r-1"))
+
+
+@pytest.mark.parametrize("run_id", [None, "", "  ", 7, ["r-1"]])
+def test_report_rejects_a_missing_or_non_string_run_id(run_id):
+    with pytest.raises(output_contract.OutputContractError, match="run_id"):
+        report.render_report(
+            algorithm="alpha", runs=[_run(run_id=run_id)], ledger=_ledger("r-1")
+        )
+
+
+def test_report_rejects_a_duplicate_run_id():
+    runs = [_run(), _run(inputs=[{"name": "grid", "value": "other"}])]
+    with pytest.raises(output_contract.OutputContractError, match="duplicate run_id"):
+        report.render_report(algorithm="alpha", runs=runs, ledger=_ledger("r-1"))
+
+
+@pytest.mark.parametrize("status", ["succeeded", "reproducible_failure"])
+@pytest.mark.parametrize("optional", ["diagnostics", ["diagnostics"], 3])
+def test_report_rejects_optional_sections_that_are_not_a_dict(status, optional):
+    run = _run(status=status, optional=optional)
+    with pytest.raises(output_contract.OutputContractError, match="optional sections"):
+        report.render_report(algorithm="alpha", runs=[run], ledger=_ledger("r-1"))
+    # also when the run is not published, so bad input never passes silently
+    with pytest.raises(output_contract.OutputContractError, match="optional sections"):
+        report.render_report(algorithm="alpha", runs=[run], ledger=[])
+
+
+@pytest.mark.parametrize("optional", [None, {}])
+def test_report_accepts_absent_or_empty_optional_sections(optional):
+    html = report.render_report(
+        algorithm="alpha", runs=[_run(optional=optional)], ledger=_ledger("r-1")
+    )
+    assert "r-1" in html and "optional-" not in html
+
+
+def test_rejected_disposition_is_never_eligible_even_if_marked_published():
+    entry = dict(_ledger("r-1")[0], disposition="rejected")
+    assert report.eligible_run_ids([entry]) == set()
+    html = report.render_report(algorithm="alpha", runs=[_run()], ledger=[entry])
+    assert "r-1" not in html
