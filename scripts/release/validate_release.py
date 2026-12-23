@@ -16,6 +16,9 @@ import zipfile
 
 import tomllib
 
+# PEP 508 distribution name grammar (PyPA "Names and normalization").
+_VALID_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
+
 
 def _distribution_name(name: str) -> str:
     """Use the normalized name shared by wheel and source filenames."""
@@ -74,6 +77,8 @@ def validate(project: Path, tag: str, output: Path, *, built: bool = False) -> s
         if (
             not isinstance(version, str)
             or not version.strip()
+            or re.search(r"[\s/\\]", version)
+            or ".." in version
             or "version" in metadata.get("dynamic", [])
         ):
             raise ValueError("a static, nonempty project.version is required")
@@ -81,10 +86,14 @@ def validate(project: Path, tag: str, output: Path, *, built: bool = False) -> s
         raise ValueError("cannot read a static project.version") from error
     if tag != f"v{version}":
         raise ValueError("release tag must equal v followed by project.version")
+    if output.is_symlink():
+        raise ValueError("output must not be a symbolic link")
     if built:
         name = metadata.get("name")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("a project.name is required for distribution checks")
+        if not isinstance(name, str) or not _VALID_NAME_RE.fullmatch(name):
+            raise ValueError("a valid project.name is required for distribution checks")
+        if not output.is_dir():
+            raise ValueError("output must be an existing directory for distribution checks")
         _check_distributions(output, _distribution_name(name), version)
     elif output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(
