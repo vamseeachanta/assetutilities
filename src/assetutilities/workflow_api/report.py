@@ -70,6 +70,8 @@ def _publications(ledger: Iterable[dict[str, Any]] | None) -> dict:
             continue
         if entry.get("state", "published") != "published":
             continue
+        if entry.get("disposition") == "rejected":
+            continue
         if run_id in published and published[run_id] != entry:
             raise OutputContractError("conflicting publications for one run")
         published[run_id] = entry
@@ -98,6 +100,10 @@ def _render_kv_section(title: str, items: Any) -> str:
 
 def _render_optional_sections(optional: dict[str, Any] | None) -> str:
     """Render ONLY the optional sections a run actually declares (non-empty)."""
+    if optional is None:
+        return ""
+    if not isinstance(optional, dict):
+        raise OutputContractError("run optional sections must be a dict")
     if not optional:
         return ""
     parts = []
@@ -172,9 +178,20 @@ def render_report(
     publications = _publications(ledger)
 
     succeeded, failed = [], []
+    seen_run_ids = set()
     first = True
     for run in runs or ():
-        publication = publications.get(run.get("run_id"))
+        if not isinstance(run, dict):
+            raise OutputContractError("each run entry must be a dict")
+        run_id = run.get("run_id")
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise OutputContractError("each run entry needs a non-empty string run_id")
+        if run_id in seen_run_ids:
+            raise OutputContractError(f"duplicate run_id {run_id!r} in report runs")
+        seen_run_ids.add(run_id)
+        if run.get("optional") is not None and not isinstance(run["optional"], dict):
+            raise OutputContractError("run optional sections must be a dict")
+        publication = publications.get(run_id)
         if publication is None:
             continue
         if publication.get("terminal_status", run.get("status")) != run.get("status"):
