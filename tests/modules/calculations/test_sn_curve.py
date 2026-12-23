@@ -125,6 +125,36 @@ class TestRefusals:
         with pytest.raises(ValueError, match=name):
             sn_cycles_to_failure(100.0, curve)
 
+    # A NumPy duration passes numbers.Real; float() dropped its unit, so 20 ns
+    # and 20000 ps gave lives a millionfold apart, and a day unit leaked
+    # TypeError (PR #384 review round 2).
+    DURATIONS = [("20", "ns"), ("20000", "ps"), ("2", "D")]
+
+    @pytest.mark.parametrize("count, unit", DURATIONS)
+    def test_stress_range_duration(self, count, unit):
+        np = pytest.importorskip("numpy")
+        with pytest.raises(ValueError, match="stress_range"):
+            sn_cycles_to_failure(np.timedelta64(int(count), unit), SNCurve(8000.0, 2.0))
+
+    def test_stress_range_datetime(self):
+        # datetime64 is not numbers.Real, but the shared check refuses its
+        # dtype kind as well, so the message names the field either way.
+        np = pytest.importorskip("numpy")
+        with pytest.raises(ValueError, match="stress_range"):
+            sn_cycles_to_failure(np.datetime64(20, "ns"), SNCurve(8000.0, 2.0))
+
+    @pytest.mark.parametrize("count, unit", DURATIONS)
+    @pytest.mark.parametrize(
+        "field",
+        ["a1_stress_unit_pow_m1_cycles", "m1", "a2_stress_unit_pow_m2_cycles", "m2", "knee_cycles"],
+    )
+    def test_curve_constant_duration(self, field, count, unit):
+        np = pytest.importorskip("numpy")
+        valid = SNCurve(1e12, 3.0, 1e15, 5.0, 1e7)
+        curve = valid._replace(**{field: np.timedelta64(int(count), unit)})
+        with pytest.raises(ValueError, match=field):
+            sn_cycles_to_failure(100.0, curve)
+
     def test_incomplete_second_segment(self):
         with pytest.raises(ValueError, match="two-slope"):
             sn_cycles_to_failure(100.0, SNCurve(1e12, 3.0, m2=5.0))

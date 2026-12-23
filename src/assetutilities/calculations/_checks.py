@@ -4,9 +4,9 @@
 
 Every check raises ``ValueError`` whose message starts with the argument
 name, so a caller can tell which input was refused. ``None``, booleans,
-strings, NaN and infinity are refused by every check; a NaN would otherwise
-pass a comparison such as ``x <= 0`` and reach a branch that returns an
-ordinary-looking number (#319).
+strings, NumPy durations and dates, NaN and infinity are refused by every
+check; a NaN would otherwise pass a comparison such as ``x <= 0`` and reach
+a branch that returns an ordinary-looking number (#319).
 """
 from __future__ import annotations
 
@@ -20,6 +20,11 @@ def _number(name: str, value: object) -> float:
         raise ValueError(f"{name} is missing (got None)")
     if isinstance(value, bool) or not isinstance(value, numbers.Real):
         raise ValueError(f"{name} must be a number, got {value!r}")
+    # NumPy timedelta64 registers as numbers.Real, but float() drops its unit
+    # (20 ns and 20000 ps both become plain numbers) or raises TypeError for
+    # day units. Refuse NumPy durations and dates by dtype kind ("m", "M").
+    if getattr(getattr(value, "dtype", None), "kind", None) in ("m", "M"):
+        raise ValueError(f"{name} must be a number, not a duration or date, got {value!r}")
     number = float(value)
     if not math.isfinite(number):
         raise ValueError(f"{name} must be finite, got {value!r}")
