@@ -68,6 +68,23 @@ class TestHandWorked:
         assert n == pytest.approx(10 ** (LOG_A2 - 5 * math.log10(60.0)), rel=1e-12)
 
 
+class TestNumericTypes:
+    def test_numpy_scalars_accepted(self):
+        # Any real number type is accepted, as in _checks (#375).
+        np = pytest.importorskip("numpy")
+        curve = SNCurve(np.float64(8000.0), np.int64(2))
+        assert sn_cycles_to_failure(np.float32(20.0), curve) == 20.0
+
+    def test_numpy_two_slope_matches_float(self):
+        np = pytest.importorskip("numpy")
+        air = dnv_rp_c203_2011_d_curve("air")
+        as_numpy = SNCurve(*(np.float64(v) for v in air[:5]))
+        assert sn_cycles_to_failure(np.int64(30), as_numpy) == sn_cycles_to_failure(30.0, air)
+
+    def test_returns_float(self):
+        assert type(sn_cycles_to_failure(20, SNCurve(8000, 2))) is float
+
+
 class TestRefusals:
     @pytest.mark.parametrize("stress", [0.0, -1.0, math.nan, math.inf])
     def test_stress_range(self, stress):
@@ -85,6 +102,57 @@ class TestRefusals:
     )
     def test_curve_constants(self, curve, name):
         with pytest.raises(ValueError, match=name):
+            sn_cycles_to_failure(100.0, curve)
+
+    @pytest.mark.parametrize("bad", [True, False, None, "100"])
+    def test_stress_range_not_a_number(self, bad):
+        # bool is an int subclass; True used to pass as 1 (#375).
+        with pytest.raises(ValueError, match="stress_range"):
+            sn_cycles_to_failure(bad, SNCurve(1e12, 3.0))
+
+    @pytest.mark.parametrize(
+        "curve, name",
+        [
+            (SNCurve(1e12, True), "m1"),
+            (SNCurve(True, 3.0), "a1_stress_unit_pow_m1_cycles"),
+            (SNCurve(1e12, "3"), "m1"),
+            (SNCurve(1e12, 3.0, True, 5.0, 1e7), "a2_stress_unit_pow_m2_cycles"),
+            (SNCurve(1e12, 3.0, 1e15, True, 1e7), "m2"),
+            (SNCurve(1e12, 3.0, 1e15, 5.0, True), "knee_cycles"),
+        ],
+    )
+    def test_curve_constants_not_a_number(self, curve, name):
+        with pytest.raises(ValueError, match=name):
+            sn_cycles_to_failure(100.0, curve)
+
+    # A NumPy duration passes numbers.Real; float() dropped its unit, so 20 ns
+    # and 20000 ps gave lives a millionfold apart, and a day unit leaked
+    # TypeError (PR #384 review round 2).
+    DURATIONS = [("20", "ns"), ("20000", "ps"), ("2", "D")]
+
+    @pytest.mark.parametrize("count, unit", DURATIONS)
+    def test_stress_range_duration(self, count, unit):
+        np = pytest.importorskip("numpy")
+        with pytest.raises(ValueError, match="stress_range"):
+            sn_cycles_to_failure(np.timedelta64(int(count), unit), SNCurve(8000.0, 2.0))
+
+    def test_stress_range_datetime(self):
+        # datetime64 is not numbers.Real, but the shared check refuses its
+        # dtype kind as well, so the message names the field either way.
+        np = pytest.importorskip("numpy")
+        with pytest.raises(ValueError, match="stress_range"):
+            sn_cycles_to_failure(np.datetime64(20, "ns"), SNCurve(8000.0, 2.0))
+
+    @pytest.mark.parametrize("count, unit", DURATIONS)
+    @pytest.mark.parametrize(
+        "field",
+        ["a1_stress_unit_pow_m1_cycles", "m1", "a2_stress_unit_pow_m2_cycles", "m2", "knee_cycles"],
+    )
+    def test_curve_constant_duration(self, field, count, unit):
+        np = pytest.importorskip("numpy")
+        valid = SNCurve(1e12, 3.0, 1e15, 5.0, 1e7)
+        curve = valid._replace(**{field: np.timedelta64(int(count), unit)})
+        with pytest.raises(ValueError, match=field):
             sn_cycles_to_failure(100.0, curve)
 
     def test_incomplete_second_segment(self):
