@@ -91,7 +91,8 @@ def _sdist(output, members=None):
     if members is None:
         members = {f"{PREFIX}/PKG-INFO": METADATA}
     with tarfile.open(output / f"{PREFIX}.tar.gz", "w:gz") as archive:
-        for member, data in members.items():
+        pairs = members.items() if isinstance(members, dict) else members
+        for member, data in pairs:
             info = tarfile.TarInfo(member)
             if data is None:
                 info.type = tarfile.DIRTYPE
@@ -225,6 +226,71 @@ def test_built_sdist_rejects_duplicate_pkg_info(validator, tmp_path):
             archive.addfile(info, io.BytesIO(METADATA))
     with pytest.raises(ValueError, match="one regular root PKG-INFO"):
         _validate(validator, tmp_path)
+
+
+OTHER = METADATA.replace(b"demo-pkg", b"other-pkg")
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        # Each case lets extraction replace the checked PKG-INFO.
+        [
+            (f"{PREFIX}/PKG-INFO", METADATA),
+            (f"{PREFIX}/alias", (tarfile.SYMTYPE, ".")),
+            (f"{PREFIX}/alias/PKG-INFO", OTHER),
+        ],
+        [
+            (f"{PREFIX}/PKG-INFO", METADATA),
+            (f"{PREFIX}/alias", (tarfile.LNKTYPE, f"{PREFIX}/PKG-INFO")),
+            (f"{PREFIX}/alias", OTHER),
+        ],
+        [(f"{PREFIX}/PKG-INFO", METADATA), (f"{PREFIX}/sub/../PKG-INFO", OTHER)],
+        [(f"{PREFIX}/PKG-INFO", METADATA), (f"{PREFIX}/./PKG-INFO", OTHER)],
+        [(f"{PREFIX}/PKG-INFO", METADATA), (f"{PREFIX}//PKG-INFO", OTHER)],
+        [(f"{PREFIX}/PKG-INFO", METADATA), (f"{PREFIX}/sub\\..\\PKG-INFO", OTHER)],
+        [(f"{PREFIX}/PKG-INFO", METADATA), ("other-1.0/setup.py", b"")],
+        [(f"{PREFIX}/PKG-INFO", METADATA), (f"/{PREFIX}/setup.py", b"")],
+        [(f"{PREFIX}/PKG-INFO", METADATA), (f"{PREFIX}/pipe", (tarfile.FIFOTYPE, ""))],
+        [(PREFIX, b""), (f"{PREFIX}/PKG-INFO", METADATA)],
+    ],
+    ids=[
+        "symlink-alias",
+        "hardlink-alias",
+        "parent-segment",
+        "dot-segment",
+        "empty-segment",
+        "backslash",
+        "outside-root",
+        "absolute",
+        "fifo",
+        "root-is-file",
+    ],
+)
+def test_built_sdist_rejects_unsafe_members(validator, tmp_path, members):
+    output = _project(tmp_path)
+    _wheel(output)
+    _sdist(output, members)
+    with pytest.raises(ValueError, match=PREFIX):
+        _validate(validator, tmp_path)
+
+
+@pytest.mark.parametrize("root_entry", [True, False], ids=["root-dir", "no-root-entry"])
+def test_built_sdist_ordinary_members_pass(validator, tmp_path, root_entry):
+    members = [(PREFIX, None)] if root_entry else []
+    members += [
+        (f"{PREFIX}/src", None),
+        (f"{PREFIX}/src/demo pkg~(1).py", b""),
+        (f"{PREFIX}/PKG-INFO", METADATA),
+    ]
+    output = _project(tmp_path)
+    _wheel(output)
+    _sdist(output, members)
+    assert _validate(validator, tmp_path) == VERSION
+    target = tmp_path / "extracted"
+    with tarfile.open(output / f"{PREFIX}.tar.gz") as archive:
+        archive.extractall(target, filter="data")
+    assert (target / PREFIX / "PKG-INFO").read_bytes() == METADATA
 
 
 def test_main_reports_corrupt_wheel(validator, tmp_path, monkeypatch, capsys):

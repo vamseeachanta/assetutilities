@@ -36,6 +36,28 @@ def _check_metadata(data: bytes, name: str, version: str, archive: Path) -> None
         raise ValueError(f"{archive.name} metadata does not match the release")
 
 
+def _check_sdist_member(member: tarfile.TarInfo, prefix: str, source: Path) -> None:
+    """Keep sdist members inside one root folder, with no links or path tricks.
+
+    A link, or a name with "..", "." or a backslash, can redirect a later
+    member onto PKG-INFO when the archive is extracted, so the checked
+    metadata would not be what an installer reads.
+    """
+    parts = member.name.split("/")
+    if not (member.isfile() or member.isdir()):
+        raise ValueError(
+            f"{source.name} member {member.name!r} is a link or special file"
+        )
+    if (
+        parts[0] != prefix
+        or "\\" in member.name
+        or any(part in ("", ".", "..") for part in parts)
+    ):
+        raise ValueError(f"{source.name} member {member.name!r} is outside {prefix}/")
+    if len(parts) == 1 and not member.isdir():
+        raise ValueError(f"{source.name} root {prefix} is not a directory")
+
+
 def _check_distributions(output: Path, name: str, version: str) -> None:
     """Inspect exactly the files that the publisher will receive, without extraction."""
     prefix = f"{name}-{version}"
@@ -61,6 +83,8 @@ def _check_distributions(output: Path, name: str, version: str) -> None:
                 raise ValueError(f"{wheel.name} needs one matching METADATA file")
             _check_metadata(archive.read(members[0]), name, version, wheel)
     with tarfile.open(source, "r:gz") as archive:
+        for member in archive:
+            _check_sdist_member(member, prefix, source)
         members = [m for m in archive if m.name == f"{prefix}/PKG-INFO"]
         if len(members) != 1 or not members[0].isfile():
             raise ValueError(f"{source.name} needs one regular root PKG-INFO file")
