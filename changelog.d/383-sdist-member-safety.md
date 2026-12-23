@@ -1,0 +1,1 @@
+- Reject source distributions with link or special members, members outside the `{name}-{version}/` root, `..`/`.`/empty segments or backslashes, or a root entry that is not a directory (#383).
