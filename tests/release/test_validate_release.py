@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import os
 import stat
 import tarfile
 import tomllib
@@ -86,8 +87,10 @@ def _wheel(output, members=None):
     if members is None:
         members = {f"{PREFIX}.dist-info/METADATA": METADATA}
     with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl", "w") as archive:
-        archive.writestr(f"{NAME}/__init__.py", b"")
+        archive.writestr(_zip_member(f"{NAME}/__init__.py"), b"")
         for member, data in members.items():
+            if isinstance(member, str):
+                member = _zip_member(member)
             archive.writestr(member, data)
 
 
@@ -380,10 +383,18 @@ def test_built_release_needs_output_directory(validator, tmp_path, kind):
         _validate(validator, tmp_path)
 
 
-def _zip_member(name, mode):
+def _zip_member(name, mode=None):
+    # ZipInfo turns os.sep into "/" on Windows; keep the spelling under test.
     info = zipfile.ZipInfo(name)
-    info.external_attr = mode << 16
+    info.filename = info.orig_filename = name
+    if mode is not None:
+        info.external_attr = mode << 16
     return info
+
+
+def _stored_names(output):
+    with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl") as archive:
+        return {info.orig_filename for info in archive.infolist()}
 
 
 @pytest.mark.parametrize(
@@ -424,6 +435,24 @@ def test_built_wheel_rejects_unsafe_members(validator, tmp_path, name, before):
     canonical = {f"{PREFIX}.dist-info/METADATA": METADATA}
     output = _project(tmp_path)
     _wheel(output, {**other, **canonical} if before else {**canonical, **other})
+    assert name in _stored_names(output)
+    _sdist(output)
+    with pytest.raises(ValueError, match="wheel member"):
+        _validate(validator, tmp_path)
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["before", "after"])
+def test_built_wheel_rejects_backslash_with_windows_separator(
+    validator, tmp_path, monkeypatch, before
+):
+    name = f"{NAME}\\x.txt"
+    canonical = {f"{PREFIX}.dist-info/METADATA": METADATA}
+    output = _project(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "sep", "\\")  # what ZipInfo sees on Windows
+        members = {name: b"x", **canonical} if before else {**canonical, name: b"x"}
+        _wheel(output, members)
+    assert name in _stored_names(output)
     _sdist(output)
     with pytest.raises(ValueError, match="wheel member"):
         _validate(validator, tmp_path)
