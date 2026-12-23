@@ -21,8 +21,9 @@ is not rounded to 2**53). A quote exactly at a tolerance or at the z-score
 limit is therefore accepted, and no intermediate result can overflow. An input
 or reported value whose exact magnitude is above the largest float, or that is
 nonzero but would convert to zero, raises ``ValueError`` naming it. A reported
-amount is a float unless it is a whole number the float cannot hold exactly
-(2**53 + 1, for example); that one is returned as an ``int``.
+amount is a float, except that a whole result computed only from integers and
+fractions, which the nearest float would change (2**53 + 1, or 10**18 + 100),
+is returned as an exact ``int``.
 """
 from __future__ import annotations
 
@@ -66,14 +67,21 @@ def _as_float(name: str, value: Fraction) -> float:
     return number
 
 
-def _report(name: str, value: Fraction):
-    """A reported amount: a float, or an int when it is whole and a float would change it.
+def _is_exact(value: object) -> bool:
+    """True for an integer or fraction input (kept exact), False for a float."""
+    return isinstance(value, numbers.Rational) and not isinstance(value, bool)
 
-    "Change" is judged on the float's shortest decimal form, the same reading
-    used for inputs, so 1.7976931348623157e308 stays a float.
+
+def _report(name: str, value: Fraction, *inputs: object):
+    """A reported amount: a float, or an int when every input it comes from is an
+    integer or fraction, it is whole, and the float's exact binary value differs.
+
+    A result from any float input stays a float (the nearest one), so float
+    callers always get floats back.
     """
     number = _as_float(name, value)
-    if value.denominator == 1 and _exact(number) != value:
+    if (value.denominator == 1 and Fraction(number) != value
+            and all(_is_exact(x) for x in inputs)):
         return int(value)
     return number
 
@@ -85,7 +93,7 @@ def _exact_input(name: str, value: object, check=_checks.require_finite) -> Frac
     to 2**53); any other number is checked by ``check`` and taken at its
     shortest decimal form. A value beyond the float range raises.
     """
-    if isinstance(value, numbers.Rational) and not isinstance(value, bool):
+    if _is_exact(value):
         # Python ints, so fixed-width parts (numpy.int64) cannot overflow later
         exact = Fraction(int(value.numerator), int(value.denominator))
         _as_float(name, exact)  # range first, so ``check`` cannot overflow
@@ -110,7 +118,7 @@ def _score_float(name: str, score) -> float:
 
     A nonzero score too small to be a nonzero float raises ValueError naming it.
     """
-    if math.isinf(score) or abs(score) > _FLOAT_MAX:
+    if abs(score) > _FLOAT_MAX:  # exact; also true for the ±inf of a zero MAD
         return math.inf if score > 0 else -math.inf
     return _as_float(name, score)
 
@@ -176,8 +184,8 @@ def reconcile_bid_tab(
 
     Returns:
         A dict with ``totals`` (sum of extended amounts by vendor, in the
-        quote currency; amounts are floats, or ints for whole numbers a float
-        cannot hold exactly), ``arithmetic`` (one entry per extension error),
+        quote currency; amounts are floats, or exact ints for whole results
+        from integer or fraction inputs that a float cannot hold), ``arithmetic`` (one entry per extension error),
         ``scope_gaps`` (``missing`` and ``extra`` item codes by vendor) and
         ``outliers`` (one entry per item and vendor with |z| > ``z_limit``,
         for every item priced by two or more vendors).
@@ -220,10 +228,13 @@ def reconcile_bid_tab(
             if abs(difference) > max(tol, rel * abs(expected)):
                 arithmetic.append({
                     "vendor": vendor, "item": item, "quoted": quoted,
-                    "expected": _report(f"{field} quantity × unit_rate", expected),
-                    "difference": _report(f"{field} extension difference", difference),
+                    "expected": _report(f"{field} quantity × unit_rate", expected,
+                                        boq[item], line[0]),
+                    "difference": _report(f"{field} extension difference", difference,
+                                          boq[item], line[0], quoted),
                 })
-        totals[vendor] = _report(f"totals[{vendor!r}]", total)
+        totals[vendor] = _report(f"totals[{vendor!r}]", total,
+                                 *(line[1] for line in lines.values()))
         missing = sorted(set(quantities) - set(lines))
         extra = sorted(set(lines) - set(quantities))
         if missing or extra:

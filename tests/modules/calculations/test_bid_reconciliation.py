@@ -246,3 +246,37 @@ def test_fraction_with_numpy_integer_parts():
     rate = Fraction(np.int64(1), np.int64(3))
     result = reconcile_bid_tab({"A": 3}, {"V": {"A": (rate, 1)}})
     assert result["arithmetic"] == [] and result["totals"] == {"V": 1.0}
+
+
+def test_whole_integer_results_match_the_exact_value():
+    # 1e18 + 100 lies between floats 1e18 + 0 and 1e18 + 128 (spacing 2**7);
+    # the nearest is 1e18 + 128, whose shortest form 1.0000000000000001e18 hides it
+    n = 10**18 + 100
+    total = reconcile_bid_tab({"A": 1, "B": 1},
+                              {"V": {"A": (10**18, 10**18), "B": (100, 100)}})["totals"]["V"]
+    assert total == n and isinstance(total, int)
+    # 1 x n expected against n - 1 quoted: difference -1, and quoted - expected agrees
+    (entry,) = reconcile_bid_tab({"A": 1}, {"V": {"A": (n, n - 1)}},
+                                 rel_tolerance=0)["arithmetic"]
+    assert (entry["expected"], entry["difference"]) == (n, -1)
+    assert entry["quoted"] - entry["expected"] == entry["difference"]
+    # 0 quoted against 1 x n: difference -n exactly
+    (entry,) = reconcile_bid_tab({"A": 1}, {"V": {"A": (n, 0)}})["arithmetic"]
+    assert entry["difference"] == -n
+    # float inputs still give floats: 1e18 + 100.0 reads as 1000000000000000100
+    # but is reported as the nearest float, not turned into an int
+    total = _total(1e18, 100.0)
+    assert isinstance(total, float) and total == float(n)
+
+
+def test_score_beyond_the_float_range_is_infinite():
+    # median 0.1, |dev| 0.1, 0, ~1e308 -> MAD 0.1;
+    # C: 0.6745 x (1e308 - 0.1) / 0.1 = 6.745e308 - 0.6745 > float max -> +inf
+    rates = {"A": 0, "B": 0.1, "C": 1e308}
+    scores = modified_z_scores(rates)
+    assert scores == {"A": pytest.approx(-0.6745), "B": 0.0, "C": math.inf}
+    mirror = modified_z_scores({v: -x for v, x in rates.items()})
+    assert mirror["C"] == -math.inf
+    quotes = {v: {"X": (x, x)} for v, x in rates.items()}
+    outliers = reconcile_bid_tab({"X": 1}, quotes)["outliers"]
+    assert [(o["vendor"], o["z_score"]) for o in outliers] == [("C", math.inf)]
