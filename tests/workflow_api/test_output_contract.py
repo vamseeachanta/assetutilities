@@ -32,7 +32,11 @@ These pin the normative rules from the on-main
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import sys
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from assetutilities.workflow_api import identity, output_contract, report
@@ -547,3 +551,150 @@ def test_rejected_disposition_is_never_eligible_even_if_marked_published():
     assert report.eligible_run_ids([entry]) == set()
     html = report.render_report(algorithm="alpha", runs=[_run()], ledger=[entry])
     assert "r-1" not in html
+
+
+# ---------------------------------------------------------------------------
+# after-merge read of #387: unusual inputs and the public release note
+# ---------------------------------------------------------------------------
+
+_NOTE = Path(__file__).resolve().parents[2] / "changelog.d" / "311-report-run-validation.md"
+
+
+@pytest.mark.parametrize("run_id", [float("nan"), np.int64(1), np.int32(0), b"r-1", "\t\n"])
+def test_report_rejects_unusual_run_ids(run_id):
+    with pytest.raises(output_contract.OutputContractError, match="run_id"):
+        report.render_report(
+            algorithm="alpha", runs=[_run(run_id=run_id)], ledger=_ledger("r-1")
+        )
+
+
+def test_report_rejects_a_run_with_no_run_id_key():
+    """``{}`` used to be skipped silently; it now fails (review of #387)."""
+    with pytest.raises(output_contract.OutputContractError, match="run_id"):
+        report.render_report(algorithm="alpha", runs=[{}], ledger=_ledger("r-1"))
+
+
+def test_report_accepts_a_numpy_string_run_id():
+    html = report.render_report(
+        algorithm="alpha", runs=[_run(run_id=np.str_("r-1"))], ledger=_ledger("r-1")
+    )
+    assert html.count("<article") == 1
+
+
+@pytest.mark.parametrize("optional", [[], "", 0, float("nan"), np.int64(0), ()])
+def test_report_rejects_empty_or_falsy_non_dict_optional(optional):
+    """``[]`` and ``""`` used to hit the early return and render (review of #387)."""
+    with pytest.raises(output_contract.OutputContractError, match="optional sections"):
+        report.render_report(
+            algorithm="alpha", runs=[_run(optional=optional)], ledger=_ledger("r-1")
+        )
+
+
+def test_report_accepts_a_run_with_no_optional_key():
+    run = _run()
+    assert "optional" not in run
+    html = report.render_report(algorithm="alpha", runs=[run], ledger=_ledger("r-1"))
+    assert html.count("<article") == 1 and "optional-" not in html
+
+
+_CHANGELOG = _NOTE.parents[1] / "CHANGELOG.md"
+
+# The complete entry, word for word. Before #387, ``{}`` and a blank ``run_id``
+# were silently skipped, ``optional=[]`` and ``optional=""`` rendered one
+# article, a non-dict run raised ``AttributeError`` and a list ``run_id`` raised
+# ``TypeError``; the behaviour tests above pin the new outcome of each. Every
+# sentence is a claim (including which ``optional`` values stay valid), so the
+# whole entry is compared rather than chosen sentences or terms.
+_NOTE_ENTRY = (
+    "- `workflow_api.report.render_report` now raises `OutputContractError` for non-dict runs, "
+    "missing, blank, non-string or duplicate run IDs, and non-dict `optional` values other "
+    "than `None`. An omitted `optional`, `None` and `{}` remain valid. Previously, some "
+    "malformed runs were silently skipped or rendered, and others raised `AttributeError` or "
+    "`TypeError`. Ledger records with `disposition=\"rejected\"` are never eligible "
+    "(refs #311, #383)."
+)
+
+
+def _normalise(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _check_release_note(note: Path, changelog: Path) -> None:
+    """The fragment must equal the entry; once folded, CHANGELOG.md must contain it.
+
+    ``scripts/release/changelog_fragments.py fold`` copies the fragment into
+    CHANGELOG.md and deletes the file, so the entry is checked wherever it lives.
+    """
+    entry = _normalise(_NOTE_ENTRY)
+    if note.is_file():
+        assert _normalise(note.read_text(encoding="utf-8")) == entry
+    else:
+        assert entry in _normalise(changelog.read_text(encoding="utf-8"))
+
+
+def test_release_note_matches_the_behaviour_change():
+    """The real note, from its fragment or, after a release, CHANGELOG.md.
+
+    Checking single terms let "no malformed runs were silently skipped" pass, and
+    checking two chosen sentences let ``{}`` become ``[]`` in the third.
+    """
+    _check_release_note(_NOTE, _CHANGELOG)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # Round 2: a false history.
+        (
+            "Previously, some malformed runs were silently skipped or rendered, and others "
+            "raised `AttributeError` or `TypeError`.",
+            "Previously, no malformed runs were silently skipped. All raised `AttributeError` "
+            "or rendered a run twice.",
+        ),
+        # Round 3: a false list of valid values (``optional=[]`` raises).
+        ("`None` and `{}` remain valid", "`None` and `[]` remain valid"),
+    ],
+    ids=["false-history", "false-valid-values"],
+)
+def test_release_note_check_rejects_a_false_claim(tmp_path, old, new):
+    """The second reader's counter-examples, built from the fixed entry, must fail."""
+    assert old in _NOTE_ENTRY
+    note = tmp_path / "changelog.d" / _NOTE.name
+    note.parent.mkdir()
+    note.write_text(_NOTE_ENTRY.replace(old, new) + "\n", encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _check_release_note(note, tmp_path / "CHANGELOG.md")
+    # The same false entry also fails once folded into a changelog.
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("# Changelog\n\n## [Unreleased]\n", encoding="utf-8")
+    _load_fold()(changelog, note.parent, None, None, False)
+    assert not note.exists()
+    with pytest.raises(AssertionError):
+        _check_release_note(note, changelog)
+
+
+def test_release_note_check_reads_changelog_after_fold(tmp_path):
+    """After ``fold`` deletes the fragment, the entry is found in CHANGELOG.md."""
+    note = tmp_path / "changelog.d" / _NOTE.name
+    note.parent.mkdir()
+    note.write_text(_NOTE_ENTRY.replace("non-dict runs, ", "non-dict runs,\n  ") + "\n",
+                    encoding="utf-8")
+    _check_release_note(note, tmp_path / "CHANGELOG.md")
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("# Changelog\n\n## [Unreleased]\n\n- An older entry.\n", encoding="utf-8")
+    _load_fold()(changelog, note.parent, None, None, False)
+    assert not note.exists()
+    _check_release_note(note, changelog)
+
+
+def _load_fold():
+    path = _NOTE.parents[1] / "scripts" / "release" / "changelog_fragments.py"
+    spec = importlib.util.spec_from_file_location("_changelog_fragments", path)
+    module = importlib.util.module_from_spec(spec)
+    # The script defines a dataclass, which looks its module up in sys.modules.
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module.fold

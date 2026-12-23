@@ -1,5 +1,6 @@
-- `workflow_api.report.render_report` raises `OutputContractError` for a run entry that is
-  not a dict, a missing or non-string `run_id`, a duplicate `run_id`, or `optional` sections
-  that are not a dict (absent, `None` or empty `optional` stays valid). These used to raise
-  `AttributeError` or render a run twice. Ledger records with `disposition="rejected"` are
-  never eligible (refs #311, #383).
+- `workflow_api.report.render_report` now raises `OutputContractError` for non-dict runs,
+  missing, blank, non-string or duplicate run IDs, and non-dict `optional` values other
+  than `None`. An omitted `optional`, `None` and `{}` remain valid. Previously, some
+  malformed runs were silently skipped or rendered, and others raised `AttributeError` or
+  `TypeError`. Ledger records with `disposition="rejected"` are never eligible
+  (refs #311, #383).
