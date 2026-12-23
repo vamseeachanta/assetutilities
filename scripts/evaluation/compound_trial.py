@@ -108,8 +108,20 @@ def verify_plugin(plugin, repo):
         require(result.returncode == 0, "plugin commit or manifest unavailable locally")
         return result.stdout
 
+    def git_path(option):
+        # Git ends the path with exactly one LF; the name itself may end in LF.
+        return Path(os.fsdecode(git("rev-parse", option).removesuffix(b"\n")))
+
+    # An empty --show-prefix also holds in a bare repo's subdirectories, in
+    # .git and outside a configured core.worktree, so compare identities.
+    if git("rev-parse", "--is-bare-repository").strip() == b"true":
+        root = git_path("--absolute-git-dir")
+    elif git("rev-parse", "--is-inside-work-tree").strip() == b"true":
+        root = git_path("--show-toplevel")
+    else:
+        root = None
     require(
-        not git("rev-parse", "--show-prefix").strip(),
+        root is not None and root.samefile(repo),
         "supply the plugin repository root",
     )
     require(

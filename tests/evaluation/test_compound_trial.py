@@ -512,3 +512,85 @@ def test_annotated_tag_object_id_is_not_a_commit_id(tmp_path, two_commit_repo):
     result = run_trial(tmp_path, observed_record(tmp_path, (repo, tag_id)), (repo,))
     assert result.returncode == 2
     assert "commit" in result.stderr and not result.stdout
+
+
+def _clone(source, dest, *options):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(
+        ["git", "clone", "-q", *options, str(source), str(dest)],
+        check=True,
+        env=env,
+        capture_output=True,
+    )
+    return env
+
+
+def test_bare_repository_child_is_not_the_plugin_root(tmp_path, plugin_repo):
+    """In a bare repo every subdirectory reports an empty prefix."""
+    bare = tmp_path / "plugin.git"
+    _clone(plugin_repo[0], bare, "--bare")
+    record = observed_record(tmp_path, plugin_repo)
+    result = run_trial(tmp_path, record, (bare / "refs",))
+    assert result.returncode == 2
+    assert "root" in result.stderr and not result.stdout
+    assert str(bare) not in result.stderr
+
+
+@pytest.mark.parametrize("name", ["plugin.git", "plugin.git\n"])
+def test_bare_repository_root_is_accepted(tmp_path, plugin_repo, name):
+    """Git ends each printed path with one LF; a name ending in LF keeps its own."""
+    bare = tmp_path / name
+    _clone(plugin_repo[0], bare, "--bare")
+    record = observed_record(tmp_path, plugin_repo)
+    result = run_trial(tmp_path, record, (bare,))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["ready_for_maintainer_review"] is True
+
+
+def test_git_directory_is_not_the_plugin_root(tmp_path, plugin_repo):
+    clone = tmp_path / "clone"
+    _clone(plugin_repo[0], clone)
+    record = observed_record(tmp_path, plugin_repo)
+    result = run_trial(tmp_path, record, (clone / ".git",))
+    assert result.returncode == 2
+    assert "root" in result.stderr and not result.stdout
+
+
+def test_directory_outside_configured_worktree_is_not_the_root(tmp_path, plugin_repo):
+    """With core.worktree set, a sibling directory is outside the work tree."""
+    clone = tmp_path / "clone"
+    env = _clone(plugin_repo[0], clone)
+    (clone / "actual").mkdir()
+    (clone / "other").mkdir()
+    subprocess.run(
+        ["git", "-C", str(clone), "config", "core.worktree", str(clone / "actual")],
+        check=True,
+        env=env,
+    )
+    record = observed_record(tmp_path, plugin_repo)
+    outside = run_trial(tmp_path, record, (clone / "other",))
+    assert outside.returncode == 2
+    assert "root" in outside.stderr and not outside.stdout
+    inside = run_trial(tmp_path, record, (clone / "actual",))
+    assert inside.returncode == 0, inside.stderr
+
+
+@pytest.mark.parametrize("name", ["clone", "clone\n"])
+def test_worktree_root_is_accepted(tmp_path, plugin_repo, name):
+    clone = tmp_path / name
+    _clone(plugin_repo[0], clone)
+    record = observed_record(tmp_path, plugin_repo)
+    result = run_trial(tmp_path, record, (clone,))
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("kind", ["missing", "file"])
+def test_unusable_plugin_repo_path_is_rejected_cleanly(tmp_path, plugin_repo, kind):
+    target = tmp_path / "not-a-repo"
+    if kind == "file":
+        target.write_text("plain file\n")
+    record = observed_record(tmp_path, plugin_repo)
+    result = run_trial(tmp_path, record, (target,))
+    assert result.returncode == 2
+    assert "Traceback" not in result.stderr and not result.stdout
+    assert str(target) not in result.stderr
