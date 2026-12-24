@@ -21,10 +21,12 @@ Where pint and oilfield usage differ, this tool does the following:
 from __future__ import annotations
 
 import math
+import numbers
 import re
 from importlib import metadata
 from typing import Any
 
+import numpy as np
 import pint
 
 from .registry import GAS_HEAT_CONTENT_BTU_PER_CF, get_registry
@@ -227,8 +229,12 @@ def mcp_tool(payload: dict) -> dict:
         if key not in payload:
             raise ToolInputError(key, "is required")
     value = payload["value"]
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ToolInputError("value", f"must be a finite number, got {value!r}")
+    # Any real number type is accepted, NumPy integer and float scalars
+    # included; booleans are refused (#399).
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
+        raise ToolInputError(
+            "value", f"must be a real number, got {type(value).__name__} {value!r}"
+        )
     try:
         value = float(value)
     except OverflowError:
