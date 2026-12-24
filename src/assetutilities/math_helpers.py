@@ -7,10 +7,16 @@ from typing import List
 from assetutilities.calculations import _checks
 
 
-def _check_samples(xs: List[float], ys: List[float]) -> None:
-    for name, values in (("xs", xs), ("ys", ys)):
-        for i, value in enumerate(values):
-            _checks.require_finite(f"{name}[{i}]", value)
+def _check_samples(xs: List[float], ys: List[float]) -> tuple:
+    """Check every sample and return both tables as Python floats.
+
+    Computing with the returned floats, not the caller's values, keeps NumPy
+    fixed-width integers (int8, uint16, int32) from wrapping around (#398).
+    """
+    return tuple(
+        [_checks.require_finite(f"{name}[{i}]", value) for i, value in enumerate(values)]
+        for name, values in (("xs", xs), ("ys", ys))
+    )
 
 
 def _check_interval(x: float, x0: float, x1: float, allow_extrapolation: bool = False) -> None:
@@ -37,8 +43,10 @@ def linear_interp(
     Outside the closed interval raise ValueError, or warn if the caller
     expressly requests extrapolation.
     """
-    for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1)):
+    x, x0, x1, y0, y1 = (
         _checks.require_finite(name, value)
+        for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1))
+    )
     _check_interval(x, x0, x1, allow_extrapolation)
     if x == x0:
         return y0
@@ -63,7 +71,7 @@ def table_interp_1d(
 
     Refuse repeated abscissas and out-of-range queries. NaN gives NaN.
     """
-    _check_samples(xs, ys)
+    xs, ys = _check_samples(xs, ys)
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     if len(xs) < 2:
@@ -75,7 +83,7 @@ def table_interp_1d(
     # NaN fails every comparison below and would come out as the last value.
     if math.isnan(x):
         return math.nan
-    _checks.require_finite("x", x)
+    x = _checks.require_finite("x", x)
 
     _check_interval(x, xs[0], xs[-1])
     i = bisect_left(xs, x)
@@ -88,8 +96,10 @@ def log_linear_interp(
     x: float, x0: float, y0: float, x1: float, y1: float
 ) -> float:
     """Log-log interpolation on the closed interval between positive endpoints."""
-    for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1)):
+    x, x0, x1, y0, y1 = (
         _checks.require_positive(name, value)
+        for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1))
+    )
     # Compare in the original units. Adjacent floats can have equal logs.
     _check_interval(x, x0, x1)
     if x == x0:
@@ -116,7 +126,7 @@ def _check_integration_order(xs: List[float]) -> None:
 
 def trapezoidal(xs: List[float], ys: List[float]) -> float:
     """Signed trapezoidal integral on a strictly increasing or decreasing grid."""
-    _check_samples(xs, ys)
+    xs, ys = _check_samples(xs, ys)
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     if len(xs) < 2:
@@ -135,7 +145,7 @@ def simpsons(xs: List[float], ys: List[float]) -> float:
     The two intervals of each pair must have the same width; the rule is wrong
     otherwise, so uneven spacing raises ``ValueError``.
     """
-    _check_samples(xs, ys)
+    xs, ys = _check_samples(xs, ys)
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
     n = len(xs)
@@ -159,14 +169,15 @@ def simpsons(xs: List[float], ys: List[float]) -> float:
 # ---------------------------------------------------------------------------
 
 
-def _validate_pipe_dims(od_m: float, wt_m: float) -> None:
-    """Validate outer diameter and wall thickness for pipe geometry calculations."""
-    _checks.require_positive("od_m", od_m)
-    _checks.require_positive("wt_m", wt_m)
+def _validate_pipe_dims(od_m: float, wt_m: float) -> tuple:
+    """Validate outer diameter and wall thickness; return both as floats (#398)."""
+    od_m = _checks.require_positive("od_m", od_m)
+    wt_m = _checks.require_positive("wt_m", wt_m)
     if wt_m >= od_m / 2:
         raise ValueError(
             f"wt_m ({wt_m}) must be less than od_m/2 ({od_m / 2})"
         )
+    return od_m, wt_m
 
 
 def pipe_cross_section_area(od_m: float, wt_m: float) -> float:
@@ -179,7 +190,7 @@ def pipe_cross_section_area(od_m: float, wt_m: float) -> float:
     Returns:
         Cross-sectional area of the steel annulus in m².
     """
-    _validate_pipe_dims(od_m, wt_m)
+    od_m, wt_m = _validate_pipe_dims(od_m, wt_m)
     id_m = od_m - 2.0 * wt_m
     return math.pi / 4.0 * (od_m**2 - id_m**2)
 
@@ -194,7 +205,7 @@ def pipe_moment_of_inertia(od_m: float, wt_m: float) -> float:
     Returns:
         Second moment of area (I) in m⁴.
     """
-    _validate_pipe_dims(od_m, wt_m)
+    od_m, wt_m = _validate_pipe_dims(od_m, wt_m)
     id_m = od_m - 2.0 * wt_m
     return math.pi / 64.0 * (od_m**4 - id_m**4)
 
@@ -211,4 +222,5 @@ def pipe_section_modulus(od_m: float, wt_m: float) -> float:
     Returns:
         Elastic section modulus (Z) in m³.
     """
+    od_m, wt_m = _validate_pipe_dims(od_m, wt_m)
     return pipe_moment_of_inertia(od_m, wt_m) / (od_m / 2.0)
