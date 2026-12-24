@@ -26,12 +26,15 @@ Case format (see cases.yaml for the full description):
 * ``expected``: output name -> expected value (number, string, bool, null,
   ``.nan`` or ``.inf``). A NaN expected value passes only on NaN.
 * ``raises``: the call must raise this exception class (by name, or a subclass
-  of it). ``or_raises`` with ``expected``: that documented exception passes too;
+  of it); ``raises_match`` (a regular expression) then also requires its
+  message to match. ``or_raises`` with ``expected``: that documented exception passes too;
   ``or_raises_match`` (a regular expression) then also requires its message to
   match, so an unrelated error of the same class does not pass.
 * ``tolerance``: ``{rel: x}`` and/or ``{abs: x}``; a mapping keyed by output
   name overrides it for that output.
 * ``units``: unit of every kwarg and every expected output.
+* ``renamed_from``: earlier ids of the case. ``--id`` refuses any id that is
+  not in the case file and names the new id for a renamed one.
 
 Warnings raised by the call (NumPy integer overflow, for example) are recorded
 and printed with the case; they do not change the verdict.
@@ -193,9 +196,12 @@ def run_case(case: dict) -> dict:
     base = {"id": case["id"], "warnings": notes}
 
     if "raises" in case:
-        ok = raised is not None and _raised_matches(raised, case["raises"])
+        pattern = case.get("raises_match")
+        ok = (raised is not None and _raised_matches(raised, case["raises"])
+              and (pattern is None or re.search(pattern, str(raised)) is not None))
         got = "no exception" if raised is None else f"{type(raised).__name__}: {raised}"
-        row = {"output": "raises", "expected": case["raises"], "actual": got,
+        want = case["raises"] if pattern is None else f"{case['raises']} matching {pattern!r}"
+        row = {"output": "raises", "expected": want, "actual": got,
                "rel_error": None, "passes": ok}
         return {**base, "passes": ok, "rows": [row]}
 
@@ -273,6 +279,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     cases = load_cases(args.cases)
     if args.id:
+        known = {c["id"] for c in cases}
+        renamed = {old: c["id"] for c in cases for old in c.get("renamed_from", [])}
+        unknown = [i for i in dict.fromkeys(args.id) if i not in known]
+        if unknown:
+            parser.error("unknown case id(s): " + ", ".join(
+                f"{i} (renamed to {renamed[i]})" if i in renamed else i for i in unknown))
         cases = [c for c in cases if c["id"] in set(args.id)]
     results = run(cases)
     passed = report(results)

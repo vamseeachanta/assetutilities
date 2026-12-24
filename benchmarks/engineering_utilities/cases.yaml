@@ -14,8 +14,10 @@
 #   outputs      output name -> path into the result (empty = the result)
 #   expected     output name -> expected value (.nan and .inf allowed)
 #   raises       exception class name the call must raise (instead of expected)
+#   raises_match with raises: regular expression the message must match
 #   or_raises    with expected: a documented exception that also passes
 #   or_raises_match  with or_raises: regular expression the message must match
+#   renamed_from earlier ids of this case; run.py --id names the new id for them
 #   tolerance    {rel: x} and/or {abs: x}
 #   units        unit of every kwarg and every expected output ("-" = none)
 #   source       type: standard | published_table | hand_calculation
@@ -312,12 +314,13 @@ cases:
   call: assetutilities.constants.conversions:psi_to_mpa
   kwargs: {psi: null}
   raises: ValueError
+  raises_match: "(?<![\\w.])psi\\b"
   units: {psi: psi}
   source:
     type: hand_calculation
     ref: "Module docstring: invalid inputs raise ValueError"
     confirmed_by: "The shared calculation checks (calculations._checks) refuse None with ValueError"
-  hand_calculation: "A missing value is not a pressure: ValueError, naming psi."
+  hand_calculation: "A missing value is not a pressure: ValueError, naming psi (issue #400 acceptance). An empty message or one about another argument fails."
 
 - id: conv-kg-negative-refused
   function: assetutilities.constants.conversions:kg_to_lb
@@ -1006,7 +1009,7 @@ cases:
   kwargs: {stress_range: 1.0e-120, curve: {new: "assetutilities.calculations.sn_curve:SNCurve", args: [1.0e+12, 3.0]}}
   expected: {N: .inf}
   or_raises: ValueError
-  or_raises_match: "stress_range\\b.*(overflow|underflow|out of range|too small)"
+  or_raises_match: "(?<![\\w.])stress_range(\\s*=\\s*|\\s+)?([-+]?[0-9.]+(e[-+]?[0-9]+)?)?\\s*:?\\s*(is\\s+)?((the\\s+)?(computed\\s+)?life\\s+)?(overflows?|underflows?|out of range|too small)"
   units: {stress_range: MPa, curve: "-", N: cycles}
   source:
     type: hand_calculation
@@ -1015,8 +1018,11 @@ cases:
   hand_calculation: >-
     S^3 = 1e-360 underflows to 0.0 in double precision, so the life must come out as
     inf, not as ZeroDivisionError. A ValueError passes only if its message names
-    stress_range and an overflow, underflow or out-of-range result (issue #401
-    acceptance); none of the other refusal conditions applies to these inputs.
+    the stress_range argument itself (not max_stress_range or curve.stress_range)
+    and puts the reason on that field or its computed life: overflow, underflow,
+    out of range or too small, with at most the value, '=', ':' or 'is' between
+    (issue #401 acceptance). "stress_range is valid, m1 out of range" fails. None
+    of the other refusal conditions applies to these inputs.
 
 # ===========================================================================
 # math_helpers: interpolation
@@ -1384,6 +1390,7 @@ cases:
   hand_calculation: "ValueError."
 
 - id: pipe-inertia-numpy-int32-synthetic-metres
+  renamed_from: [pipe-inertia-numpy-int32-millimetres]
   function: assetutilities.math_helpers:pipe_moment_of_inertia
   call: assetutilities.math_helpers:pipe_moment_of_inertia
   kwargs: {od_m: {np: int32, value: 273}, wt_m: {np: int32, value: 13}}

@@ -205,3 +205,75 @@ def test_metre_arguments_are_labelled_in_metres(case):
     for name in case.get("kwargs", {}):
         if name.endswith("_m"):
             assert units.get(name) == "m", f"{name} is in metres, labelled {units.get(name)!r}"
+
+
+# Review round 3: messages about another field, refusals that do not name the
+# argument, and unknown --id selections must not pass.
+_SN = "assetutilities.calculations.sn_curve.sn_cycles_to_failure"
+
+
+@pytest.mark.parametrize("message", [
+    "max_stress_range out of range",            # another field, not the #401 argument
+    "stress_range is valid, m1 out of range",   # the reason belongs to m1
+    "stress_range must be positive, got 1e-120",
+    "curve.stress_range overflow",
+    "",
+])
+def test_tiny_stress_case_rejects_errors_about_another_field(message):
+    from unittest.mock import patch
+
+    with patch(_SN, side_effect=ValueError(message)):
+        assert not run.run_case(_BY_ID["sn-tiny-stress-underflow"])["passes"]
+
+
+@pytest.mark.parametrize("message", [
+    "stress_range 1e-120: life overflows",
+    "stress_range out of range",
+    "stress_range too small: S**m underflows to 0.0",
+    "stress_range=1e-120: computed life overflows",
+    "stress_range is too small",
+])
+def test_tiny_stress_case_accepts_a_range_error_on_stress_range(message):
+    from unittest.mock import patch
+
+    with patch(_SN, side_effect=ValueError(message)):
+        assert run.run_case(_BY_ID["sn-tiny-stress-underflow"])["passes"]
+
+
+@pytest.mark.parametrize("message,passes", [
+    ("temperature out of range", False),
+    ("", False),
+    ("max_psi must be a number", False),
+    ("psi must be a finite number, got None", True),
+])
+def test_missing_pressure_refusal_must_name_psi(message, passes):
+    from unittest.mock import patch
+
+    target = "assetutilities.constants.conversions.psi_to_mpa"
+    with patch(target, side_effect=ValueError(message)):
+        assert run.run_case(_BY_ID["conv-psi-none-refused"])["passes"] is passes
+
+
+def test_runner_raises_match_needs_the_message():
+    refused = _case(kwargs={"name": "s", "value": -1.0}, raises="ValueError")
+    assert run.run_case({**refused, "raises_match": "must be positive"})["passes"]
+    assert not run.run_case({**refused, "raises_match": "overflow"})["passes"]
+
+
+@pytest.mark.parametrize("ids", [
+    ["pipe-inertia-numpy-int32-millimetres"],
+    ["conv-ft-to-m-zero", "pipe-inertia-numpy-int32-millimetres"],
+])
+def test_strict_run_rejects_unknown_case_ids(ids, capsys):
+    argv = ["--strict"] + [a for i in ids for a in ("--id", i)]
+    with pytest.raises(SystemExit) as stop:
+        run.main(argv)
+    assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "pipe-inertia-numpy-int32-millimetres" in err
+    assert "pipe-inertia-numpy-int32-synthetic-metres" in err  # the rename is named
+
+
+def test_strict_run_of_a_known_gap_exits_1():
+    assert run.main(["--strict", "--id", "pipe-inertia-numpy-int32-synthetic-metres"]) == 1
+    assert run.main(["--strict", "--id", "conv-ft-to-m-zero"]) == 0
