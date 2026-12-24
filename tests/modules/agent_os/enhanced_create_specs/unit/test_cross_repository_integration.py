@@ -15,6 +15,7 @@ import asyncio
 import os
 import tempfile
 import shutil
+from datetime import datetime
 from unittest.mock import Mock, patch, mock_open
 from pathlib import Path
 
@@ -639,13 +640,23 @@ class TestComponentCacheManager:
         cache_result = await short_ttl_manager.cache_component(component)
         cache_key = cache_result['cache_key']
         
-        # Wait for expiration
-        await asyncio.sleep(2)
-        
-        result = await short_ttl_manager.get_cached_component(cache_key)
-        
-        assert not result['found']
-        assert result['expired']
+        assert cache_result['cached'], cache_result['error']
+        cache_path = Path(self.temp_dir) / f'{cache_key}.json'
+        # Whole seconds avoid datetime rounding at the exact TTL boundary.
+        written_at = int(cache_path.stat().st_mtime)
+        os.utime(cache_path, (written_at, written_at))
+        with patch('cross_repository_integration.datetime') as clock:
+            for elapsed in (0.5, 1.0):
+                clock.now.return_value = datetime.fromtimestamp(written_at + elapsed)
+                result = await short_ttl_manager.get_cached_component(cache_key)
+                assert result['found'], result['error']
+                assert not result['expired']
+                assert result['content'] == 'workflow content'
+            clock.now.return_value = datetime.fromtimestamp(written_at + 2.0)
+            result = await short_ttl_manager.get_cached_component(cache_key)
+            assert not result['found']
+            assert result['expired']
+            assert result['error'] is None
     
     def test_generate_cache_key_consistency(self):
         """Test cache key generation consistency"""
