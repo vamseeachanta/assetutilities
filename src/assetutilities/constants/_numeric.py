@@ -13,7 +13,9 @@ def check_magnitude(name, value, minimum=None):
     """Name the first invalid element, keeping the original type and shape.
 
     Booleans and complex numbers are refused (#369): a flag passed in place of
-    a magnitude would otherwise convert as 1 or 0.
+    a magnitude would otherwise convert as 1 or 0. Values that are not numbers
+    (None, strings, dates, object arrays) raise ValueError naming the argument
+    (#400), not the TypeError that ``np.isfinite`` would raise.
     """
     if isinstance(value, Number):
         if _refused_type(value):
@@ -28,6 +30,16 @@ def check_magnitude(name, value, minimum=None):
     import numpy as np
 
     values = np.asarray(value)
+    if values.dtype.kind not in "iufbc":
+        # None, strings, bytes, dates and object arrays (#400): name the first
+        # element that is not a real number, or the dtype when every element is.
+        for index in np.ndindex(values.shape):
+            item = values[index]
+            if not isinstance(item, Number) or _refused_type(item):
+                suffix = "".join(f"[{int(i)}]" for i in index)
+                shown = item.item() if isinstance(item, np.generic) else item
+                raise ValueError(f"{name}{suffix} must be a real number, got {shown!r}")
+        raise ValueError(f"{name} must hold real numbers, got dtype {values.dtype}")
     if values.dtype.kind in "bc":
         if values.size == 0:
             raise ValueError(f"{name} must hold real numbers, got dtype {values.dtype}")

@@ -1,0 +1,1 @@
+- `constants.conversions` (and every caller of the shared magnitude check) refuses `None`, strings and object arrays with a `ValueError` that names the argument, as documented, instead of a NumPy `TypeError` (#400).
