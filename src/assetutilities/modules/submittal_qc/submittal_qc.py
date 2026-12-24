@@ -97,8 +97,11 @@ def _check_leap_second(match: re.Match, day: dt.date, text: str) -> None:
     if match["sign"] is not None:
         offset = int(match["zh"]) * 60 + int(match["zm"] or 0)
         offset = -offset if match["sign"] == "-" else offset
-    utc = dt.datetime.combine(day, dt.time(int(match["H"]), int(match["M"]), 59)) \
-        - dt.timedelta(minutes=offset)
+    try:  # an offset can push the instant out of years 1-9999: no leap second there
+        utc = dt.datetime.combine(day, dt.time(int(match["H"]), int(match["M"]), 59)) \
+            - dt.timedelta(minutes=offset)
+    except OverflowError as exc:
+        raise ValueError(f"no leap second at {text!r}: UTC instant out of range") from exc
     if (utc.hour, utc.minute) != (23, 59) or utc.date() not in _LEAP_SECOND_DAYS:
         raise ValueError(f"no leap second at {text!r}")
 

@@ -156,6 +156,21 @@ def test_second_60_outside_a_real_leap_second_is_bad_date(text):
     assert _checks(check_register(rows, {}, as_of=AS_OF)) == [(0, "bad_date", "due_date")]
 
 
+@pytest.mark.parametrize("text", [
+    "0001-01-01T00:59:60+01:00",   # 00:59:59 - 1:00 = 23:59:59 on 31 Dec of year 0
+    "9999-12-31T23:59:60-01:00",   # 23:59:59 + 1:00 = 00:59:59 on 1 Jan of year 10000
+    "00010101T005960+01",
+])
+def test_leap_second_offset_past_the_year_range_is_bad_date_not_a_crash(text):
+    rows = [{"due_date": text}, {"due_date": "2026-11-30"}]
+    assert _checks(check_register(rows, {}, as_of=AS_OF)) == [
+        (0, "bad_date", "due_date"), (1, "overdue", "due_date")]
+    frame = pd.DataFrame({"document_number": [np.int32(7), np.nan, "D3"],
+                          "due_date": [text, np.nan, "2026-11-30"]})
+    assert _checks(check_register(frame, {}, as_of=AS_OF)) == [
+        (0, "bad_date", "due_date"), (2, "overdue", "due_date")]
+
+
 @pytest.mark.parametrize("text, overdue", [
     ("2026-334", True),                          # ordinal: 30 November
     ("2026-335", False),                         # ordinal: 1 December, the cutoff
