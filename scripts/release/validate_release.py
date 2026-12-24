@@ -22,6 +22,16 @@ _VALID_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
+def _path_key(name: str) -> str:
+    """Fold a "/" path as a case-insensitive Windows file system would.
+
+    Each segment drops trailing dots and spaces (Windows does on create) and
+    is compared by ``upper().casefold()``, so "PKG-\u0131NFO" (dotless i)
+    and "METADATA." match the canonical names.
+    """
+    return "/".join(part.rstrip(". ").upper().casefold() for part in name.split("/"))
+
+
 def _distribution_name(name: str) -> str:
     """Use the normalized name shared by wheel and source filenames."""
     return re.sub(r"[-_.]+", "_", name).lower()
@@ -43,7 +53,9 @@ def _check_sdist_member(member: tarfile.TarInfo, prefix: str, source: Path) -> N
 
     A link, or a name with "..", "." or a backslash, can redirect a later
     member onto PKG-INFO when the archive is extracted, so the checked
-    metadata would not be what an installer reads.
+    metadata would not be what an installer reads. A case or trailing-dot
+    variant of root PKG-INFO, or a member under it, can replace or block it
+    on Windows and macOS.
     """
     parts = member.name.split("/")
     if not (member.isfile() or member.isdir()):
@@ -58,28 +70,38 @@ def _check_sdist_member(member: tarfile.TarInfo, prefix: str, source: Path) -> N
         raise ValueError(f"{source.name} member {member.name!r} is outside {prefix}/")
     if len(parts) == 1 and not member.isdir():
         raise ValueError(f"{source.name} root {prefix} is not a directory")
+    if (
+        len(parts) > 1
+        and _path_key(parts[1]) == _path_key("PKG-INFO")
+        and parts[1:] != ["PKG-INFO"]
+    ):
+        raise ValueError(
+            f"{source.name} member {member.name!r} would collide with root PKG-INFO"
+        )
 
 
 def _check_wheel_member(info: zipfile.ZipInfo, prefix: str, wheel: Path) -> None:
     """Keep wheel members relative and away from the checked METADATA path.
 
-    A rooted, drive-qualified or dotted name, a case variant of METADATA, a
-    member under METADATA or a file named like its .dist-info folder can make
+    A rooted, drive-qualified or dotted name, a case or trailing-dot variant
+    of METADATA (compared by ``_path_key``), a member under METADATA or a
+    file named like its .dist-info folder can make
     an installer read, or fail to extract, other metadata than was checked.
     Both the stored name and the name zipfile reports are checked.
     """
     metadata = f"{prefix}.dist-info/METADATA"
-    parent = f"{prefix}.dist-info".casefold()
+    metadata_key = _path_key(metadata)
+    parent_key = _path_key(f"{prefix}.dist-info")
     for name in {info.filename, info.orig_filename}:
         stem = name[:-1] if info.is_dir() else name
-        folded = stem.casefold()
+        folded = _path_key(stem)
         if (
             "\\" in name
             or _DRIVE_RE.match(name)
             or any(part in ("", ".", "..") for part in stem.split("/"))
-            or (folded == metadata.casefold() and stem != metadata)
-            or folded.startswith(metadata.casefold() + "/")
-            or (folded == parent and not info.is_dir())
+            or (folded == metadata_key and stem != metadata)
+            or folded.startswith(metadata_key + "/")
+            or (folded == parent_key and not info.is_dir())
         ):
             raise ValueError(f"{wheel.name} wheel member {name!r} is unsafe")
     if info.filename == metadata and (
