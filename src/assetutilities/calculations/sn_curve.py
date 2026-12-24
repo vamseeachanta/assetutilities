@@ -26,6 +26,8 @@ The D-curve rows below agree with digitalmodel ``fatigue/c203_sn_tables.py``
 """
 from __future__ import annotations
 
+import math
+import sys
 from collections.abc import Mapping
 from typing import NamedTuple
 
@@ -117,6 +119,23 @@ def _check_curve(curve: SNCurve) -> SNCurve:
     )
 
 
+def _exp_or_inf(exponent: float) -> float:
+    """e**exponent, or infinity when it is beyond the largest double."""
+    try:
+        return math.exp(exponent)
+    except OverflowError:
+        return math.inf
+
+
+def _cycles(intercept: float, stress: float, slope: float) -> float:
+    """intercept / stress**slope, in log space when the power underflows (#401)."""
+    power = stress**slope
+    if power >= sys.float_info.min:
+        return intercept / power
+    # Zero, or subnormal and so short of digits.
+    return _exp_or_inf(math.log(intercept) - slope * math.log(stress))
+
+
 def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
     """Cycles to failure N for a stress range on a one- or two-slope curve.
 
@@ -131,7 +150,8 @@ def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
         The shorter life governs at the join. If N2 is shorter there, cap
         N1 at that life until it falls below the cap. If N2 is longer,
         lower its intercept to meet N1 at the join. Neither adjustment
-        increases predicted life.
+        increases predicted life. A life beyond the largest double
+        (about 1.8e308) is returned as infinity.
 
     Raises:
         ValueError: If the stress range or a curve constant is missing, a
@@ -140,16 +160,21 @@ def sn_cycles_to_failure(stress_range: float, curve: SNCurve) -> float:
     """
     stress_range = require_positive("stress_range", stress_range)
     curve = _check_curve(curve)
-    n1 = curve.a1_stress_unit_pow_m1_cycles / (stress_range ** curve.m1)
+    a1, m1 = curve.a1_stress_unit_pow_m1_cycles, curve.m1
     knee = curve.knee_cycles
     if knee is None:
-        return float(n1)
+        return float(_cycles(a1, stress_range, m1))
 
     # Use the first segment to locate the switch, with no rounding of
     # stress or cycle count. Both branches must approach the shorter life.
-    s_knee = (curve.a1_stress_unit_pow_m1_cycles / knee) ** (1 / curve.m1)
-    scale = s_knee ** curve.m2
-    a2 = curve.a2_stress_unit_pow_m2_cycles
+    s_knee = (a1 / knee) ** (1 / m1)
+    a2, m2 = curve.a2_stress_unit_pow_m2_cycles, curve.m2
     if stress_range >= s_knee:
-        return float(min(n1, a2 / scale))
-    return float(min(a2, knee * scale) / stress_range**curve.m2)
+        return float(min(_cycles(a1, stress_range, m1), _cycles(a2, s_knee, m2)))
+    power = stress_range**m2
+    if power >= sys.float_info.min:
+        return float(min(a2, knee * s_knee**m2) / power)
+    # The power underflows (#401): take the shorter life in log space.
+    log_s = math.log(stress_range)
+    log_n = min(math.log(a2) - m2 * log_s, math.log(knee) + m2 * (math.log(s_knee) - log_s))
+    return _exp_or_inf(log_n)
