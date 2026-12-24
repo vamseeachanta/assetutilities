@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from assetutilities.units import registry
@@ -154,3 +155,32 @@ def test_notes_state_the_reading_of_ambiguous_units():
 def test_every_schema_field_states_units():
     for name, spec in INPUT_SCHEMA["properties"].items():
         assert "[" in spec["description"] and "]" in spec["description"], name
+
+
+# 5 psi in MPa. NIST SP 811 (2008), Appendix B.8: psi to Pa, 6.894 757 E+03;
+# pint's exact definition gives 6894.757293168361 Pa per psi (#399).
+FIVE_PSI_IN_MPA = 5 * 6894.757293168361 / 1e6
+
+
+@pytest.mark.parametrize(
+    "value",
+    [np.int8(5), np.int32(5), np.int64(5), np.uint16(5), np.float16(5.0), np.float32(5.0)],
+    ids=lambda v: type(v).__name__,
+)
+def test_numpy_real_scalars_are_accepted(value):
+    out = convert(value, "psi", "MPa")
+    assert out["result"]["value"] == pytest.approx(FIVE_PSI_IN_MPA, rel=1e-12)
+    assert type(out["inputs"]["value"]) is float  # the JSON echo stays a plain float
+
+
+@pytest.mark.parametrize("value", [np.bool_(True), "5", None, [5], 5j])
+def test_non_real_value_is_refused_naming_its_type(value):
+    with pytest.raises(ToolInputError, match=type(value).__name__) as error:
+        convert(value, "psi", "MPa")
+    assert error.value.field == "value"
+    assert "finite" not in str(error.value)
+
+
+@pytest.mark.parametrize("value", [np.float32("nan"), np.float64("inf"), np.float16("-inf")])
+def test_non_finite_numpy_value_is_refused(value):
+    assert refused_field({"value": value, "from_unit": "m", "to_unit": "ft"}) == "value"
