@@ -19,17 +19,25 @@ import tomllib
 
 # PEP 508 distribution name grammar (PyPA "Names and normalization").
 _VALID_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
-_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+# Windows ntpath.splitroot takes any first character before a colon at index 1
+# as a drive ("1:x" gives "1:"), and zipfile drops that drive on extraction.
+_DRIVE_RE = re.compile(r"^.:", re.DOTALL)
 
 
 def _path_key(name: str) -> str:
     """Fold a "/" path as a case-insensitive Windows file system would.
 
-    Each segment drops trailing dots and spaces (Windows does on create) and
-    is compared by ``upper().casefold()``, so "PKG-\u0131NFO" (dotless i)
-    and "METADATA." match the canonical names.
+    Each segment drops the text from its first ":" (on NTFS, "PKG-INFO::$DATA"
+    names a stream of PKG-INFO; ":" is reserved in Windows names), then
+    trailing dots and spaces (Windows drops them on create), and is compared
+    by ``upper().casefold()``. "METADATA." and "PKG-INFO::$DATA" thus match
+    the canonical names. The fold is coarser than any one file system
+    (dotless i upper-cases to I), so it may refuse more names, never fewer.
     """
-    return "/".join(part.rstrip(". ").upper().casefold() for part in name.split("/"))
+    return "/".join(
+        part.split(":", 1)[0].rstrip(". ").upper().casefold()
+        for part in name.split("/")
+    )
 
 
 def _distribution_name(name: str) -> str:
@@ -54,8 +62,8 @@ def _check_sdist_member(member: tarfile.TarInfo, prefix: str, source: Path) -> N
     A link, or a name with "..", "." or a backslash, can redirect a later
     member onto PKG-INFO when the archive is extracted, so the checked
     metadata would not be what an installer reads. A case or trailing-dot
-    variant of root PKG-INFO, or a member under it, can replace or block it
-    on Windows and macOS.
+    variant of root PKG-INFO, an NTFS stream name of it, or a member under
+    it, can replace or block it on Windows and macOS.
     """
     parts = member.name.split("/")
     if not (member.isfile() or member.isdir()):
