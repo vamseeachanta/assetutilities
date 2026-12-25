@@ -6,9 +6,7 @@ This project is a Marp presentation that includes various plots and a section fo
 
 - `src/assets/themes/custom-theme.css`: Custom CSS styles for the presentation.
 - `src/data/analysis.json`: Data used for generating plots.
-- `src/plots/index.md`: Markdown file containing plots generated from the analysis data.
 - `src/conclusions/summary.md`: Summary of conclusions drawn from the analysis.
-- `src/presentation.md`: Main Markdown file for the Marp presentation.
 - `.marprc.yml`: Configuration settings for Marp.
 - `package.json`: npm configuration file listing project dependencies.
 

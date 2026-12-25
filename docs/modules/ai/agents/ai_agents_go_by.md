@@ -70,7 +70,6 @@ agent:
 
 [Reference 3](https://www.threads.net/@matt_dancho/post/DDKcmHUNQLf)
 
-![alt text](image.png)
 
 
 [Reference 4](https://github.com/Codium-ai/codium-code-examples/blob/main/.github/workflows/pr-agent.yaml)
