@@ -793,7 +793,6 @@ Before deploying any module, ensure:
 
 ### Templates
 - **Report templates:** `modules/reporting/templates/`
-- **Example scripts:** `modules/reporting/examples/`
 
 ---
 

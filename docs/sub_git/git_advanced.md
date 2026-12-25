@@ -4,10 +4,10 @@ Git is a Verson control tool
 
 ## VS code - Checking commits
 
-![commit history](image.png)
+![commit history](../modules/git_utilities/image.png)
 
 Other history using flog
-![alt text](image-1.png)
+![alt text](../modules/git_utilities/image-1.png)
 
 ## Pull 
 
