@@ -9,6 +9,15 @@ maturity: stable
 
 ## Objective
 
+Shared plumbing (units, file I/O, helpers), so the engines do not duplicate code.
+
+- Serves: Fast, clean flow
+- Measure: Duplicate helpers removed; repositories importing it.
+- Ecosystem objective: watch real-world work, help with the Deckhand MCP, reach people, do the work, offer paid support, and improve every cycle.
+- Seamless rule: each repository states what it hands to the next layer and one measure. Work that moves neither this repository's measure nor an ecosystem objective's measure waits.
+
+## Purpose
+
 Provide the shared, tested building blocks of the engineering repos: unit conversion, seawater and material
 constants, offshore calculations (casing, riser, VIV, fatigue, life-cycle cost) and YAML-driven file workflows.
 It serves the engineers and agents who build on digitalmodel and worldenergydata, and anyone who imports it from PyPI.
