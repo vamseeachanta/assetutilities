@@ -49,13 +49,17 @@ def _rows(table: Any, label: str, fields: list[str]) -> list[Mapping[str, Any]]:
     return rows
 
 
-def _document(where: str, value: Any) -> str | None:
-    """Document number as text, None when blank; refuse anything else."""
+def _document(where: str, value: Any, *, printable: bool = True) -> str | None:
+    """Document number as text, None when blank; refuse anything else.
+
+    ``printable=False`` keeps inner non-printable characters (NBSP, tab, newline,
+    zero-width space) instead of refusing them, for text that only has to be shown.
+    """
     if value is None or value is pd.NA or value is pd.NaT:
         return None
     if isinstance(value, str):
         text = value.strip()
-        if not text.isprintable():
+        if printable and not text.isprintable():
             raise ValueError(f"{where} has non-printable characters: {value!r}")
         return text or None
     kind = getattr(getattr(value, "dtype", None), "kind", None)

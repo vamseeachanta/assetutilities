@@ -11,13 +11,17 @@ pandas DataFrame, as the checks return them) and returns a plain dict:
 
 Accepted values: ``row`` is a whole number of zero or more (NumPy integers and
 whole floats too); ``check`` is one the matching check produces; ``field`` and
-``detail`` are non-blank text (``field`` may be a whole number, as a column
-name); ``document``, ``source`` and ``target`` are text, a whole number or blank
-(None, NaN, NaT, pd.NA). Booleans, complex numbers, dates, durations, NumPy
-masked entries, other floats, text with non-printable characters (such as a
-newline) and other types raise ``ValueError`` naming the section, row and key.
-The report dict is checked again by each renderer, so a hand-edited one is
-refused the same way.
+``detail`` are non-blank printable text or a whole number (as a column name or
+count); ``document``, ``source`` and ``target`` are text, a whole number or blank
+(None, NaN, NaT, pd.NA). Their text may hold inner non-printable characters
+(NBSP, tab, newline, zero-width space), since :func:`check_register` reports
+such document numbers: the dict and the JSON keep them as they are (JSON escapes
+them) and the Markdown writes them as Python escapes such as ``\\xa0``, so a
+table row never breaks. Booleans, NumPy booleans, complex numbers, dates,
+durations, NumPy masked entries, bytes, other floats and other types raise
+``ValueError`` naming the section, the finding's position and ``row``, and the
+key (``register finding 0 (row 1)['document']``). The report dict is checked
+again by each renderer, so a hand-edited one is refused the same way.
 """
 from __future__ import annotations
 
@@ -48,13 +52,14 @@ def _text(where: str, value: Any) -> str:
 
 
 def _finding(section: str, i: int, finding: Any) -> dict[str, Any]:
-    where = f"{section}[{i}]"
+    where = f"{section} finding {i}"
     row = require_non_negative(f"{where}['row']", finding.get("row"))
     if not row.is_integer():
         raise ValueError(f"{where}['row'] must be a whole number, got {finding.get('row')!r}")
     out: dict[str, Any] = {"row": int(row)}
+    where = f"{where} (row {out['row']})"
     for key in _NAMES[section]:
-        out[key] = _document(f"{where}[{key!r}]", finding.get(key))
+        out[key] = _document(f"{where}[{key!r}]", finding.get(key), printable=False)
     for key in ("check", "field", "detail"):
         out[key] = _text(f"{where}[{key!r}]", finding.get(key))
     if out["check"] not in CHECKS[section]:
@@ -91,7 +96,11 @@ def report_json(report: dict[str, Any]) -> str:
 
 
 def _cell(value: Any) -> str:
-    return "" if value is None else str(value).replace("\\", "\\\\").replace("|", "\\|")
+    """Markdown cell text: non-printable characters as Python escapes, then ``\\`` and ``|``."""
+    if value is None:
+        return ""
+    text = "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(value))
+    return text.replace("\\", "\\\\").replace("|", "\\|")
 
 
 def report_markdown(report: dict[str, Any]) -> str:
