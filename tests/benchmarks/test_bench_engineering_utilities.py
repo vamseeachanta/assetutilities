@@ -1,0 +1,279 @@
+"""Engineering utilities benchmark: every case in benchmarks/engineering_utilities/cases.yaml.
+
+Each case runs through the public API (benchmarks/engineering_utilities/run.py)
+and is compared with a published value (NIST SP 811, NIST Handbook 44,
+DNV-RP-C203, EIA, Eurostat) or an independent closed-form calculation shown in
+the case. A case that disagrees is a finding with an open issue; it is marked
+xfail (strict) here until the module is fixed, so a fix shows up as XPASS.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNNER = ROOT / "benchmarks" / "engineering_utilities" / "run.py"
+
+_spec = importlib.util.spec_from_file_location("bench_engineering_utilities_run", RUNNER)
+run = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = run
+_spec.loader.exec_module(run)
+
+CASES = run.load_cases()
+
+_WRAP = "#398: math_helpers computes in the caller's fixed-width NumPy integer type, which wraps"
+# Case id -> issue for a known discrepancy (do not change the module here).
+KNOWN_GAPS: dict[str, str] = {
+    "conv-psi-none-refused": "#400: None raises TypeError from numpy.isfinite, not ValueError",
+    "mcp-numpy-int64-value": "#399: mcp_tool refuses numpy.int64 as 'not a finite number'",
+    "mcp-numpy-float32-value": "#399: mcp_tool refuses numpy.float32 as 'not a finite number'",
+    "sn-tiny-stress-underflow": "#401: S**m underflows to 0.0 and raises ZeroDivisionError",
+    "interp-linear-numpy-int8-grid": _WRAP,
+    "interp-linear-numpy-uint16-falling-values": _WRAP,
+    "interp-table-numpy-uint16-values": _WRAP,
+    "integ-trapezoid-numpy-uint16-decreasing-grid": _WRAP,
+    "integ-simpson-numpy-int8-grid": _WRAP,
+    "pipe-inertia-numpy-int32-synthetic-metres": _WRAP,
+}
+
+SOURCE_TYPES = {"standard", "published_table", "hand_calculation"}
+
+# Topics the benchmark must keep covering (case id prefix -> minimum count).
+TOPICS = {"conv-": 20, "meto-": 8, "energy-": 6, "mcp-": 10, "sn-": 12,
+          "interp-": 12, "integ-": 6, "pipe-": 4}
+
+UNUSUAL = ("nan", "zero", "numpy", "none", "refused", "underflow", "absolute-zero")
+
+
+def _param(case):
+    marks = []
+    if case["id"] in KNOWN_GAPS:
+        marks.append(pytest.mark.xfail(reason=KNOWN_GAPS[case["id"]], strict=True))
+    return pytest.param(case, id=case["id"], marks=marks)
+
+
+@pytest.mark.parametrize("case", [_param(c) for c in CASES])
+def test_case_matches_reference(case):
+    result = run.run_case(case)
+    failures = [
+        f"{row['output']}: expected {row['expected']!r}, got {row['actual']!r}"
+        for row in result["rows"] if not row["passes"]
+    ]
+    assert result["passes"], "; ".join(failures) or result.get("error", "")
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
+def test_case_is_documented(case):
+    source = case["source"]
+    assert source["type"] in SOURCE_TYPES
+    assert source["ref"].strip()
+    if source.get("assumed"):
+        assert source.get("reason", "").strip(), "say why the value is assumed"
+    else:
+        assert source.get("confirmed_by", "").strip(), "name a second source or mark assumed"
+    assert case.get("hand_calculation", "").strip(), "show the arithmetic"
+    assert case["function"].count(":") == 1
+    assert ("expected" in case) != ("raises" in case)
+    run._check_units(case)  # every input and output carries a unit
+
+
+def test_case_count_in_range():
+    assert 40 <= len(CASES) <= 100
+
+
+def test_topics_are_covered():
+    for prefix, minimum in TOPICS.items():
+        count = sum(c["id"].startswith(prefix) for c in CASES)
+        assert count >= minimum, f"{prefix}: {count} cases, want {minimum}"
+
+
+def test_unusual_inputs_are_covered():
+    """NaN, zero, NumPy integer types and refusals are scored, not only typical values."""
+    for word in ("nan", "zero", "numpy"):
+        assert sum(word in c["id"] for c in CASES) >= 3, word
+    assert sum(any(w in c["id"] for w in UNUSUAL) for c in CASES) >= 30
+
+
+def test_known_gaps_name_existing_cases():
+    ids = {c["id"] for c in CASES}
+    assert set(KNOWN_GAPS) <= ids
+
+
+def test_runner_prints_pass_count():
+    out = io.StringIO()
+    results = run.run(CASES)
+    passed = run.report(results, out=out)
+    assert f"{passed}/{len(CASES)} cases pass" in out.getvalue()
+    assert passed == len(CASES) - len(KNOWN_GAPS)
+
+
+# The runner itself: a raises case fails when nothing (or the wrong error) is raised,
+# a NaN expectation passes only on NaN, and or_raises admits only the named error.
+_POSITIVE = "assetutilities.calculations._checks:require_positive"
+_TABLE = "assetutilities.math_helpers:table_interp_1d"
+
+
+def _case(**fields):
+    base = {"id": "self-test", "function": _POSITIVE, "call": _POSITIVE, "source": {},
+            "units": {"name": "-", "value": "-", "x": "-", "xs": "-", "ys": "-", "y": "-"}}
+    return {**base, **fields}
+
+
+def test_runner_raises_case_needs_the_named_exception():
+    refused = {"name": "s", "value": -1.0}
+    assert run.run_case(_case(kwargs=refused, raises="ValueError"))["passes"]
+    assert not run.run_case(_case(kwargs={"name": "s", "value": 4.0}, raises="ValueError"))["passes"]
+    assert not run.run_case(_case(kwargs=refused, raises="TypeError"))["passes"]
+
+
+def test_runner_nan_expectation_passes_only_on_nan():
+    nan_case = _case(call=_TABLE, kwargs={"x": float("nan"), "xs": [0.0, 1.0], "ys": [0.0, 1.0]},
+                     expected={"y": float("nan")})
+    assert run.run_case(nan_case)["passes"]
+    assert not run.run_case({**nan_case, "kwargs": {**nan_case["kwargs"], "x": 0.5}})["passes"]
+
+
+def test_runner_or_raises_admits_only_the_named_error():
+    case = _case(kwargs={"name": "s", "value": -1.0}, expected={"y": 1.0}, or_raises="ValueError")
+    assert run.run_case(case)["passes"]
+    assert not run.run_case({**case, "or_raises": "TypeError"})["passes"]
+
+
+def test_runner_builds_numpy_scalars_and_arrays():
+    import numpy as np
+
+    scalar = run._build({"np": "int8", "value": -100})
+    assert isinstance(scalar, np.int8) and scalar == -100
+    array = run._build({"array": [1, 2], "dtype": "uint16"})
+    assert array.dtype == np.uint16
+    assert run._build({"array": [1, 2]}).dtype == np.float64
+
+
+def test_runner_or_raises_match_needs_the_message():
+    case = _case(kwargs={"name": "s", "value": -1.0}, expected={"y": 1.0},
+                 or_raises="ValueError", or_raises_match="must be positive")
+    assert run.run_case(case)["passes"]
+    assert not run.run_case({**case, "or_raises_match": "overflow"})["passes"]
+
+
+# Review round 2: controlled false answers must fail their cases.
+_BY_ID = {c["id"]: c for c in CASES}
+
+
+def test_tiny_stress_case_rejects_an_unrelated_refusal():
+    from unittest.mock import patch
+
+    case = _BY_ID["sn-tiny-stress-underflow"]
+    target = "assetutilities.calculations.sn_curve.sn_cycles_to_failure"
+    with patch(target, side_effect=ValueError("unrelated")):
+        assert not run.run_case(case)["passes"]
+    with patch(target, side_effect=ValueError("stress_range must be positive, got -1")):
+        assert not run.run_case(case)["passes"]
+    with patch(target, side_effect=ValueError("stress_range 1e-120: life overflows")):
+        assert run.run_case(case)["passes"]
+    with patch(target, return_value=float("inf")):
+        assert run.run_case(case)["passes"]
+    with patch(target, return_value=float("nan")):
+        assert not run.run_case(case)["passes"]
+    with patch(target, side_effect=ValueError("")):  # no message at all
+        assert not run.run_case(case)["passes"]
+
+
+def test_inhg_case_rejects_the_next_rounded_value():
+    from unittest.mock import patch
+
+    case = _BY_ID["meto-pressure-inhg-to-pa"]
+    target = "assetutilities.units.domains.metocean.convert_pressure"
+    # 3386.389505 rounds to 3386.390, not the printed 3386.389.
+    with patch(target, return_value=3386.389505):
+        assert not run.run_case(case)["passes"]
+    with patch(target, return_value=3386.388640341):  # the module's real result
+        assert run.run_case(case)["passes"]
+    with patch(target, return_value=float("nan")):
+        assert not run.run_case(case)["passes"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
+def test_metre_arguments_are_labelled_in_metres(case):
+    """An argument named *_m takes metres; the case must not relabel it."""
+    units = case.get("units") or {}
+    for name in case.get("kwargs", {}):
+        if name.endswith("_m"):
+            assert units.get(name) == "m", f"{name} is in metres, labelled {units.get(name)!r}"
+
+
+# Review round 3: messages about another field, refusals that do not name the
+# argument, and unknown --id selections must not pass.
+_SN = "assetutilities.calculations.sn_curve.sn_cycles_to_failure"
+
+
+@pytest.mark.parametrize("message", [
+    "max_stress_range out of range",            # another field, not the #401 argument
+    "stress_range is valid, m1 out of range",   # the reason belongs to m1
+    "stress_range must be positive, got 1e-120",
+    "curve.stress_range overflow",
+    "",
+])
+def test_tiny_stress_case_rejects_errors_about_another_field(message):
+    from unittest.mock import patch
+
+    with patch(_SN, side_effect=ValueError(message)):
+        assert not run.run_case(_BY_ID["sn-tiny-stress-underflow"])["passes"]
+
+
+@pytest.mark.parametrize("message", [
+    "stress_range 1e-120: life overflows",
+    "stress_range out of range",
+    "stress_range too small: S**m underflows to 0.0",
+    "stress_range=1e-120: computed life overflows",
+    "stress_range is too small",
+])
+def test_tiny_stress_case_accepts_a_range_error_on_stress_range(message):
+    from unittest.mock import patch
+
+    with patch(_SN, side_effect=ValueError(message)):
+        assert run.run_case(_BY_ID["sn-tiny-stress-underflow"])["passes"]
+
+
+@pytest.mark.parametrize("message,passes", [
+    ("temperature out of range", False),
+    ("", False),
+    ("max_psi must be a number", False),
+    ("psi must be a finite number, got None", True),
+])
+def test_missing_pressure_refusal_must_name_psi(message, passes):
+    from unittest.mock import patch
+
+    target = "assetutilities.constants.conversions.psi_to_mpa"
+    with patch(target, side_effect=ValueError(message)):
+        assert run.run_case(_BY_ID["conv-psi-none-refused"])["passes"] is passes
+
+
+def test_runner_raises_match_needs_the_message():
+    refused = _case(kwargs={"name": "s", "value": -1.0}, raises="ValueError")
+    assert run.run_case({**refused, "raises_match": "must be positive"})["passes"]
+    assert not run.run_case({**refused, "raises_match": "overflow"})["passes"]
+
+
+@pytest.mark.parametrize("ids", [
+    ["pipe-inertia-numpy-int32-millimetres"],
+    ["conv-ft-to-m-zero", "pipe-inertia-numpy-int32-millimetres"],
+])
+def test_strict_run_rejects_unknown_case_ids(ids, capsys):
+    argv = ["--strict"] + [a for i in ids for a in ("--id", i)]
+    with pytest.raises(SystemExit) as stop:
+        run.main(argv)
+    assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "pipe-inertia-numpy-int32-millimetres" in err
+    assert "pipe-inertia-numpy-int32-synthetic-metres" in err  # the rename is named
+
+
+def test_strict_run_of_a_known_gap_exits_1():
+    assert run.main(["--strict", "--id", "pipe-inertia-numpy-int32-synthetic-metres"]) == 1
+    assert run.main(["--strict", "--id", "conv-ft-to-m-zero"]) == 0

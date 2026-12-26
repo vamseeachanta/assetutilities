@@ -1,0 +1,1409 @@
+# Engineering utilities benchmark: unit conversions (constants.conversions,
+# units.domains.metocean, units.domains.energy, units.unit_convert_mcp), the
+# S-N curve helper (calculations.sn_curve) and the math helpers
+# (interpolation, integration, pipe section properties in math_helpers).
+# Run with benchmarks/engineering_utilities/run.py.
+#
+# One entry per case:
+#   id           unique, prefixed by topic (conv-, meto-, energy-, mcp-, sn-,
+#                interp-, integ-, pipe-)
+#   function     the public function the case scores ("module:name")
+#   call / kwargs                   the call (see run.py for value specs such
+#                                   as {np: int64, value: 5} and
+#                                   {array: [...], dtype: uint16})
+#   outputs      output name -> path into the result (empty = the result)
+#   expected     output name -> expected value (.nan and .inf allowed)
+#   raises       exception class name the call must raise (instead of expected)
+#   raises_match with raises: regular expression the message must match
+#   or_raises    with expected: a documented exception that also passes
+#   or_raises_match  with or_raises: regular expression the message must match
+#   renamed_from earlier ids of this case; run.py --id names the new id for them
+#   tolerance    {rel: x} and/or {abs: x}
+#   units        unit of every kwarg and every expected output ("-" = none)
+#   source       type: standard | published_table | hand_calculation
+#                ref: the primary source, by table, section or equation
+#                confirmed_by: a second, independent source of the same value,
+#                or assumed: true with a reason when only one was found
+#   hand_calculation   the arithmetic behind the expected value
+#
+# Sources (every one read by the author of this file on 23 Dec 2026):
+#   [NIST-B8]  NIST Guide to the SI (SP 811), Appendix B.8, Factors for units
+#              listed alphabetically, web edition updated 18 Aug 2025:
+#              https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8
+#              Factors printed in bold there are exact.
+#   [HB44-C]   NIST Handbook 44 (2026), Appendix C, General Tables of Units of
+#              Measurement: https://www.nist.gov/document/2026-nist-handbook-44-appendix-c
+#   [C203-11]  DNV-RP-C203, Fatigue design of offshore steel structures,
+#              October 2011, Table 2-1 (air) and Table 2-2 (seawater with
+#              cathodic protection), Eq. (2.4.1); DNV's own copy:
+#              https://rules.dnv.com/docs/pdf/DNVPM/codes/docs/2011-10/RP-C203.pdf
+#   [C203-12]  The same, October 2012 edition, same tables:
+#              https://rules.dnv.com/docs/pdf/DNVPM/codes/docs/2012-10/RP-C203.pdf
+#   [EIA-U]    US EIA, Units and calculators explained (1 therm = 100,000 Btu):
+#              https://www.eia.gov/energyexplained/units-and-calculators/
+#   [APS-E]    American Physical Society, Energy Units (5.80 million Btu per
+#              barrel of oil equivalent; 1 toe = 10^7 kcal_IT):
+#              https://www.aps.org/policy/reports/popa-reports/energy/units.cfm
+#   [ESTAT]    Eurostat, Glossary: Tonnes of oil equivalent (toe), 41.868 GJ:
+#              https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Glossary:Tonnes_of_oil_equivalent_(toe)
+#
+# Exact definitions used in the hand calculations: 1 ft = 0.3048 m, 1 in =
+# 0.0254 m, 1 lb = 0.45359237 kg, 1 US gallon = 231 in^3, 1 nautical mile =
+# 1852 m [HB44-C]; standard gravity 9.80665 m/s2, so 1 lbf = 0.45359237 x
+# 9.80665 N = 4.4482216152605 N [NIST-B8 lists 4.448 222]; 1 kWh = 3.6e6 J,
+# 1 atm = 101325 Pa, 1 bar = 1e5 Pa (exact in [NIST-B8]).
+#
+# Tolerances: a conversion by an exact factor gets rel 1e-12 (a few units in
+# the last place of a double); a value known only to the 7 figures of
+# [NIST-B8] gets half a unit in its last figure; an S-N life gets rel 1e-9
+# against the equation with the tabulated log a (the table is the definition).
+
+cases:
+
+# ===========================================================================
+# constants.conversions: pressure, length, force, mass, temperature
+# ===========================================================================
+- id: conv-psi-to-mpa-1000
+  function: assetutilities.constants.conversions:psi_to_mpa
+  call: assetutilities.constants.conversions:psi_to_mpa
+  kwargs: {psi: 1000.0}
+  expected: {p: 6.894757293168361}
+  tolerance: {rel: 1.0e-12}
+  units: {psi: psi, p: MPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] pound-force per square inch to pascal, 6.894 757 E+03"
+    confirmed_by: "[HB44-C] exact lb and inch with standard gravity (closed form)"
+  hand_calculation: >-
+    1 psi = 0.45359237 kg x 9.80665 m/s2 / (0.0254 m)^2 = 4.4482216152605 N /
+    6.4516e-4 m2 = 6894.757293168361 Pa; 1000 psi = 6.894757293168361 MPa.
+
+- id: conv-mpa-to-psi-1
+  function: assetutilities.constants.conversions:mpa_to_psi
+  call: assetutilities.constants.conversions:mpa_to_psi
+  kwargs: {mpa: 1.0}
+  expected: {p: 145.03773773020922}
+  tolerance: {rel: 1.0e-12}
+  units: {mpa: MPa, p: psi}
+  source:
+    type: standard
+    ref: "[NIST-B8] psi to Pa, 6.894 757 E+03"
+    confirmed_by: "[HB44-C] exact lb and inch with standard gravity (closed form)"
+  hand_calculation: "1e6 Pa / 6894.757293168361 Pa/psi = 145.03773773020922 psi."
+
+- id: conv-psi-to-kpa-1
+  function: assetutilities.constants.conversions:psi_to_kpa
+  call: assetutilities.constants.conversions:psi_to_kpa
+  kwargs: {psi: 1.0}
+  expected: {p: 6.894757293168361}
+  tolerance: {rel: 1.0e-12}
+  units: {psi: psi, p: kPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] psi to Pa, 6.894 757 E+03"
+    confirmed_by: "[HB44-C] exact lb and inch with standard gravity (closed form)"
+  hand_calculation: "6894.757293168361 Pa = 6.894757293168361 kPa."
+
+- id: conv-bar-to-mpa-1
+  function: assetutilities.constants.conversions:bar_to_mpa
+  call: assetutilities.constants.conversions:bar_to_mpa
+  kwargs: {bar: 1.0}
+  expected: {p: 0.1}
+  tolerance: {rel: 1.0e-12}
+  units: {bar: bar, p: MPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] bar to pascal, 1.0 E+05 (exact)"
+    confirmed_by: "SI prefix M = 1e6 (closed form)"
+  hand_calculation: "1 bar = 1e5 Pa = 0.1 MPa."
+
+- id: conv-ft-to-m-1000
+  function: assetutilities.constants.conversions:ft_to_m
+  call: assetutilities.constants.conversions:ft_to_m
+  kwargs: {ft: 1000.0}
+  expected: {length: 304.8}
+  tolerance: {rel: 1.0e-12}
+  units: {ft: ft, length: m}
+  source:
+    type: standard
+    ref: "[NIST-B8] foot to metre, 3.048 E-01 (exact)"
+    confirmed_by: "[HB44-C] 1 foot = 0.3048 metre exactly"
+  hand_calculation: "1000 x 0.3048 = 304.8 m."
+
+- id: conv-m-to-ft-1
+  function: assetutilities.constants.conversions:m_to_ft
+  call: assetutilities.constants.conversions:m_to_ft
+  kwargs: {m: 1.0}
+  expected: {length: 3.2808398950131235}
+  tolerance: {rel: 1.0e-12}
+  units: {m: m, length: ft}
+  source:
+    type: standard
+    ref: "[NIST-B8] foot to metre, 3.048 E-01 (exact)"
+    confirmed_by: "[HB44-C] 1 foot = 0.3048 metre exactly"
+  hand_calculation: "1 / 0.3048 = 3.2808398950131235 ft."
+
+- id: conv-inch-to-mm-12
+  function: assetutilities.constants.conversions:inch_to_mm
+  call: assetutilities.constants.conversions:inch_to_mm
+  kwargs: {inch: 12.0}
+  expected: {length: 304.8}
+  tolerance: {rel: 1.0e-12}
+  units: {inch: in, length: mm}
+  source:
+    type: standard
+    ref: "[NIST-B8] inch to metre, 2.54 E-02 (exact)"
+    confirmed_by: "[HB44-C] 1 inch = 25.4 millimetres"
+  hand_calculation: "12 x 25.4 = 304.8 mm (one foot)."
+
+- id: conv-lbf-to-n-1
+  function: assetutilities.constants.conversions:lbf_to_n
+  call: assetutilities.constants.conversions:lbf_to_n
+  kwargs: {lbf: 1.0}
+  expected: {force: 4.4482216152605}
+  tolerance: {rel: 1.0e-12}
+  units: {lbf: lbf, force: N}
+  source:
+    type: standard
+    ref: "[NIST-B8] pound-force to newton, 4.448 222 E+00"
+    confirmed_by: "[HB44-C] 1 lb = 0.453 592 37 kg, times standard gravity 9.80665 m/s2"
+  hand_calculation: "0.45359237 x 9.80665 = 4.4482216152605 N."
+
+- id: conv-kip-to-kn-1
+  function: assetutilities.constants.conversions:kip_to_kn
+  call: assetutilities.constants.conversions:kip_to_kn
+  kwargs: {kip: 1.0}
+  expected: {force: 4.4482216152605}
+  tolerance: {rel: 1.0e-12}
+  units: {kip: kip, force: kN}
+  source:
+    type: standard
+    ref: "[NIST-B8] kip (1 kip = 1000 lbf) to newton, 4.448 222 E+03"
+    confirmed_by: "[HB44-C] 1 lb = 0.453 592 37 kg, times standard gravity 9.80665 m/s2"
+  hand_calculation: "1000 lbf x 4.4482216152605 N = 4448.2216152605 N = 4.4482216152605 kN."
+
+- id: conv-kg-to-lb-1
+  function: assetutilities.constants.conversions:kg_to_lb
+  call: assetutilities.constants.conversions:kg_to_lb
+  kwargs: {kg: 1.0}
+  expected: {mass: 2.2046226218487757}
+  tolerance: {rel: 1.0e-12}
+  units: {kg: kg, mass: lb}
+  source:
+    type: standard
+    ref: "[HB44-C] 1 avoirdupois pound = 0.453 592 37 kg"
+    confirmed_by: "[NIST-B8] pound (avoirdupois) to kilogram, 4.535 924 E-01"
+  hand_calculation: "1 / 0.45359237 = 2.2046226218487757 lb."
+
+- id: conv-lb-to-kg-2000
+  function: assetutilities.constants.conversions:lb_to_kg
+  call: assetutilities.constants.conversions:lb_to_kg
+  kwargs: {lb: 2000.0}
+  expected: {mass: 907.18474}
+  tolerance: {rel: 1.0e-12}
+  units: {lb: lb, mass: kg}
+  source:
+    type: standard
+    ref: "[HB44-C] 1 short ton = 907.184 74 kg"
+    confirmed_by: "[NIST-B8] ton, short (2000 lb) to kilogram, 9.071 847 E+02"
+  hand_calculation: "2000 x 0.45359237 = 907.18474 kg."
+
+- id: conv-tonne-to-short-ton-1
+  function: assetutilities.constants.conversions:tonne_to_short_ton
+  call: assetutilities.constants.conversions:tonne_to_short_ton
+  kwargs: {tonne: 1.0}
+  expected: {mass: 1.1023113109243878}
+  tolerance: {rel: 1.0e-12}
+  units: {tonne: t, mass: short ton}
+  source:
+    type: standard
+    ref: "[HB44-C] 1 short ton = 907.184 74 kg"
+    confirmed_by: "[NIST-B8] ton, short (2000 lb) to kilogram, 9.071 847 E+02"
+  hand_calculation: "1000 / 907.18474 = 1.1023113109243878 short ton."
+
+- id: conv-celsius-to-fahrenheit-minus40
+  function: assetutilities.constants.conversions:celsius_to_fahrenheit
+  call: assetutilities.constants.conversions:celsius_to_fahrenheit
+  kwargs: {celsius: -40.0}
+  expected: {t: -40.0}
+  tolerance: {abs: 1.0e-12}
+  units: {celsius: degC, t: degF}
+  source:
+    type: standard
+    ref: "[HB44-C] temperature table: degF = (degC x 1.8) + 32"
+    confirmed_by: "[NIST-B8] t/degC = (t/degF - 32)/1.8"
+  hand_calculation: "-40 x 1.8 + 32 = -40 degF (the two scales cross here)."
+
+- id: conv-celsius-to-fahrenheit-absolute-zero
+  function: assetutilities.constants.conversions:celsius_to_fahrenheit
+  call: assetutilities.constants.conversions:celsius_to_fahrenheit
+  kwargs: {celsius: -273.15}
+  expected: {t: -459.67}
+  tolerance: {abs: 1.0e-9}
+  units: {celsius: degC, t: degF}
+  source:
+    type: standard
+    ref: "[HB44-C] temperature table: degF = (degC x 1.8) + 32; K = degC + 273.15"
+    confirmed_by: "[NIST-B8] T/K = (t/degF + 459.67)/1.8"
+  hand_calculation: "-273.15 x 1.8 + 32 = -491.67 + 32 = -459.67 degF, the lower limit (0 K)."
+
+- id: conv-fahrenheit-to-celsius-98p6
+  function: assetutilities.constants.conversions:fahrenheit_to_celsius
+  call: assetutilities.constants.conversions:fahrenheit_to_celsius
+  kwargs: {fahrenheit: 98.6}
+  expected: {t: 37.0}
+  tolerance: {abs: 1.0e-12}
+  units: {fahrenheit: degF, t: degC}
+  source:
+    type: standard
+    ref: "[NIST-B8] t/degC = (t/degF - 32)/1.8"
+    confirmed_by: "[HB44-C] temperature table: degC = (degF - 32)/1.8"
+  hand_calculation: "(98.6 - 32) / 1.8 = 66.6 / 1.8 = 37 degC."
+
+- id: conv-kelvin-to-celsius-zero
+  function: assetutilities.constants.conversions:kelvin_to_celsius
+  call: assetutilities.constants.conversions:kelvin_to_celsius
+  kwargs: {kelvin: 0.0}
+  expected: {t: -273.15}
+  tolerance: {abs: 1.0e-12}
+  units: {kelvin: K, t: degC}
+  source:
+    type: standard
+    ref: "[HB44-C] temperature table: degC = K - 273.15"
+    confirmed_by: "[NIST-B8] T/K = (t/degF + 459.67)/1.8 with t/degC = (t/degF - 32)/1.8"
+  hand_calculation: "0 - 273.15 = -273.15 degC."
+
+- id: conv-celsius-below-absolute-zero-refused
+  function: assetutilities.constants.conversions:celsius_to_fahrenheit
+  call: assetutilities.constants.conversions:celsius_to_fahrenheit
+  kwargs: {celsius: -273.16}
+  raises: ValueError
+  units: {celsius: degC}
+  source:
+    type: standard
+    ref: "[HB44-C] K = degC + 273.15, so -273.16 degC is below 0 K"
+    confirmed_by: "Module docstring: temperatures have a lower limit of -273.15 degC; invalid inputs raise ValueError"
+  hand_calculation: "-273.16 + 273.15 = -0.01 K < 0: no such temperature, so ValueError."
+
+- id: conv-psi-nan-refused
+  function: assetutilities.constants.conversions:psi_to_mpa
+  call: assetutilities.constants.conversions:psi_to_mpa
+  kwargs: {psi: .nan}
+  raises: ValueError
+  units: {psi: psi}
+  source:
+    type: hand_calculation
+    ref: "Module docstring: finite conversions; invalid inputs raise ValueError"
+    confirmed_by: "IEEE 754: NaN is not a number, so it has no pressure value"
+  hand_calculation: "NaN is not a finite pressure: ValueError."
+
+- id: conv-psi-bool-refused
+  function: assetutilities.constants.conversions:psi_to_mpa
+  call: assetutilities.constants.conversions:psi_to_mpa
+  kwargs: {psi: true}
+  raises: ValueError
+  units: {psi: psi}
+  source:
+    type: hand_calculation
+    ref: "Module docstring: invalid inputs raise ValueError; check_magnitude refuses booleans (#369)"
+    confirmed_by: "A flag is not a magnitude: True would otherwise convert as 1 psi"
+  hand_calculation: "True is a flag, not a pressure: ValueError."
+
+- id: conv-psi-none-refused
+  function: assetutilities.constants.conversions:psi_to_mpa
+  call: assetutilities.constants.conversions:psi_to_mpa
+  kwargs: {psi: null}
+  raises: ValueError
+  raises_match: "(?<![\\w.])psi\\b"
+  units: {psi: psi}
+  source:
+    type: hand_calculation
+    ref: "Module docstring: invalid inputs raise ValueError"
+    confirmed_by: "The shared calculation checks (calculations._checks) refuse None with ValueError"
+  hand_calculation: "A missing value is not a pressure: ValueError, naming psi (issue #400 acceptance). An empty message or one about another argument fails."
+
+- id: conv-kg-negative-refused
+  function: assetutilities.constants.conversions:kg_to_lb
+  call: assetutilities.constants.conversions:kg_to_lb
+  kwargs: {kg: -1.0}
+  raises: ValueError
+  units: {kg: kg}
+  source:
+    type: hand_calculation
+    ref: "Module docstring: mass is non-negative; invalid inputs raise ValueError"
+    confirmed_by: "Mass is a non-negative quantity"
+  hand_calculation: "-1 kg is not a mass: ValueError."
+
+- id: conv-psi-numpy-int64
+  function: assetutilities.constants.conversions:psi_to_mpa
+  call: assetutilities.constants.conversions:psi_to_mpa
+  kwargs: {psi: {np: int64, value: 1000}}
+  expected: {p: 6.894757293168361}
+  tolerance: {rel: 1.0e-12}
+  units: {psi: psi, p: MPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] psi to Pa, 6.894 757 E+03"
+    confirmed_by: "[HB44-C] exact lb and inch with standard gravity (closed form)"
+  hand_calculation: "numpy.int64(1000) is 1000 psi = 6.894757293168361 MPa, as for the float."
+
+- id: conv-kelvin-numpy-uint8-zero
+  function: assetutilities.constants.conversions:kelvin_to_celsius
+  call: assetutilities.constants.conversions:kelvin_to_celsius
+  kwargs: {kelvin: {np: uint8, value: 0}}
+  expected: {t: -273.15}
+  tolerance: {abs: 1.0e-12}
+  units: {kelvin: K, t: degC}
+  source:
+    type: standard
+    ref: "[HB44-C] temperature table: degC = K - 273.15"
+    confirmed_by: "[NIST-B8] T/K = (t/degF + 459.67)/1.8"
+  hand_calculation: "numpy.uint8(0) K = -273.15 degC (the result must not wrap in uint8)."
+
+- id: conv-ft-to-m-zero
+  function: assetutilities.constants.conversions:ft_to_m
+  call: assetutilities.constants.conversions:ft_to_m
+  kwargs: {ft: 0}
+  expected: {length: 0.0}
+  tolerance: {abs: 0.0}
+  units: {ft: ft, length: m}
+  source:
+    type: standard
+    ref: "[NIST-B8] foot to metre, 3.048 E-01 (exact)"
+    confirmed_by: "[HB44-C] 1 foot = 0.3048 metre exactly"
+  hand_calculation: "0 x 0.3048 = 0 m."
+
+- id: conv-depth-to-pressure-1000m
+  function: assetutilities.constants.conversions:depth_to_pressure_kpa
+  call: assetutilities.constants.conversions:depth_to_pressure_kpa
+  kwargs: {depth_m: 1000.0}
+  expected: {p: 10055.25}
+  tolerance: {rel: 1.0e-12}
+  units: {depth_m: m, p: kPa}
+  source:
+    type: hand_calculation
+    ref: "Hydrostatic gauge pressure p = rho g h with the documented rho = 1025 kg/m3 and g = 9.81 m/s2"
+    confirmed_by: "Function docstring states those constants and the gauge (zero at surface) convention"
+  hand_calculation: "1025 x 9.81 x 1000 = 10,055,250 Pa = 10055.25 kPa."
+
+- id: conv-depth-to-pressure-numpy-int64-zero
+  function: assetutilities.constants.conversions:depth_to_pressure_kpa
+  call: assetutilities.constants.conversions:depth_to_pressure_kpa
+  kwargs: {depth_m: {np: int64, value: 0}}
+  expected: {p: 0.0}
+  tolerance: {abs: 0.0}
+  units: {depth_m: m, p: kPa}
+  source:
+    type: hand_calculation
+    ref: "Hydrostatic gauge pressure p = rho g h is zero at the surface"
+    confirmed_by: "Function docstring: gauge pressure, zero at surface"
+  hand_calculation: "1025 x 9.81 x 0 = 0 kPa."
+
+# ===========================================================================
+# units.domains.metocean
+# ===========================================================================
+- id: meto-speed-knot-to-mps
+  function: assetutilities.units.domains.metocean:convert_speed
+  call: assetutilities.units.domains.metocean:convert_speed
+  kwargs: {value: 1.0, from_unit_str: knots, to_unit_str: m/s}
+  expected: {v: 0.5144444444444445}
+  tolerance: {rel: 1.0e-12}
+  units: {value: kn, from_unit_str: "-", to_unit_str: "-", v: m/s}
+  source:
+    type: standard
+    ref: "[NIST-B8] knot (nautical mile per hour) to m/s, 5.144 444 E-01"
+    confirmed_by: "[HB44-C] 1 nautical mile = 1 852 metres exactly"
+  hand_calculation: "1852 m / 3600 s = 0.5144444444444445 m/s."
+
+- id: meto-speed-mph-to-mps
+  function: assetutilities.units.domains.metocean:convert_speed
+  call: assetutilities.units.domains.metocean:convert_speed
+  kwargs: {value: 1.0, from_unit_str: mph, to_unit_str: m/s}
+  expected: {v: 0.44704}
+  tolerance: {rel: 1.0e-12}
+  units: {value: mph, from_unit_str: "-", to_unit_str: "-", v: m/s}
+  source:
+    type: standard
+    ref: "[NIST-B8] mile per hour to m/s, 4.4704 E-01 (exact)"
+    confirmed_by: "[HB44-C] 1 mile = 1 609.344 m"
+  hand_calculation: "1609.344 m / 3600 s = 0.44704 m/s."
+
+- id: meto-speed-numpy-int64-knots
+  function: assetutilities.units.domains.metocean:convert_speed
+  call: assetutilities.units.domains.metocean:convert_speed
+  kwargs: {value: {np: int64, value: 10}, from_unit_str: knots, to_unit_str: m/s}
+  expected: {v: 5.144444444444445}
+  tolerance: {rel: 1.0e-12}
+  units: {value: kn, from_unit_str: "-", to_unit_str: "-", v: m/s}
+  source:
+    type: standard
+    ref: "[NIST-B8] knot to m/s, 5.144 444 E-01"
+    confirmed_by: "[HB44-C] 1 nautical mile = 1 852 metres exactly"
+  hand_calculation: "10 x 1852 / 3600 = 5.144444444444445 m/s."
+
+- id: meto-length-nautical-mile
+  function: assetutilities.units.domains.metocean:convert_length
+  call: assetutilities.units.domains.metocean:convert_length
+  kwargs: {value: 1.0, from_unit_str: nm, to_unit_str: m}
+  expected: {length: 1852.0}
+  tolerance: {rel: 1.0e-12}
+  units: {value: nmi, from_unit_str: "-", to_unit_str: "-", length: m}
+  source:
+    type: standard
+    ref: "[HB44-C] 1 nautical mile = 1 852 metres exactly"
+    confirmed_by: "[NIST-B8] mile, nautical to metre, 1.852 E+03 (exact)"
+  hand_calculation: "In this mapping nm is the nautical mile: 1852 m."
+
+- id: meto-temperature-freezing-f-to-c
+  function: assetutilities.units.domains.metocean:convert_temperature
+  call: assetutilities.units.domains.metocean:convert_temperature
+  kwargs: {value: 32.0, from_unit_str: fahrenheit, to_unit_str: celsius}
+  expected: {t: 0.0}
+  tolerance: {abs: 1.0e-9}
+  units: {value: degF, from_unit_str: "-", to_unit_str: "-", t: degC}
+  source:
+    type: standard
+    ref: "[NIST-B8] t/degC = (t/degF - 32)/1.8"
+    confirmed_by: "[HB44-C] temperature table: degC = (degF - 32)/1.8"
+  hand_calculation: "(32 - 32) / 1.8 = 0 degC. Tolerance abs 1e-9 degC for the offset arithmetic in pint."
+
+- id: meto-pressure-atm-to-hpa
+  function: assetutilities.units.domains.metocean:convert_pressure
+  call: assetutilities.units.domains.metocean:convert_pressure
+  kwargs: {value: 1.0, from_unit_str: atm, to_unit_str: hPa}
+  expected: {p: 1013.25}
+  tolerance: {rel: 1.0e-12}
+  units: {value: atm, from_unit_str: "-", to_unit_str: "-", p: hPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] atmosphere, standard to pascal, 1.013 25 E+05 (exact)"
+    confirmed_by: "SI prefix h = 1e2 (closed form)"
+  hand_calculation: "101325 Pa / 100 = 1013.25 hPa."
+
+- id: meto-pressure-inhg-to-pa
+  function: assetutilities.units.domains.metocean:convert_pressure
+  call: assetutilities.units.domains.metocean:convert_pressure
+  kwargs: {value: 1.0, from_unit_str: inHg, to_unit_str: Pa}
+  expected: {p: 3386.389}
+  tolerance: {abs: 0.0005}
+  units: {value: inHg, from_unit_str: "-", to_unit_str: "-", p: Pa}
+  source:
+    type: standard
+    ref: "[NIST-B8] inch of mercury, conventional to pascal, 3.386 389 E+03"
+    assumed: true
+    reason: "One source found; the 7-figure value is the only check (tolerance is half a unit in its last figure, 0.0005 Pa)"
+  hand_calculation: >-
+    3.386 389 E+03 Pa as printed; any value within 0.0005 Pa rounds to it. A
+    conventional mercury density of 13.5951 g/cm3 gives 13595.1 x 0.0254 x
+    9.80665 = 3386.38864 Pa, 0.00036 Pa from the printed value, inside the tolerance.
+
+- id: meto-speed-negative-refused
+  function: assetutilities.units.domains.metocean:convert_speed
+  call: assetutilities.units.domains.metocean:convert_speed
+  kwargs: {value: -1.0, from_unit_str: knots, to_unit_str: m/s}
+  raises: ValueError
+  units: {value: kn, from_unit_str: "-", to_unit_str: "-"}
+  source:
+    type: hand_calculation
+    ref: "convert_speed docstring: the finite, non-negative speed"
+    confirmed_by: "A speed (magnitude of velocity) is non-negative"
+  hand_calculation: "-1 knot is not a speed: ValueError."
+
+- id: meto-speed-nan-refused
+  function: assetutilities.units.domains.metocean:convert_speed
+  call: assetutilities.units.domains.metocean:convert_speed
+  kwargs: {value: .nan, from_unit_str: knots, to_unit_str: m/s}
+  raises: ValueError
+  units: {value: kn, from_unit_str: "-", to_unit_str: "-"}
+  source:
+    type: hand_calculation
+    ref: "convert_speed docstring: the finite, non-negative speed"
+    confirmed_by: "IEEE 754: NaN is not a number"
+  hand_calculation: "NaN is not a finite speed: ValueError."
+
+- id: meto-speed-none-passes-through
+  function: assetutilities.units.domains.metocean:convert_speed
+  call: assetutilities.units.domains.metocean:convert_speed
+  kwargs: {value: null, from_unit_str: knots, to_unit_str: m/s}
+  expected: {v: null}
+  units: {value: kn, from_unit_str: "-", to_unit_str: "-", v: m/s}
+  source:
+    type: hand_calculation
+    ref: "convert_speed docstring: returns None if value is None (a missing reading stays missing)"
+    confirmed_by: "Matches the worldenergydata UnitConverter API that the module mirrors (module header)"
+  hand_calculation: "None in, None out."
+
+- id: meto-temperature-below-absolute-zero-refused
+  function: assetutilities.units.domains.metocean:convert_temperature
+  call: assetutilities.units.domains.metocean:convert_temperature
+  kwargs: {value: -300.0, from_unit_str: celsius, to_unit_str: kelvin}
+  raises: ValueError
+  units: {value: degC, from_unit_str: "-", to_unit_str: "-"}
+  source:
+    type: standard
+    ref: "[HB44-C] K = degC + 273.15, so -300 degC is -26.85 K"
+    confirmed_by: "convert_temperature docstring: a finite temperature at or above absolute zero"
+  hand_calculation: "-300 + 273.15 = -26.85 K < 0: ValueError."
+
+# ===========================================================================
+# units.domains.energy
+# ===========================================================================
+- id: energy-barrel-to-m3
+  function: assetutilities.units.domains.energy:convert_energy_units
+  call: assetutilities.units.domains.energy:convert_energy_units
+  kwargs: {value: 1.0, from_unit_str: BBL, to_unit_str: M3}
+  expected: {q: 0.158987294928}
+  tolerance: {rel: 1.0e-12}
+  units: {value: bbl, from_unit_str: "-", to_unit_str: "-", q: m3}
+  source:
+    type: standard
+    ref: "[NIST-B8] barrel [for petroleum, 42 gallons (U.S.)] to m3, 1.589 873 E-01"
+    confirmed_by: "[HB44-C] 1 gallon = 231 cubic inches exactly; 42 gallons to the petroleum barrel"
+  hand_calculation: "42 x 231 in3 x (0.0254 m)^3 = 9702 x 1.6387064e-5 = 0.158987294928 m3."
+
+- id: energy-boe-to-mmbtu
+  function: assetutilities.units.domains.energy:convert_energy_units
+  call: assetutilities.units.domains.energy:convert_energy_units
+  kwargs: {value: 1.0, from_unit_str: BOE, to_unit_str: MMBTU}
+  expected: {q: 5.8}
+  tolerance: {rel: 1.0e-12}
+  units: {value: BOE, from_unit_str: "-", to_unit_str: "-", q: MMBtu}
+  source:
+    type: published_table
+    ref: "[APS-E] nominal 5.80 million Btu per barrel of oil equivalent"
+    confirmed_by: "26 U.S.C. 45K(d)(5), Btu content of 5.8 million (cited in the module)"
+  hand_calculation: "1 BOE = 5.8e6 Btu = 5.8 MMBtu (nominal; EIA's current crude estimate is lower)."
+
+- id: energy-therm-to-mmbtu
+  function: assetutilities.units.domains.energy:convert_energy_units
+  call: assetutilities.units.domains.energy:convert_energy_units
+  kwargs: {value: 10.0, from_unit_str: THERM, to_unit_str: MMBTU}
+  expected: {q: 1.0}
+  tolerance: {rel: 1.0e-12}
+  units: {value: thm, from_unit_str: "-", to_unit_str: "-", q: MMBtu}
+  source:
+    type: published_table
+    ref: "[EIA-U] 1 therm = 100,000 Btu"
+    assumed: true
+    reason: >-
+      One source for the 100,000 Btu convention. NIST SP 811 B.8 does not confirm it
+      exactly: its EC therm is 1.055 06 E+08 J, while 1e5 x Btu_IT 1.055 056 E+03 J
+      = 1.055 056 E+08 J, 400 J less.
+  hand_calculation: "10 x 1e5 Btu = 1e6 Btu = 1 MMBtu."
+
+- id: energy-kwh-to-btu
+  function: assetutilities.units.domains.energy:convert_energy_units
+  call: assetutilities.units.domains.energy:convert_energy_units
+  kwargs: {value: 1.0, from_unit_str: KWH, to_unit_str: BTU}
+  expected: {q: 3412.141633127942}
+  tolerance: {rel: 2.0e-7}
+  units: {value: kWh, from_unit_str: "-", to_unit_str: "-", q: Btu}
+  source:
+    type: standard
+    ref: "[NIST-B8] British thermal unit_IT to J, 1.055 056 E+03; kWh to J, 3.6 E+06"
+    confirmed_by: "[ESTAT]/[APS-E] 1 toe = 1e7 kcal_IT = 41.868 GJ, i.e. 1 cal_IT = 4.1868 J, from which Btu_IT = 4.1868 x 453.59237 x 5/9 = 1055.05585262 J"
+  hand_calculation: >-
+    3.6e6 / 1055.05585262 = 3412.141633 Btu. The tolerance (2e-7) covers the
+    7-figure NIST value 1055.056 J, which is 1.4e-7 above the exact IT value.
+
+- id: energy-long-ton-to-kg
+  function: assetutilities.units.domains.energy:convert_energy_units
+  call: assetutilities.units.domains.energy:convert_energy_units
+  kwargs: {value: 1.0, from_unit_str: LONG_TON, to_unit_str: KG}
+  expected: {q: 1016.0469088}
+  tolerance: {rel: 1.0e-12}
+  units: {value: long ton, from_unit_str: "-", to_unit_str: "-", q: kg}
+  source:
+    type: standard
+    ref: "[HB44-C] 1 long ton = 2 240 pounds = 1 016.046 908 8 kg"
+    confirmed_by: "[NIST-B8] ton, long (2240 lb) to kilogram, 1.016 047 E+03"
+  hand_calculation: "2240 x 0.45359237 = 1016.0469088 kg."
+
+- id: energy-toe-to-gj
+  function: assetutilities.units.domains.energy:convert_energy_units
+  call: assetutilities.units.domains.energy:convert_energy_units
+  kwargs: {value: 1.0, from_unit_str: TOE, to_unit_str: GJ}
+  expected: {q: 41.868}
+  tolerance: {rel: 1.0e-4}
+  units: {value: toe, from_unit_str: "-", to_unit_str: "-", q: GJ}
+  source:
+    type: published_table
+    ref: "[ESTAT] 1 toe = 41.868 GJ"
+    confirmed_by: "[APS-E] IEA toe = 1e7 kcal_IT = 41.868 GJ"
+  hand_calculation: >-
+    41.868 GJ. The module defines 1 TOE as 3.968e7 Btu (rounded, documented in
+    registry.py as 0.008 % low); 3.968e7 x 1055.056 J = 41.8646 GJ, within the
+    1e-4 tolerance chosen to admit that documented rounding.
+
+- id: energy-kg-to-lb-numpy-int64
+  function: assetutilities.units.domains.energy:convert_energy_units
+  call: assetutilities.units.domains.energy:convert_energy_units
+  kwargs: {value: {np: int64, value: 2}, from_unit_str: KG, to_unit_str: LB}
+  expected: {q: 4.409245243697551}
+  tolerance: {rel: 1.0e-12}
+  units: {value: kg, from_unit_str: "-", to_unit_str: "-", q: lb}
+  source:
+    type: standard
+    ref: "[HB44-C] 1 avoirdupois pound = 0.453 592 37 kg"
+    confirmed_by: "[NIST-B8] pound (avoirdupois) to kilogram, 4.535 924 E-01"
+  hand_calculation: "2 / 0.45359237 = 4.409245243697551 lb."
+
+- id: energy-nan-refused
+  function: assetutilities.units.domains.energy:convert_energy_units
+  call: assetutilities.units.domains.energy:convert_energy_units
+  kwargs: {value: .nan, from_unit_str: BTU, to_unit_str: GJ}
+  raises: ValueError
+  units: {value: Btu, from_unit_str: "-", to_unit_str: "-"}
+  source:
+    type: hand_calculation
+    ref: "check_magnitude (shared by the conversions) refuses non-finite values with ValueError"
+    confirmed_by: "IEEE 754: NaN is not a number"
+  hand_calculation: "NaN is not an energy: ValueError."
+
+# ===========================================================================
+# units.unit_convert_mcp: the MCP tool (JSON payload in, JSON out)
+# ===========================================================================
+- id: mcp-ksi-to-mpa
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: 1, from_unit: ksi, to_unit: MPa}}
+  outputs: {p: result.value}
+  expected: {p: 6.894757293168361}
+  tolerance: {rel: 1.0e-12}
+  units: {payload: "value in from_unit", p: MPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] kip per square inch (ksi) to pascal, 6.894 757 E+06"
+    confirmed_by: "[HB44-C] exact lb and inch with standard gravity (closed form)"
+  hand_calculation: "1000 x 6894.757293168361 Pa = 6.894757293168361 MPa."
+
+- id: mcp-boiling-degf-to-degc
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: 212, from_unit: degF, to_unit: degC}}
+  outputs: {t: result.value}
+  expected: {t: 100.0}
+  tolerance: {abs: 1.0e-9}
+  units: {payload: "value in from_unit", t: degC}
+  source:
+    type: standard
+    ref: "[NIST-B8] t/degC = (t/degF - 32)/1.8"
+    confirmed_by: "[HB44-C] temperature table: degC = (degF - 32)/1.8"
+  hand_calculation: "(212 - 32) / 1.8 = 100 degC."
+
+- id: mcp-oil-barrel-to-m3
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: 1, from_unit: bbl, to_unit: "m**3"}}
+  outputs: {q: result.value}
+  expected: {q: 0.158987294928}
+  tolerance: {rel: 1.0e-12}
+  units: {payload: "value in from_unit", q: m3}
+  source:
+    type: standard
+    ref: "[NIST-B8] barrel [for petroleum, 42 gallons (U.S.)] to m3, 1.589 873 E-01"
+    confirmed_by: "[HB44-C] 231 in3 per gallon, 42 gallons per petroleum barrel"
+  hand_calculation: "bbl is the 42 gallon oil barrel: 9702 x 0.0254^3 = 0.158987294928 m3."
+
+- id: mcp-foot-pound-force-to-joule
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: 1, from_unit: "ft*lbf", to_unit: J}}
+  outputs: {e: result.value}
+  expected: {e: 1.3558179483314003}
+  tolerance: {rel: 1.0e-12}
+  units: {payload: "value in from_unit", e: J}
+  source:
+    type: standard
+    ref: "[NIST-B8] foot pound-force to joule, 1.355 818 E+00"
+    confirmed_by: "[HB44-C] exact foot and pound with standard gravity (closed form)"
+  hand_calculation: "0.3048 x 4.4482216152605 = 1.3558179483314003 J."
+
+- id: mcp-kip-per-square-foot-to-kpa
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: 1, from_unit: "kip/ft**2", to_unit: kPa}}
+  outputs: {p: result.value}
+  expected: {p: 47.880258980335846}
+  tolerance: {rel: 1.0e-12}
+  units: {payload: "value in from_unit", p: kPa}
+  source:
+    type: hand_calculation
+    ref: "[NIST-B8] kip to newton 4.448 222 E+03 and foot to metre 3.048 E-01"
+    confirmed_by: "[HB44-C] exact foot and pound with standard gravity"
+  hand_calculation: "4448.2216152605 N / 0.09290304 m2 = 47880.258980 Pa = 47.880258980335846 kPa."
+
+- id: mcp-zero-psi
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: 0, from_unit: psi, to_unit: MPa}}
+  outputs: {p: result.value}
+  expected: {p: 0.0}
+  tolerance: {abs: 0.0}
+  units: {payload: "value in from_unit", p: MPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] psi to Pa (a multiplicative factor)"
+    confirmed_by: "[HB44-C] (closed form)"
+  hand_calculation: "0 x 6.894757e-3 = 0 MPa."
+
+- id: mcp-hertz-to-rad-per-s-refused
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: 1, from_unit: Hz, to_unit: rad/s}}
+  raises: ValueError
+  units: {payload: "value in from_unit"}
+  source:
+    type: hand_calculation
+    ref: "1 Hz is one cycle per second = 2 pi rad/s; a plain unit conversion would give 1 and drop 2 pi"
+    confirmed_by: "Module docstring: units with and without an angle are refused as a pair"
+  hand_calculation: "The tool must refuse (ToolInputError is a ValueError) rather than return 1."
+
+- id: mcp-mega-boe-refused
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: 1, from_unit: MBOE, to_unit: BOE}}
+  raises: ValueError
+  units: {payload: "value in from_unit"}
+  source:
+    type: hand_calculation
+    ref: "In oilfield usage M is a thousand (MBOE = 1e3 BOE); in SI it is a million"
+    confirmed_by: "Module docstring: MBTU, MBOE, MSCF and similar are refused"
+  hand_calculation: "Ambiguous by a factor of 1000: ValueError."
+
+- id: mcp-below-absolute-zero-refused
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: -460, from_unit: degF, to_unit: K}}
+  raises: ValueError
+  units: {payload: "value in from_unit"}
+  source:
+    type: standard
+    ref: "[NIST-B8] T/K = (t/degF + 459.67)/1.8"
+    confirmed_by: "[HB44-C] temperature table"
+  hand_calculation: "(-460 + 459.67)/1.8 = -0.183 K < 0: ValueError."
+
+- id: mcp-nan-refused
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: .nan, from_unit: psi, to_unit: MPa}}
+  raises: ValueError
+  units: {payload: "value in from_unit"}
+  source:
+    type: hand_calculation
+    ref: "INPUT_SCHEMA: value is a finite number"
+    confirmed_by: "IEEE 754: NaN is not a number"
+  hand_calculation: "NaN: ValueError (ToolInputError)."
+
+- id: mcp-numpy-int64-value
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: {np: int64, value: 5}, from_unit: psi, to_unit: MPa}}
+  outputs: {p: result.value}
+  expected: {p: 0.03447378646584181}
+  tolerance: {rel: 1.0e-12}
+  units: {payload: "value in from_unit", p: MPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] psi to Pa, 6.894 757 E+03"
+    confirmed_by: "[HB44-C] exact lb and inch with standard gravity (closed form)"
+  hand_calculation: >-
+    numpy.int64(5) is the finite number 5 (numbers.Integral): 5 x 6.894757293168361e-3
+    = 0.034473786465841806 MPa. The other conversions accept NumPy scalars.
+
+- id: mcp-numpy-float32-value
+  function: assetutilities.units.unit_convert_mcp:mcp_tool
+  call: assetutilities.units.unit_convert_mcp:mcp_tool
+  kwargs: {payload: {value: {np: float32, value: 5.0}, from_unit: psi, to_unit: MPa}}
+  outputs: {p: result.value}
+  expected: {p: 0.03447378646584181}
+  tolerance: {rel: 1.0e-12}
+  units: {payload: "value in from_unit", p: MPa}
+  source:
+    type: standard
+    ref: "[NIST-B8] psi to Pa, 6.894 757 E+03"
+    confirmed_by: "[HB44-C] exact lb and inch with standard gravity (closed form)"
+  hand_calculation: "numpy.float32(5.0) is exactly 5: 5 x 6.894757293168361e-3 = 0.034473786465841806 MPa."
+
+# ===========================================================================
+# calculations.sn_curve: N = a / S^m, DNV-RP-C203 Eq. (2.4.1)
+# D curve, S in MPa:
+#   air (Table 2-1):          m1 = 3, log a1 = 12.164 (N <= 1e7), m2 = 5, log a2 = 15.606
+#   seawater CP (Table 2-2):  m1 = 3, log a1 = 11.764 (N <= 1e6), m2 = 5, log a2 = 15.606
+#   fatigue limit at 1e7 cycles 52.63 MPa in both tables; [C203-11] and [C203-12] agree.
+# ===========================================================================
+- id: sn-d-air-200mpa
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 200.0, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [air]}}
+  expected: {N: 182351.78253441842}
+  tolerance: {rel: 1.0e-9}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: standard
+    ref: "[C203-11] Table 2-1 row D, Eq. (2.4.1)"
+    confirmed_by: "[C203-12] Table 2-1 row D (same constants)"
+  hand_calculation: "N = 10^12.164 / 200^3 = 1.45881e12 / 8e6 = 182351.78 cycles (< 1e7: first segment)."
+
+- id: sn-d-air-100mpa
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 100.0, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [air]}}
+  expected: {N: 1458814.2602753474}
+  tolerance: {rel: 1.0e-9}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: standard
+    ref: "[C203-11] Table 2-1 row D, Eq. (2.4.1)"
+    confirmed_by: "[C203-12] Table 2-1 row D (same constants)"
+  hand_calculation: "N = 10^12.164 / 100^3 = 1458814.26 cycles."
+
+- id: sn-d-air-fatigue-limit
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 52.63, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [air]}}
+  expected: {N: 1.0e+7}
+  tolerance: {rel: 1.0e-3}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: standard
+    ref: "[C203-11] Table 2-1 row D: fatigue limit 52.63 MPa at 1e7 cycles"
+    confirmed_by: "[C203-12] Table 2-1 row D (same value)"
+  hand_calculation: >-
+    At the tabulated fatigue limit N = 1e7. 52.63 is rounded to 4 figures (+-0.005 MPa
+    moves N by 3 x 0.005 / 52.63 = 2.9e-4) and log a to 3 decimals; tolerance rel 1e-3.
+
+- id: sn-d-air-40mpa-second-slope
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 40.0, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [air]}}
+  expected: {N: 39418495.40699266}
+  tolerance: {rel: 1.0e-9}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: standard
+    ref: "[C203-11] Table 2-1 row D (N > 1e7: m2 = 5, log a2 = 15.606)"
+    confirmed_by: "[C203-12] Table 2-1 row D (same constants)"
+  hand_calculation: "Below 52.63 MPa: N = 10^15.606 / 40^5 = 4.03645e15 / 1.024e8 = 3.94185e7 cycles."
+
+- id: sn-d-seawater-cp-100mpa
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 100.0, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [seawater_cp]}}
+  expected: {N: 580764.4175213112}
+  tolerance: {rel: 1.0e-9}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: standard
+    ref: "[C203-11] Table 2-2 row D, Eq. (2.4.1)"
+    confirmed_by: "[C203-12] Table 2-2 row D (same constants)"
+  hand_calculation: "N = 10^11.764 / 100^3 = 580764.42 cycles (< 1e6: first segment)."
+
+- id: sn-d-seawater-cp-60mpa-second-slope
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 60.0, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [seawater_cp]}}
+  expected: {N: 5190912.975406441}
+  tolerance: {rel: 1.0e-9}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: standard
+    ref: "[C203-11] Table 2-2 row D (N > 1e6: m2 = 5, log a2 = 15.606)"
+    confirmed_by: "[C203-12] Table 2-2 row D (same constants)"
+  hand_calculation: >-
+    First segment gives 10^11.764 / 60^3 = 2.689e6 > 1e6, so the second applies:
+    N = 10^15.606 / 60^5 = 4.03645e15 / 7.776e8 = 5.19091e6 cycles.
+
+- id: sn-one-slope-caller-curve
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 100.0, curve: {new: "assetutilities.calculations.sn_curve:SNCurve", args: [1.0e+12, 3.0]}}
+  expected: {N: 1.0e+6}
+  tolerance: {rel: 1.0e-12}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: hand_calculation
+    ref: "Basquin form N = a / S^m, [C203-11] Eq. (2.4.1)"
+    confirmed_by: "[C203-12] Eq. (2.4.1)"
+  hand_calculation: "1e12 / 100^3 = 1e6 cycles."
+
+- id: sn-one-slope-numpy-int64-inputs
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs:
+    stress_range: {np: int64, value: 10}
+    curve: {new: "assetutilities.calculations.sn_curve:SNCurve", args: [{np: int64, value: 1000000000000}, {np: int64, value: 3}]}
+  expected: {N: 1.0e+9}
+  tolerance: {rel: 1.0e-12}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: hand_calculation
+    ref: "N = a / S^m, [C203-11] Eq. (2.4.1)"
+    confirmed_by: "[C203-12] Eq. (2.4.1)"
+  hand_calculation: "1e12 / 10^3 = 1e9 cycles; NumPy integer constants are real numbers (#375)."
+
+- id: sn-d-air-numpy-int64-stress
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: {np: int64, value: 100}, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [air]}}
+  expected: {N: 1458814.2602753474}
+  tolerance: {rel: 1.0e-9}
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: standard
+    ref: "[C203-11] Table 2-1 row D"
+    confirmed_by: "[C203-12] Table 2-1 row D"
+  hand_calculation: "As sn-d-air-100mpa: 10^12.164 / 1e6 = 1458814.26 cycles."
+
+- id: sn-zero-stress-refused
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 0.0, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [air]}}
+  raises: ValueError
+  units: {stress_range: MPa, curve: "-"}
+  source:
+    type: hand_calculation
+    ref: "N = a / S^m is undefined at S = 0 (division by zero)"
+    confirmed_by: "Function docstring: stress range positive; ValueError otherwise"
+  hand_calculation: "S = 0: ValueError."
+
+- id: sn-nan-stress-refused
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: .nan, curve: {new: "assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve", args: [air]}}
+  raises: ValueError
+  units: {stress_range: MPa, curve: "-"}
+  source:
+    type: hand_calculation
+    ref: "Function docstring: ValueError for a value that is not a number"
+    confirmed_by: "IEEE 754: NaN is not a number"
+  hand_calculation: "NaN: ValueError."
+
+- id: sn-partial-two-slope-refused
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 100.0, curve: {new: "assetutilities.calculations.sn_curve:SNCurve", args: [1.0e+12, 3.0, 1.0e+15]}}
+  raises: ValueError
+  units: {stress_range: MPa, curve: "-"}
+  source:
+    type: hand_calculation
+    ref: "A two-slope curve needs a2, m2 and the knee together ([C203-11] Table 2-1 columns)"
+    confirmed_by: "Function docstring: ValueError when a two-slope curve lacks one of a2, m2, knee_cycles"
+  hand_calculation: "a2 given without m2 and knee: ValueError."
+
+- id: sn-unknown-environment-refused
+  function: assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve
+  call: assetutilities.calculations.sn_curve:dnv_rp_c203_2011_d_curve
+  kwargs: {environment: Air}
+  raises: ValueError
+  units: {environment: "-"}
+  source:
+    type: hand_calculation
+    ref: "Only Table 2-1 (air) and Table 2-2 (seawater_cp) are held; names are case-sensitive"
+    confirmed_by: "Function docstring: ValueError if environment is not one of the two rows"
+  hand_calculation: "'Air' is not 'air': ValueError."
+
+- id: sn-tiny-stress-underflow
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 1.0e-120, curve: {new: "assetutilities.calculations.sn_curve:SNCurve", args: [1.0e+12, 3.0]}}
+  expected: {N: .inf}
+  or_raises: ValueError
+  or_raises_match: "(?<![\\w.])stress_range(\\s*=\\s*|\\s+)?([-+]?[0-9.]+(e[-+]?[0-9]+)?)?\\s*:?\\s*(is\\s+)?((the\\s+)?(computed\\s+)?life\\s+)?(overflows?|underflows?|out of range|too small)"
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: hand_calculation
+    ref: "N = a / S^m = 1e12 / 1e-360 = 1e372, beyond the largest double (1.8e308): IEEE 754 overflow gives inf"
+    confirmed_by: "Function docstring: a positive finite stress is valid input; the only documented error is ValueError"
+  hand_calculation: >-
+    S^3 = 1e-360 underflows to 0.0 in double precision, so the life must come out as
+    inf, not as ZeroDivisionError. A ValueError passes only if its message names
+    the stress_range argument itself (not max_stress_range or curve.stress_range)
+    and puts the reason on that field or its computed life: overflow, underflow,
+    out of range or too small, with at most the value, '=', ':' or 'is' between
+    (issue #401 acceptance). "stress_range is valid, m1 out of range" fails. None
+    of the other refusal conditions applies to these inputs.
+
+# ===========================================================================
+# math_helpers: interpolation
+# ===========================================================================
+- id: interp-linear-midpoint
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: 1.5, x0: 1.0, y0: 10.0, x1: 2.0, y1: 20.0}
+  expected: {y: 15.0}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Linear interpolation y = y0 + (x - x0)(y1 - y0)/(x1 - x0)"
+    confirmed_by: "Closed form, any numerical analysis text"
+  hand_calculation: "10 + 0.5 x 10 = 15."
+
+- id: interp-linear-reversed-endpoints
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: 1.25, x0: 2.0, y0: 20.0, x1: 1.0, y1: 10.0}
+  expected: {y: 12.5}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Linear interpolation is symmetric in the two points"
+    confirmed_by: "Function docstring: distinct points in either order"
+  hand_calculation: "20 + (1.25 - 2)(10 - 20)/(1 - 2) = 20 - 7.5 = 12.5."
+
+- id: interp-linear-outside-refused
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: 3.0, x0: 1.0, y0: 10.0, x1: 2.0, y1: 20.0}
+  raises: ValueError
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-"}
+  source:
+    type: hand_calculation
+    ref: "x = 3 lies outside [1, 2]"
+    confirmed_by: "Function docstring: outside the closed interval raise ValueError"
+  hand_calculation: "Extrapolation not requested: ValueError."
+
+- id: interp-linear-extrapolation-requested
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: 3.0, x0: 1.0, y0: 10.0, x1: 2.0, y1: 20.0, allow_extrapolation: true}
+  expected: {y: 30.0}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-", allow_extrapolation: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "The line through (1, 10) and (2, 20) at x = 3"
+    confirmed_by: "Function docstring: warn if the caller requests extrapolation"
+  hand_calculation: "10 + 2 x 10 = 30 (with a warning)."
+
+- id: interp-linear-nan-refused
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: .nan, x0: 1.0, y0: 10.0, x1: 2.0, y1: 20.0}
+  raises: ValueError
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-"}
+  source:
+    type: hand_calculation
+    ref: "NaN is in no interval"
+    confirmed_by: "calculations._checks.require_finite refuses NaN with ValueError"
+  hand_calculation: "NaN: ValueError."
+
+- id: interp-linear-equal-abscissas-refused
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: 1.0, x0: 1.0, y0: 10.0, x1: 1.0, y1: 20.0}
+  raises: ValueError
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-"}
+  source:
+    type: hand_calculation
+    ref: "x1 - x0 = 0: the slope is undefined"
+    confirmed_by: "Function docstring: distinct points"
+  hand_calculation: "ValueError."
+
+- id: interp-linear-numpy-int64
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: {np: int64, value: 1}, x0: {np: int64, value: 0}, y0: {np: int64, value: 0}, x1: {np: int64, value: 2}, y1: {np: int64, value: 3}}
+  expected: {y: 1.5}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Linear interpolation, closed form"
+    confirmed_by: "Closed form"
+  hand_calculation: "0 + (1/2) x 3 = 1.5."
+
+- id: interp-linear-numpy-int8-grid
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: {np: int8, value: 0}, x0: {np: int8, value: -100}, y0: 0.0, x1: {np: int8, value: 100}, y1: 2.0}
+  expected: {y: 1.0}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Linear interpolation, closed form; x = 0 is the midpoint of [-100, 100]"
+    confirmed_by: "Finite-input check in linear_interp (math_helpers.py:41, require_finite on every argument); all values are in range for int8"
+  hand_calculation: "0 + (0 - (-100)) x 2 / 200 = 1.0. In int8, 100 - (-100) wraps to -56."
+
+- id: interp-linear-numpy-uint16-falling-values
+  function: assetutilities.math_helpers:linear_interp
+  call: assetutilities.math_helpers:linear_interp
+  kwargs: {x: 0.5, x0: 0.0, y0: {np: uint16, value: 500}, x1: 1.0, y1: {np: uint16, value: 100}}
+  expected: {y: 300.0}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Linear interpolation, closed form"
+    confirmed_by: "Closed form"
+  hand_calculation: "500 + 0.5 x (100 - 500) = 300. In uint16, 100 - 500 wraps to 65136."
+
+- id: interp-table-midpoint
+  function: assetutilities.math_helpers:table_interp_1d
+  call: assetutilities.math_helpers:table_interp_1d
+  kwargs: {x: 2.5, xs: [1.0, 2.0, 3.0], ys: [10.0, 20.0, 40.0]}
+  expected: {y: 30.0}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", xs: "-", ys: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Piecewise-linear interpolation between (2, 20) and (3, 40)"
+    confirmed_by: "Closed form"
+  hand_calculation: "20 + 0.5 x 20 = 30."
+
+- id: interp-table-node
+  function: assetutilities.math_helpers:table_interp_1d
+  call: assetutilities.math_helpers:table_interp_1d
+  kwargs: {x: 2.0, xs: [1.0, 2.0, 3.0], ys: [10.0, 20.0, 40.0]}
+  expected: {y: 20.0}
+  tolerance: {abs: 0.0}
+  units: {x: "-", xs: "-", ys: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "At a tabulated abscissa the interpolant is the tabulated value"
+    confirmed_by: "Closed form"
+  hand_calculation: "y(2) = 20."
+
+- id: interp-table-outside-refused
+  function: assetutilities.math_helpers:table_interp_1d
+  call: assetutilities.math_helpers:table_interp_1d
+  kwargs: {x: 0.5, xs: [1.0, 2.0, 3.0], ys: [10.0, 20.0, 40.0]}
+  raises: ValueError
+  units: {x: "-", xs: "-", ys: "-"}
+  source:
+    type: hand_calculation
+    ref: "0.5 lies outside [1, 3]"
+    confirmed_by: "Function docstring: refuse out-of-range queries"
+  hand_calculation: "ValueError."
+
+- id: interp-table-nan-gives-nan
+  function: assetutilities.math_helpers:table_interp_1d
+  call: assetutilities.math_helpers:table_interp_1d
+  kwargs: {x: .nan, xs: [1.0, 2.0, 3.0], ys: [10.0, 20.0, 40.0]}
+  expected: {y: .nan}
+  units: {x: "-", xs: "-", ys: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Explicit NaN rule in table_interp_1d (math_helpers.py:76, if math.isnan(x): return math.nan); without it every comparison with NaN is False and the lookup would return a table value"
+    confirmed_by: "Function docstring: NaN gives NaN"
+  hand_calculation: "NaN in, NaN out (not the last table value)."
+
+- id: interp-table-numpy-uint16-values
+  function: assetutilities.math_helpers:table_interp_1d
+  call: assetutilities.math_helpers:table_interp_1d
+  kwargs: {x: 1.5, xs: [0.0, 1.0, 2.0], ys: {array: [900, 500, 100], dtype: uint16}}
+  expected: {y: 300.0}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", xs: "-", ys: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Piecewise-linear interpolation between (1, 500) and (2, 100)"
+    confirmed_by: "Closed form"
+  hand_calculation: "500 + 0.5 x (100 - 500) = 300. In uint16, 100 - 500 wraps to 65136."
+
+- id: interp-log-log-sn-style
+  function: assetutilities.math_helpers:log_linear_interp
+  call: assetutilities.math_helpers:log_linear_interp
+  kwargs: {x: 1.0e+6, x0: 1.0e+5, y0: 200.0, x1: 1.0e+7, y1: 50.0}
+  expected: {y: 100.0}
+  tolerance: {rel: 1.0e-12}
+  units: {x: cycles, x0: cycles, y0: MPa, x1: cycles, y1: MPa, y: MPa}
+  source:
+    type: hand_calculation
+    ref: "Log-log interpolation along a straight S-N line; the endpoints give m = ln(1e7/1e5) / ln(200/50) = ln 100 / ln 4 = 3.321928"
+    confirmed_by: "Closed form: S = 200 x (N / 1e5)^(-1/m) = 200 x 10^(-1/3.321928) = 200 x 0.5 = 100 MPa; equally the geometric midpoint sqrt(200 x 50) = 100 MPa"
+  hand_calculation: "t = 0.5 in log N; S = exp(ln 200 + 0.5 ln(50/200)) = 200 x 0.5 = 100 MPa."
+
+- id: interp-log-log-zero-refused
+  function: assetutilities.math_helpers:log_linear_interp
+  call: assetutilities.math_helpers:log_linear_interp
+  kwargs: {x: 10.0, x0: 0.0, y0: 1.0, x1: 100.0, y1: 100.0}
+  raises: ValueError
+  units: {x: "-", x0: "-", y0: "-", x1: "-", y1: "-"}
+  source:
+    type: hand_calculation
+    ref: "log 0 is undefined"
+    confirmed_by: "Function docstring: positive endpoints"
+  hand_calculation: "x0 = 0: ValueError."
+
+# ===========================================================================
+# math_helpers: integration
+# ===========================================================================
+- id: integ-trapezoid-x-squared
+  function: assetutilities.math_helpers:trapezoidal
+  call: assetutilities.math_helpers:trapezoidal
+  kwargs: {xs: [0.0, 0.5, 1.0], ys: [0.0, 0.25, 1.0]}
+  expected: {area: 0.375}
+  tolerance: {rel: 1.0e-12}
+  units: {xs: "-", ys: "-", area: "-"}
+  source:
+    type: hand_calculation
+    ref: "Composite trapezoid rule on two panels"
+    confirmed_by: "Error -(b-a) h^2 f''/12 = -1 x 0.25 x 2 / 12 = -1/24: 1/3 + 1/24 = 0.375"
+  hand_calculation: "0.25 x (0 + 0.25) + 0.25 x (0.25 + 1) = 0.0625 + 0.3125 = 0.375."
+
+- id: integ-trapezoid-decreasing-grid
+  function: assetutilities.math_helpers:trapezoidal
+  call: assetutilities.math_helpers:trapezoidal
+  kwargs: {xs: [2.0, 1.0, 0.0], ys: [2.0, 1.0, 0.0]}
+  expected: {area: -2.0}
+  tolerance: {rel: 1.0e-12}
+  units: {xs: "-", ys: "-", area: "-"}
+  source:
+    type: hand_calculation
+    ref: "Integral from 2 to 0 of x dx = -2"
+    confirmed_by: "Function docstring: signed integral on a decreasing grid"
+  hand_calculation: "-(integral 0 to 2 of x) = -2."
+
+- id: integ-trapezoid-nan-refused
+  function: assetutilities.math_helpers:trapezoidal
+  call: assetutilities.math_helpers:trapezoidal
+  kwargs: {xs: [0.0, 1.0], ys: [0.0, .nan]}
+  raises: ValueError
+  units: {xs: "-", ys: "-"}
+  source:
+    type: hand_calculation
+    ref: "A NaN sample has no area"
+    confirmed_by: "calculations._checks.require_finite refuses NaN"
+  hand_calculation: "ValueError."
+
+- id: integ-trapezoid-numpy-uint16-decreasing-grid
+  function: assetutilities.math_helpers:trapezoidal
+  call: assetutilities.math_helpers:trapezoidal
+  kwargs: {xs: {array: [300, 200, 100], dtype: uint16}, ys: [1.0, 1.0, 1.0]}
+  expected: {area: -200.0}
+  tolerance: {rel: 1.0e-12}
+  units: {xs: "-", ys: "-", area: "-"}
+  source:
+    type: hand_calculation
+    ref: "Integral from 300 to 100 of 1 dx = -200"
+    confirmed_by: "Function docstring: signed integral on a decreasing grid"
+  hand_calculation: "dx = -100 twice: -200. In uint16, 200 - 300 wraps to 65436."
+
+- id: integ-simpson-cubic-exact
+  function: assetutilities.math_helpers:simpsons
+  call: assetutilities.math_helpers:simpsons
+  kwargs: {xs: [0.0, 1.0, 2.0], ys: [0.0, 1.0, 8.0]}
+  expected: {area: 4.0}
+  tolerance: {rel: 1.0e-12}
+  units: {xs: "-", ys: "-", area: "-"}
+  source:
+    type: hand_calculation
+    ref: "Simpson's 1/3 rule is exact for cubics"
+    confirmed_by: "Integral of x^3 from 0 to 2 = 16/4 = 4"
+  hand_calculation: "(1/3)(0 + 4 x 1 + 8) = 4."
+
+- id: integ-simpson-sine-half-period
+  function: assetutilities.math_helpers:simpsons
+  call: assetutilities.math_helpers:simpsons
+  kwargs: {xs: {linspace: [0.0, 3.141592653589793, 101]}, ys: {sin_linspace: [0.0, 3.141592653589793, 101]}}
+  expected: {area: 2.0}
+  tolerance: {abs: 2.0e-8}
+  units: {xs: rad, ys: "-", area: "-"}
+  source:
+    type: hand_calculation
+    ref: "Integral of sin x from 0 to pi = 2"
+    confirmed_by: "Simpson error bound (b-a) h^4 max|f''''| / 180 = pi x (pi/100)^4 / 180 = 1.7e-8"
+  hand_calculation: "100 intervals of h = pi/100; the error is below 1.7e-8, so abs tolerance 2e-8."
+
+- id: integ-simpson-even-points-refused
+  function: assetutilities.math_helpers:simpsons
+  call: assetutilities.math_helpers:simpsons
+  kwargs: {xs: [0.0, 1.0, 2.0, 3.0], ys: [0.0, 1.0, 8.0, 27.0]}
+  raises: ValueError
+  units: {xs: "-", ys: "-"}
+  source:
+    type: hand_calculation
+    ref: "Simpson's 1/3 rule needs an even number of intervals"
+    confirmed_by: "Point-count check in simpsons (math_helpers.py:142, n < 3 or n even raises ValueError)"
+  hand_calculation: "3 intervals: ValueError."
+
+- id: integ-simpson-numpy-int8-grid
+  function: assetutilities.math_helpers:simpsons
+  call: assetutilities.math_helpers:simpsons
+  kwargs: {xs: {array: [-100, 0, 100], dtype: int8}, ys: [1.0, 1.0, 1.0]}
+  expected: {area: 200.0}
+  tolerance: {rel: 1.0e-12}
+  units: {xs: "-", ys: "-", area: "-"}
+  source:
+    type: hand_calculation
+    ref: "Integral of 1 from -100 to 100 = 200; the grid is evenly spaced (h = 100)"
+    confirmed_by: "Simpson: (100/3)(1 + 4 + 1) = 200"
+  hand_calculation: "200. In int8, (100 - (-100)) wraps to -56, so h is wrong and the spacing check fails."
+
+# ===========================================================================
+# math_helpers: pipe section properties
+# 273.1 mm OD x 12.7 mm wall: ID = 247.7 mm
+# ===========================================================================
+- id: pipe-area-273x12p7
+  function: assetutilities.math_helpers:pipe_cross_section_area
+  call: assetutilities.math_helpers:pipe_cross_section_area
+  kwargs: {od_m: 0.2731, wt_m: 0.0127}
+  expected: {A: 0.010389498232833734}
+  tolerance: {rel: 1.0e-12}
+  units: {od_m: m, wt_m: m, A: m2}
+  source:
+    type: hand_calculation
+    ref: "Annulus area A = pi/4 (D^2 - d^2)"
+    confirmed_by: "Equivalent form A = pi t (D - t) = pi x 0.0127 x 0.2604 = 0.0103895 m2"
+  hand_calculation: "pi/4 x (0.2731^2 - 0.2477^2) = pi/4 x 0.01322832 = 0.0103894982 m2."
+
+- id: pipe-inertia-273x12p7
+  function: assetutilities.math_helpers:pipe_moment_of_inertia
+  call: assetutilities.math_helpers:pipe_moment_of_inertia
+  kwargs: {od_m: 0.2731, wt_m: 0.0127}
+  expected: {I: 8.82710600827101e-05}
+  tolerance: {rel: 1.0e-12}
+  units: {od_m: m, wt_m: m, I: m4}
+  source:
+    type: hand_calculation
+    ref: "Second moment of an annulus I = pi/64 (D^4 - d^4)"
+    confirmed_by: "Equivalent form I = A (D^2 + d^2) / 16 = 0.0103895 x 0.13594 / 16 = 8.8271e-5 m4"
+  hand_calculation: "pi/64 x (0.2731^4 - 0.2477^4) = pi/64 x 1.798243e-3 = 8.82710601e-5 m4."
+
+- id: pipe-section-modulus-273x12p7
+  function: assetutilities.math_helpers:pipe_section_modulus
+  call: assetutilities.math_helpers:pipe_section_modulus
+  kwargs: {od_m: 0.2731, wt_m: 0.0127}
+  expected: {Z: 0.0006464376424951307}
+  tolerance: {rel: 1.0e-12}
+  units: {od_m: m, wt_m: m, Z: m3}
+  source:
+    type: hand_calculation
+    ref: "Elastic section modulus Z = I / (D/2)"
+    confirmed_by: "Function docstring"
+  hand_calculation: "8.82710601e-5 / 0.13655 = 6.46437642e-4 m3."
+
+- id: pipe-wall-half-od-refused
+  function: assetutilities.math_helpers:pipe_cross_section_area
+  call: assetutilities.math_helpers:pipe_cross_section_area
+  kwargs: {od_m: 0.2, wt_m: 0.1}
+  raises: ValueError
+  units: {od_m: m, wt_m: m}
+  source:
+    type: hand_calculation
+    ref: "wt = D/2 is a solid bar (no bore); the pipe formulas need wt < D/2"
+    confirmed_by: "Wall check in _validate_pipe_dims (math_helpers.py:166, wt_m >= od_m / 2 raises ValueError)"
+  hand_calculation: "ValueError."
+
+- id: pipe-inertia-numpy-int32-synthetic-metres
+  renamed_from: [pipe-inertia-numpy-int32-millimetres]
+  function: assetutilities.math_helpers:pipe_moment_of_inertia
+  call: assetutilities.math_helpers:pipe_moment_of_inertia
+  kwargs: {od_m: {np: int32, value: 273}, wt_m: {np: int32, value: 13}}
+  expected: {I: 89951345.34862603}
+  tolerance: {rel: 1.0e-12}
+  units: {od_m: m, wt_m: m, I: m4}
+  source:
+    type: hand_calculation
+    ref: "Second moment of an annulus I = pi/64 (D^4 - d^4); the API takes metres and returns m4"
+    confirmed_by: "Equivalent form I = A (D^2 + d^2) / 16"
+  hand_calculation: >-
+    A synthetic 273 m pipe with a 13 m wall (whole numbers, to test int32 overflow):
+    d = 273 - 2 x 13 = 247 m; pi/64 x (273^4 - 247^4) = pi/64 x 1,832,473,760
+    = 8.99513e7 m4. In int32, 273^4 = 5.55e9 exceeds 2^31 - 1 and wraps, which
+    gives a negative I. (A real 273 mm pipe with 13 mm wall is 0.273 m and 0.013 m:
+    pi/64 x (0.273^4 - 0.247^4) = 8.995134535e-5 m4.)
