@@ -28,8 +28,37 @@ BUILT_TARGETS = {"../gallery/", "gallery/"}
 
 STALE_MENTIONS = {
     "docs/HTML_REPORTING_STANDARDS.md": ["modules/reporting/examples/"],
-    "docs/sub_hardware/compute_server/README.md": ["src/presentation.md", "src/plots/index.md"],
+    "docs/sub_hardware/compute_server/README.md": [
+        "src/presentation.md",
+        "src/plots/index.md",
+    ],
 }
+
+# Docs whose links #414 changed: repointed at existing files, or dead link removed.
+# Doc -> number of its links repointed by #414 (git_advanced.md had two images).
+REPOINTED_LINK_DOCS = {
+    "docs/sub_git/git_advanced.md": 2,
+    "docs/sub_plantuml/puml/plantuml_simple.md": 1,
+    "docs/sub_ci-cd/windows.md": 1,
+}
+DEAD_LINK_DOCS = [
+    "docs/modules/ai/agents/ai_agents_go_by.md",
+    "docs/sub_python/installation_miniconda.md",
+]
+
+FRAGMENT = "changelog.d/413-doc-audit-links.md"
+_WORDS = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+]
 
 REMOVED_DOCS = ["docs/sub_hardware/CPU_specs.md", "docs/AI_AGENT_ORCHESTRATION.md"]
 
@@ -70,3 +99,19 @@ def test_merged_and_retired_docs_not_linked() -> None:
         text = md.read_text(encoding="utf-8", errors="ignore")
         hits += [f"{md.relative_to(ROOT)} -> {n}" for n in names if n in text]
     assert hits == []
+
+
+def test_fragment_counts_match_the_fix() -> None:
+    """The public changelog fragment states the counts these lists hold (#414 read)."""
+    text = (ROOT / FRAGMENT).read_text(encoding="utf-8").lower()
+    fixed = len(REPOINTED_LINK_DOCS) + len(DEAD_LINK_DOCS)
+    mentions = sum(len(v) for v in STALE_MENTIONS.values())
+    expected = [
+        f"{_WORDS[fixed]} live docs fixed",
+        f"{_WORDS[sum(REPOINTED_LINK_DOCS.values())]} links in "
+        f"{_WORDS[len(REPOINTED_LINK_DOCS)]} docs now point at files that exist",
+        f"{_WORDS[len(DEAD_LINK_DOCS)]} dead links are removed",
+        f"{_WORDS[mentions]} stale path mentions removed from {_WORDS[len(STALE_MENTIONS)]} docs",
+    ]
+    assert [e for e in expected if e not in text] == []
+    assert set(REPOINTED_LINK_DOCS) | set(DEAD_LINK_DOCS) <= set(LIVE_DOCS)
