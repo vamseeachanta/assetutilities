@@ -1,0 +1,64 @@
+# Excerpt from benchmark PR #402 at 6dba8d0
+cases:
+- id: conv-psi-none-refused
+  function: assetutilities.constants.conversions:psi_to_mpa
+  call: assetutilities.constants.conversions:psi_to_mpa
+  kwargs: {psi: null}
+  raises: ValueError
+  raises_match: "(?<![\\w.])psi\\b"
+  units: {psi: psi}
+  source:
+    type: hand_calculation
+    ref: "Module docstring: invalid inputs raise ValueError"
+    confirmed_by: "The shared calculation checks (calculations._checks) refuse None with ValueError"
+  hand_calculation: "A missing value is not a pressure: ValueError, naming psi (issue #400 acceptance). An empty message or one about another argument fails."
+- id: sn-tiny-stress-underflow
+  function: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  call: assetutilities.calculations.sn_curve:sn_cycles_to_failure
+  kwargs: {stress_range: 1.0e-120, curve: {new: "assetutilities.calculations.sn_curve:SNCurve", args: [1.0e+12, 3.0]}}
+  expected: {N: .inf}
+  or_raises: ValueError
+  or_raises_match: "(?<![\\w.])stress_range(\\s*=\\s*|\\s+)?([-+]?[0-9.]+(e[-+]?[0-9]+)?)?\\s*:?\\s*(is\\s+)?((the\\s+)?(computed\\s+)?life\\s+)?(overflows?|underflows?|out of range|too small)"
+  units: {stress_range: MPa, curve: "-", N: cycles}
+  source:
+    type: hand_calculation
+    ref: "N = a / S^m = 1e12 / 1e-360 = 1e372, beyond the largest double (1.8e308): IEEE 754 overflow gives inf"
+    confirmed_by: "Function docstring: a positive finite stress is valid input; the only documented error is ValueError"
+  hand_calculation: >-
+    S^3 = 1e-360 underflows to 0.0 in double precision, so the life must come out as
+    inf, not as ZeroDivisionError. A ValueError passes only if its message names
+    the stress_range argument itself (not max_stress_range or curve.stress_range)
+    and puts the reason on that field or its computed life: overflow, underflow,
+    out of range or too small, with at most the value, '=', ':' or 'is' between
+    (issue #401 acceptance). "stress_range is valid, m1 out of range" fails. None
+    of the other refusal conditions applies to these inputs.
+- id: interp-table-numpy-uint16-values
+  function: assetutilities.math_helpers:table_interp_1d
+  call: assetutilities.math_helpers:table_interp_1d
+  kwargs: {x: 1.5, xs: [0.0, 1.0, 2.0], ys: {array: [900, 500, 100], dtype: uint16}}
+  expected: {y: 300.0}
+  tolerance: {rel: 1.0e-12}
+  units: {x: "-", xs: "-", ys: "-", y: "-"}
+  source:
+    type: hand_calculation
+    ref: "Piecewise-linear interpolation between (1, 500) and (2, 100)"
+    confirmed_by: "Closed form"
+  hand_calculation: "500 + 0.5 x (100 - 500) = 300. In uint16, 100 - 500 wraps to 65136."
+- id: pipe-inertia-numpy-int32-synthetic-metres
+  renamed_from: [pipe-inertia-numpy-int32-millimetres]
+  function: assetutilities.math_helpers:pipe_moment_of_inertia
+  call: assetutilities.math_helpers:pipe_moment_of_inertia
+  kwargs: {od_m: {np: int32, value: 273}, wt_m: {np: int32, value: 13}}
+  expected: {I: 89951345.34862603}
+  tolerance: {rel: 1.0e-12}
+  units: {od_m: m, wt_m: m, I: m4}
+  source:
+    type: hand_calculation
+    ref: "Second moment of an annulus I = pi/64 (D^4 - d^4); the API takes metres and returns m4"
+    confirmed_by: "Equivalent form I = A (D^2 + d^2) / 16"
+  hand_calculation: >-
+    A synthetic 273 m pipe with a 13 m wall (whole numbers, to test int32 overflow):
+    d = 273 - 2 x 13 = 247 m; pi/64 x (273^4 - 247^4) = pi/64 x 1,832,473,760
+    = 8.99513e7 m4. In int32, 273^4 = 5.55e9 exceeds 2^31 - 1 and wraps, which
+    gives a negative I. (A real 273 mm pipe with 13 mm wall is 0.273 m and 0.013 m:
+    pi/64 x (0.273^4 - 0.247^4) = 8.995134535e-5 m4.)
