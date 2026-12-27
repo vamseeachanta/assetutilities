@@ -92,17 +92,17 @@ def validate_report(report):
     if not isinstance(records, list) or not records:
         raise ValueError("Revision records are required")
     seen = set()
-    previous_date = ""
+    previous_date = date.min
     for record in records:
         if not isinstance(record, dict):
             raise ValueError("Each revision must be an object")
         for key in ("revision", "date", "change"):
             _text(record.get(key), key)
-        date.fromisoformat(record["date"])
-        if record["revision"] in seen or record["date"] < previous_date:
+        revision_date = date.fromisoformat(record["date"])
+        if record["revision"] in seen or revision_date < previous_date:
             raise ValueError("Revision records must be unique and chronological")
         seen.add(record["revision"])
-        previous_date = record["date"]
+        previous_date = revision_date
     if records[-1]["revision"] != report["revision"]:
         raise ValueError("Newest history row must match the declared revision")
     sections = report.get("sections")
@@ -401,6 +401,15 @@ def main():
     args = parser.parse_args()
     if args.pdf and not args.scratch:
         parser.error("--pdf requires --scratch")
+    paths = [args.input, args.output]
+    if args.pdf:
+        paths.append(args.pdf)
+    for index, path in enumerate(paths):
+        for other in paths[:index]:
+            if path.resolve() == other.resolve() or (
+                path.exists() and other.exists() and path.samefile(other)
+            ):
+                parser.error("Input and output paths must be distinct")
     report = json.loads(args.input.read_text(encoding="utf-8"))
     write_docx(report, args.output)
     if args.pdf:

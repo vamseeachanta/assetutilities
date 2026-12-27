@@ -2,10 +2,22 @@
 Document Object Model (DOM) for report generation.
 """
 
-import threading
-from typing import Any, ClassVar, Dict, List, Optional, Union
+import math
+from contextvars import ContextVar
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
 
 import sympy as im_sympy
+
+
+def _paragraph_text(value):
+    if isinstance(value, str):
+        return value
+    if (isinstance(value, int) and not isinstance(value, bool)) or (
+        isinstance(value, (float, Decimal)) and math.isfinite(value)
+    ):
+        return str(value).removesuffix(".0")
+    raise ValueError("paragraph content must be text or a finite number")
 
 
 class Section:
@@ -19,51 +31,19 @@ class Section:
 class DocumentDOM:
     LATEX_DELIM: str = "$"
 
-    _instance: ClassVar[Optional["DocumentDOM"]] = None
-    _lock = threading.Lock()  # Add class-level lock
+    _active = ContextVar("active_report", default=None)
 
-    # - [ ] #todo add thread safety to singleton pattern
-    def __new__(cls) -> "DocumentDOM":
-        """Ensure single DOM instance with thread safety"""
-        if cls._instance is None:
-            with (
-                cls._lock
-            ):  # Acquire lock before checking again (double-checked locking)
-                if cls._instance is None:  # Check again after acquiring lock
-                    cls._instance = super().__new__(cls)
-                    cls._instance.important_paths = {
-                        "project_root": "",
-                        "inputs_path": "",
-                        "outputs_path": "",
-                        "assets_path": "",
-                    }
-                    cls._instance.report_details = {
-                        "name": "",
-                        "client_logo": "",
-                        "project_name": "",
-                        "project_num": "",
-                        "engineer": "",
-                        "reviewer": "",
-                        "date": "",
-                        "target_file_stub": "",  # Added this
-                        "target_report_type": "md",  # Default to markdown
-                    }
-                    cls._instance.first_section = Section("default")
-                    cls._instance.sections: List[Section] = []
-                    cls._instance.references = []
-                    cls._instance.current_section: Optional[Section] = None
-        return cls._instance
+    @classmethod
+    def current(cls):
+        """Get the document selected for decorated calls in this context."""
+        return cls._active.get() or cls()
 
     def __init__(self):
-        """Initialize DOM structure"""
-        """
-        pass
-        # emptying this to fit singleton pattern
         self.important_paths = {
             "project_root": "",
             "inputs_path": "",
             "outputs_path": "",
-            "assets_path": ""
+            "assets_path": "",
         }
         self.report_details = {
             "name": "",
@@ -73,15 +53,16 @@ class DocumentDOM:
             "engineer": "",
             "reviewer": "",
             "date": "",
-            "target_md_file": "",
-            "target_word_file": ""
+            "target_file_stub": "",
+            "target_report_type": "md",
         }
 
         # Initialize first section as mandatory
         self.first_section = Section("default")
         self.sections: List[Section] = []
         self.current_section: Optional[Section] = None
-        """
+        self.references = []
+        self._active.set(self)
 
     def _initialize_first_section(self) -> None:
         """Initialize the first section with report details"""
@@ -109,13 +90,12 @@ class DocumentDOM:
         self.report_details = dict(config.get("report_details", {}))
         self.important_paths = config.get("important_paths", {})
 
-        # Set default target_report_type if not in config
-        if "target_report_type" in config:
-            self.report_details["target_report_type"] = config[
-                "target_report_type"
-            ].lower()
-        elif "target_report_type" not in self.report_details:
-            self.report_details["target_report_type"] = "md"
+        target = config.get(
+            "target_report_type", self.report_details.get("target_report_type", "md")
+        )
+        if not isinstance(target, str):
+            raise ValueError("target_report_type must be text")
+        self.report_details["target_report_type"] = target.lower()
 
         # Initialize first section
         self._initialize_first_section()
@@ -132,56 +112,54 @@ class DocumentDOM:
             for paragraph in paragraphs:
                 if paragraph.get("type") == "citation":
                     render_citation(paragraph, self.references)
+        self._active.set(self)
 
     def _process_sections(self, sections_data: List[Dict[str, Any]]) -> None:
         """Process all sections from config data"""
         for section_data in sections_data:
             section = self.add_section(section_data["name"])
-            self._process_paragraphs(section, section_data.get("paragraphs", []))
+            section.paragraphs = self._paragraphs(section_data.get("paragraphs", []))
             self._process_subsections(section, section_data.get("sections_L2", []))
 
     def _process_subsections(
         self, section: Section, subsections_data: List[Dict[str, Any]]
     ) -> None:
         """Process subsections for a section"""
-        if subsections_data:
-            section.subsections = []
-            for subsection in subsections_data:
-                sub = {
+        for subsection in subsections_data or []:
+            section.subsections.append(
+                {
                     "name": subsection["name"],
-                    "paragraphs": [],  # Initialize empty paragraphs list
+                    "paragraphs": self._paragraphs(subsection.get("paragraphs", [])),
                 }
-                paragraphs = []
-                # Process paragraphs first
-                for para_list in subsection.get("paragraphs", []):
-                    for para in para_list:
-                        if isinstance(para, dict):
-                            paragraphs.append(para)
-                        else:
-                            paragraphs.append({"type": "text", "content": para})
-                sub["paragraphs"] = paragraphs
-                section.subsections.append(sub)
+            )
 
-    def _process_paragraphs(
-        self, section: Union[Section, Dict[str, Any]], paragraphs_data: List[List[Any]]
-    ) -> None:
-        """Process paragraphs for a section or subsection dict"""
-        if isinstance(section, dict):
-            if "paragraphs" not in section:
-                section["paragraphs"] = []
-            target = section["paragraphs"]
-        else:
-            target = section.paragraphs
-
-        for para_list in paragraphs_data:
-            for para in para_list:
-                if isinstance(para, dict):
-                    target.append(para)
-                else:
-                    target.append({"type": "text", "content": para})
+    @staticmethod
+    def _paragraphs(entries):
+        """Accept flat entries and legacy groups without iterating keys or characters."""
+        if not isinstance(entries, (list, tuple)):
+            raise ValueError("paragraphs must be a list")
+        result = []
+        for entry in entries:
+            group = entry if isinstance(entry, (list, tuple)) else [entry]
+            for item in group:
+                para = (
+                    dict(item)
+                    if isinstance(item, dict)
+                    else {"type": "text", "content": item}
+                )
+                kind = para.get("type")
+                if not kind:
+                    raise ValueError("paragraph requires a type")
+                if kind in ("text", "markdown_table", "im_sympy"):
+                    if "content" not in para:
+                        raise ValueError("paragraph requires content")
+                    para["content"] = _paragraph_text(para["content"])
+                result.append(para)
+        return result
 
     def add_section(self, name: str, title: str = None) -> Section:
         """Add a new section to the document"""
+        self._active.set(self)
         section = Section(name, title)
         self.sections.append(section)
         self.current_section = section
@@ -191,6 +169,7 @@ class DocumentDOM:
         """Switch to an existing section or create new if not exists"""
         for section in self.sections:
             if section.name == name:
+                self._active.set(self)
                 self.current_section = section
                 return section
         return self.add_section(name)
@@ -199,7 +178,9 @@ class DocumentDOM:
         """Add a plain text paragraph to current section"""
         if not self.current_section:
             self.add_section("default")
-        self.current_section.paragraphs.append({"type": "text", "content": text})
+        self.current_section.paragraphs.append(
+            {"type": "text", "content": _paragraph_text(text)}
+        )
 
     """
         Adds a sympy expression as a paragraph to the current section

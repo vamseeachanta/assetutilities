@@ -15,16 +15,9 @@ import pandas as pd
 import pytest
 import yaml
 from assetutilities.common.reportgen import reportgen
-from assetutilities.common.reportgen.dom import DocumentDOM
 from assetutilities.math_helpers import pipe_cross_section_area
 from assetutilities.units import TrackedQuantity
 from docx import Document
-
-
-@pytest.fixture
-def fresh_report(monkeypatch):
-    """The report document is a singleton; keep other tests' sections out."""
-    monkeypatch.setattr(DocumentDOM, "_instance", None)
 
 
 def cells(path):
@@ -40,7 +33,7 @@ def cells(path):
 
 
 @pytest.mark.parametrize("report_type", ["md", "docx", "html"])
-def test_pipe_area_survives_a_written_report(tmp_path, fresh_report, report_type):
+def test_pipe_area_survives_a_written_report(tmp_path, report_type):
     # Outer diameter 0.5 m, wall 0.02 m, so inner diameter 0.46 m:
     # pi/4 * (0.25 - 0.2116) = pi/4 * 0.0384 = 0.0096 * pi m^2.
     area = pipe_cross_section_area(od_m=0.5, wt_m=0.02)

@@ -285,3 +285,37 @@ class TestNoGlobalAliasChange:
         assert list(loaded) == list(data)
         assert loaded == data
         assert loaded["Vessels"] is not loaded["Lines"]
+
+
+@pytest.mark.parametrize("key, text", [(1, "1"), (True, "true"), (None, "null")])
+def test_json_rejects_colliding_case_keys(tmp_path, key, text):
+    with pytest.raises(ValueError, match="duplicate"):
+        saveDataJson({"cases": [{key: 135, text: 80}]}, str(tmp_path / "lc"))
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("style", ["json", "NonAlias", "OrderedDumper"])
+def test_failed_save_preserves_previous_load(tmp_path, style):
+    from decimal import Decimal
+
+    def save(load):
+        name = str(tmp_path / "loads")
+        if style == "json":
+            saveDataJson({"F": load}, name)
+        else:
+            saveDataYaml({"F": load}, name, style)
+
+    save(100)
+    target = tmp_path / ("loads.json" if style == "json" else "loads.yml")
+    before = target.read_bytes()
+    with pytest.raises((TypeError, yaml.representer.RepresenterError)):
+        save(Decimal("125.3"))
+    assert target.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_json_rejects_nonfinite_stress(tmp_path, value):
+    with pytest.raises(ValueError):
+        saveDataJson({"stress": value}, str(tmp_path / "lc"))
+    assert not list(tmp_path.iterdir())

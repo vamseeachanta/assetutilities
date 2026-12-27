@@ -57,13 +57,15 @@ class ReportGenerator:
             self.dom.sections.append(build_provenance_section(config))
 
         # Handle target report format
-        format_type = self.dom.report_details.get("target_report_type", "md").lower()
+        format_type = self.dom.report_details["target_report_type"]
         try:
             self.target_format = ReportFormat(format_type)
             logger.info(f"Set target format to: {self.target_format.value}")
         except ValueError:
             logger.warning(f"Unsupported format {format_type}, defaulting to markdown")
             self.target_format = ReportFormat.MARKDOWN
+
+        self.dom.report_details["target_report_type"] = self.target_format.value
 
         # Check if writer class specified
         writer_class = self.dom.report_details.get("report_writer_class")
