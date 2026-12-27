@@ -43,9 +43,8 @@ FUNCTIONS = [seawater_density, seawater_dynamic_viscosity, seawater_kinematic_vi
 @pytest.mark.parametrize("t, sa, rho, mu, nu", TABLE_3 + TABLE_4)
 def test_ittc_table_point(t, sa, rho, mu, nu):
     assert seawater_density(t, sa * 35 / 35.16504) == pytest.approx(rho, abs=0.06)
-    assert seawater_density(t, sa) == pytest.approx(rho, abs=0.11)
     assert seawater_dynamic_viscosity(t, sa) == pytest.approx(mu, rel=1e-3)
-    assert seawater_kinematic_viscosity(t, sa) == pytest.approx(nu, rel=1e-3)
+    assert seawater_kinematic_viscosity(t, sa * 35 / 35.16504) == pytest.approx(nu, rel=1e-3)
 
 
 @pytest.mark.parametrize("function", FUNCTIONS)

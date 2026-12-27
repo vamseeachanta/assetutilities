@@ -1,12 +1,13 @@
 # ABOUTME: Seawater density and viscosity as functions of temperature and salinity.
-# ABOUTME: Density: UNESCO 1980 (EOS-80) at 0 dbar. Viscosity: Sharqawy et al. 2010, Eq. 22.
+# ABOUTME: Density: UNESCO 1980 (EOS-80) at 0 dbar. Viscosity: Sharqawy et al. 2010, Eqs. 22-23.
 
 """Seawater property functions for offshore engineering calculations.
 
 Density uses a simplified form of the UNESCO 1980 international equation of
 state for seawater (IES 80), valid for:
   - Temperature: 0°C to 40°C
-  - Salinity:    0 to 42 ppt (g/kg)
+  - Salinity:    0 to 42 practical for density and kinematic viscosity,
+                 0 to 42 g/kg for dynamic viscosity
   - Pressure:    surface (0 dbar)
 
 Viscosity uses the Sharqawy, Lienhard and Zubair (2010) correlation.
@@ -17,12 +18,11 @@ raise ``ValueError``.
 Tolerance against ITTC 7.5-02-01-03 Rev 02 (2011), Table 3 (1 to 30 °C at standard
 salinity) and Table 4 (10 to 40 g/kg at 15 °C), checked in the tests:
 
-  - Density: 0.06 kg/m³ with practical salinity, 0.11 kg/m³ when the table's
-    absolute salinity (g/kg) is passed as it stands. The table uses the TEOS-10
-    equation of state, this module EOS-80.
+  - Density: 0.06 kg/m³ with practical salinity. The table uses TEOS-10
+    and this module uses EOS-80.
   - Dynamic and kinematic viscosity: 0.1 %.
 
-Standard seawater has a practical salinity of 35 and an absolute salinity of
+Standard seawater has a practical salinity of 35 and a reference salinity of
 35.16504 g/kg (ITTC, section 3).
 
 References:
@@ -34,7 +34,7 @@ References:
 
     ITTC (2011). "ITTC Recommended Procedures and Guidelines: Fresh Water
     and Seawater Properties." ITTC 7.5-02-01-03 Rev 02.
-    https://www.ittc.info/media/4048/75-02-01-03.pdf
+    https://ittc.info/media/1215/75-02-01-03.pdf
 """
 
 import numbers
@@ -42,6 +42,8 @@ import numbers
 #: Validity range of EOS-80 at the sea surface.
 TEMPERATURE_RANGE_C = (0.0, 40.0)
 SALINITY_RANGE_PPT = (0.0, 42.0)
+# TEOS-10 reference composition, https://www.teos-10.org/pubs/gsw/html/gsw_uPS.html
+REFERENCE_SALINITY_PER_SP = 35.16504 / 35.0
 
 
 def _check_range(temperature_c: float, salinity_ppt: float) -> None:
@@ -65,7 +67,7 @@ def seawater_density(temperature_c: float, salinity_ppt: float) -> float:
 
     Args:
         temperature_c:  Water temperature in degrees Celsius (0 to 40 °C).
-        salinity_ppt:   Practical salinity in parts per thousand (0 to 42 ppt).
+        salinity_ppt:   Practical salinity (dimensionless, 0 to 42).
 
     Returns:
         Density in kg/m³, within 0.06 kg/m³ of ITTC 7.5-02-01-03 Tables 3 and 4.
@@ -77,8 +79,8 @@ def seawater_density(temperature_c: float, salinity_ppt: float) -> float:
         Fofonoff & Millard (1983), UNESCO Technical Papers No. 44.
     """
     _check_range(temperature_c, salinity_ppt)
-    t = temperature_c
-    s = salinity_ppt
+    t = float(temperature_c)
+    s = float(salinity_ppt)
 
     # Pure water density (IES 80, Eq. 13)
     rho_w = (
@@ -109,7 +111,7 @@ def seawater_dynamic_viscosity(
 ) -> float:
     """Return seawater dynamic viscosity in Pa·s at the given temperature and salinity.
 
-    Sharqawy, Lienhard and Zubair (2010), Eq. (22), at atmospheric pressure:
+    Sharqawy, Lienhard and Zubair (2010), Eqs. (22) and (23), at atmospheric pressure:
 
         μ_w  = 4.2844324477e-5 + 1 / (0.157003865 (t + 64.992620050)² - 91.296496657)
         μ_sw = μ_w (1 + A S + B S²)
@@ -117,14 +119,10 @@ def seawater_dynamic_viscosity(
         B = 7.9739318223 - 7.5614568881e-2 t + 4.7237011074e-4 t²
 
     with t in °C and S as a mass fraction (kg/kg). The paper states an accuracy
-    of ±1.5 % for 0–180 °C and 0–150 g/kg. At 15 °C and 35 g/kg the result
-    divided by :func:`seawater_density` is 1.1890e-6 m²/s, 0.06 % above the
-    ITTC 7.5-02-01-03 table value of 1.1883e-6 m²/s.
-
-    Correction (#285): this function previously applied ``1 + 0.001270 S``,
-    which returned 1.1883e-3 Pa·s at 15 °C and 35 g/kg, the ITTC *kinematic*
-    viscosity value read as a dynamic viscosity. Kinematic viscosity at that
-    point was 2.5 % low.
+    of ±1.5 % for dynamic viscosity at 0–180 °C and 0–150 g/kg. At 15 °C
+    and 35 g/kg, dividing by EOS-80 density at the corresponding practical
+    salinity gives 1.189112e-6 m²/s, 0.0178 % above the ITTC 7.5-02-01-03
+    (2011) Table 4 value of 1.1889e-6 m²/s.
 
     Args:
         temperature_c:  Water temperature in degrees Celsius (0 to 40 °C).
@@ -139,14 +137,18 @@ def seawater_dynamic_viscosity(
     References:
         Sharqawy, M. H., Lienhard V, J. H., Zubair, S. M. (2010). "Thermophysical
         properties of seawater: a review of existing correlations and data."
-        Desalination and Water Treatment 16, 354–380, Eq. (22).
+        Desalination and Water Treatment 16, 354–380, Eqs. (22) and (23).
         ITTC (2011), "Fresh Water and Seawater Properties," 7.5-02-01-03 Rev 02.
     """
     _check_range(temperature_c, salinity_ppt)
-    t = temperature_c
-    s = salinity_ppt / 1000.0  # g/kg -> kg/kg
+    return _dynamic_viscosity(float(temperature_c), float(salinity_ppt))
 
-    # Pure water dynamic viscosity (Sharqawy et al. 2010, Eq. 22)
+
+def _dynamic_viscosity(t: float, salinity_g_per_kg: float) -> float:
+    """Evaluate the correlation after range checks in the caller's scale."""
+    s = salinity_g_per_kg / 1000.0
+
+    # Pure water dynamic viscosity (Sharqawy et al. 2010, Eq. 23)
     mu_w = 4.2844324477e-5 + 1.0 / (
         1.5700386464e-1 * (t + 6.4992620050e1) ** 2 - 9.1296496657e1
     )
@@ -164,11 +166,12 @@ def seawater_kinematic_viscosity(
     """Return seawater kinematic viscosity in m²/s at the given temperature and salinity.
 
     Computed as ν = μ / ρ using the dynamic viscosity and density functions
-    defined in this module.
+    defined in this module. For reference-composition water, practical
+    salinity is converted to g/kg for the dynamic viscosity correlation.
 
     Args:
         temperature_c:  Water temperature in degrees Celsius (0 to 40 °C).
-        salinity_ppt:   Practical salinity in parts per thousand (0 to 42 ppt).
+        salinity_ppt:   Practical salinity (dimensionless, 0 to 42).
 
     Returns:
         Kinematic viscosity in m²/s, within 0.1 % of ITTC 7.5-02-01-03 Tables 3 and 4.
@@ -176,10 +179,7 @@ def seawater_kinematic_viscosity(
     Raises:
         ValueError: If an input is outside its range.
     """
-    mu = seawater_dynamic_viscosity(
-        temperature_c=temperature_c, salinity_ppt=salinity_ppt
-    )
-    rho = seawater_density(
-        temperature_c=temperature_c, salinity_ppt=salinity_ppt
-    )
-    return float(mu / rho)
+    rho = seawater_density(temperature_c, salinity_ppt)
+    # SP = 42 corresponds to just over 42 g/kg, within the correlation range.
+    mu = _dynamic_viscosity(float(temperature_c), float(salinity_ppt) * REFERENCE_SALINITY_PER_SP)
+    return mu / rho

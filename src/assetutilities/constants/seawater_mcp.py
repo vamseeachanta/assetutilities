@@ -10,11 +10,11 @@ Method, stated here and in every result:
 - Density: UNESCO 1980 one-atmosphere equation of state (EOS-80), Fofonoff and
   Millard (1983), UNESCO Technical Paper in Marine Science 44, at 0 dbar.
 - Dynamic viscosity: Sharqawy, Lienhard and Zubair (2010), Desalination and
-  Water Treatment 16, 354-380, Eq. (22); stated accuracy 1.5 %.
+  Water Treatment 16, 354-380, Eqs. (22) and (23), stated accuracy 1.5 %.
 - Kinematic viscosity: dynamic viscosity divided by the EOS-80 density.
 
-Check: at 15 degC and 35 g/kg the kinematic viscosity is 1.1890e-6 m2/s against
-the ITTC 7.5-02-01-03 (2011) table value 1.1883e-6 m2/s (+0.06 %).
+Check: at 15 degC and 35 g/kg the kinematic viscosity is 1.189112e-6 m2/s against
+the ITTC 7.5-02-01-03 (2011) Table 4 value 1.1889e-6 m2/s (+0.0178 %).
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from importlib import metadata
 from typing import Any
 
 from .seawater import (
+    REFERENCE_SALINITY_PER_SP,
     SALINITY_RANGE_PPT,
     TEMPERATURE_RANGE_C,
     seawater_density,
@@ -49,8 +50,8 @@ MIN_SALINITY_G_PER_KG, MAX_SALINITY_G_PER_KG = SALINITY_RANGE_PPT
 
 # Stated tolerance of each output against its reference.
 DENSITY_TOLERANCE = (
-    "0.1 kg/m3 against the ITTC 7.5-02-01-03 table value 1025.9 kg/m3 at "
-    "15 degC and 35 g/kg (one-decimal table precision)"
+    "0.06 kg/m3 against ITTC 7.5-02-01-03 Table 4 at 1025.8944 kg/m3, "
+    "15 degC and 35 g/kg"
 )
 VISCOSITY_TOLERANCE = "1.5 % (stated accuracy of Sharqawy et al. 2010, Eq. 22)"
 
@@ -71,7 +72,7 @@ INPUT_SCHEMA: dict[str, Any] = {
             "type": "number",
             "minimum": MIN_SALINITY_G_PER_KG,
             "maximum": MAX_SALINITY_G_PER_KG,
-            "description": "Salinity [g/kg], 0 to 42; open ocean is about 35",
+            "description": "Reference salinity [g/kg], 0 to 42; open ocean is about 35",
         },
     },
 }
@@ -141,11 +142,12 @@ def mcp_tool(payload: dict) -> dict:
 
     Reference: the method section of this module's docstring (UNESCO 1980
     EOS-80 density, Fofonoff and Millard (1983); Sharqawy, Lienhard and
-    Zubair (2010) Eq. (22) viscosity).
+    Zubair (2010) Eqs. (22) and (23) viscosity).
     """
     inputs = _validate(payload)
     t = inputs["temperature_c"]
     s = inputs["salinity_g_per_kg"]
+    sp = s / REFERENCE_SALINITY_PER_SP
 
     return {
         "tool": TOOL_NAME,
@@ -154,9 +156,9 @@ def mcp_tool(payload: dict) -> dict:
         "function": FUNCTION,
         "inputs": inputs,
         "result": {
-            "density_kg_m3": seawater_density(t, s),
+            "density_kg_m3": seawater_density(t, sp),
             "dynamic_viscosity_pa_s": seawater_dynamic_viscosity(t, s),
-            "kinematic_viscosity_m2_s": seawater_kinematic_viscosity(t, s),
+            "kinematic_viscosity_m2_s": seawater_kinematic_viscosity(t, sp),
         },
         "units": {
             "density_kg_m3": "kg/m3",
@@ -164,10 +166,10 @@ def mcp_tool(payload: dict) -> dict:
             "kinematic_viscosity_m2_s": "m2/s",
         },
         "method": {
-            "density": "UNESCO 1980 one-atmosphere equation of state (EOS-80) at 0 dbar",
+            "density": "UNESCO 1980 EOS-80 at 0 dbar, TEOS-10 SP = SR × 35 / 35.16504",
             "dynamic_viscosity": (
                 "Sharqawy et al. (2010) Eq. (22): mu_w (1 + A S + B S^2), "
-                "S in kg/kg, t in degC"
+                "pure water mu_w from Eq. (23), S in kg/kg, t in degC"
             ),
             "kinematic_viscosity": "dynamic viscosity / EOS-80 density",
             "pressure": "surface (0 dbar); no pressure correction",
@@ -175,14 +177,16 @@ def mcp_tool(payload: dict) -> dict:
         "tolerance": {
             "density_kg_m3": DENSITY_TOLERANCE,
             "dynamic_viscosity_pa_s": VISCOSITY_TOLERANCE,
-            "kinematic_viscosity_m2_s": VISCOSITY_TOLERANCE,
+            "kinematic_viscosity_m2_s": (
+                "Derived from dynamic viscosity and density, with uncertainty from both"
+            ),
         },
         "source": {
             "address": FUNCTION_ADDRESS,
             "method_reference": (
                 "Fofonoff and Millard (1983), UNESCO Technical Papers in Marine "
                 "Science 44 (EOS-80); Sharqawy, Lienhard and Zubair (2010), "
-                "Desalination and Water Treatment 16, 354-380, Eq. (22); "
+                "Desalination and Water Treatment 16, 354-380, Eqs. (22) and (23); "
                 "checked against ITTC 7.5-02-01-03 (2011)"
             ),
             "data": "none bundled",

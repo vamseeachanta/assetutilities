@@ -25,3 +25,38 @@ def test_real_numbers_unchanged():
     assert c.psi_to_mpa(10.0) == pytest.approx(0.06894757293168361, rel=1e-15)
     assert c.ft_to_m(np.int64(2)) == pytest.approx(0.6096, rel=1e-15)
     np.testing.assert_allclose(c.ft_to_m(np.array([1.0, 2.0])), [0.3048, 0.6096], rtol=1e-15)
+
+
+@pytest.mark.parametrize("convert, value, expected", [
+    (c.depth_to_pressure_kpa, 10, 1025 * 9.81 * 10 / 1000),  # rho g h in kPa
+    (c.short_ton_to_tonne, 100, 100 * 2000 * 0.45359237 / 1000),  # NIST pound
+    (c.kn_to_n, 100, 100_000),  # SI kilo
+])
+@pytest.mark.parametrize("vector", [False, True])
+def test_half_precision_arithmetic(convert, value, expected, vector):
+    x = np.array([value], dtype=np.float16) if vector else np.float16(value)
+    np.testing.assert_allclose(convert(x), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("x", [np.float16(-273.25), np.array([0, -273.25], dtype=np.float16)])
+def test_half_precision_below_absolute_zero(x):
+    # Celsius zero is 273.15 K, so this reading would be -0.10 K.
+    with pytest.raises(ValueError, match="^celsius"):
+        c.celsius_to_kelvin(x)
+
+
+@pytest.mark.parametrize("sequence", [[], [1, 2], (1,)])
+def test_sequences_refused_before_arithmetic(sequence):
+    with pytest.raises(ValueError, match="^ft"):
+        c.ft_to_m(sequence)
+
+
+def test_decimal_mass_in_international_pounds():
+    from decimal import Decimal
+
+    assert c.kg_to_lb(Decimal("5.0")) == pytest.approx(5 / 0.45359237)
+
+
+def test_numpy_duration_is_not_a_length():
+    with pytest.raises(ValueError, match="^ft"):
+        c.ft_to_m(np.timedelta64(1, "D"))

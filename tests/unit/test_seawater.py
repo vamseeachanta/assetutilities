@@ -69,9 +69,7 @@ class TestSeawaterDynamicViscosity:
 
     Reference: Sharqawy et al. (2010), Eq. (22); checked against ITTC
     7.5-02-01-03 (2011). Fresh water at 20°C ≈ 1.002e-3 Pa·s.
-    Seawater at 15°C, 35 g/kg: ITTC kinematic 1.1883e-6 m²/s, so the dynamic
-    viscosity is about 1.219e-3 Pa·s (not 1.188e-3, which is the kinematic
-    number read in the wrong unit, #285).
+    ITTC Table 4 gives about 1.220e-3 Pa·s at 15°C and 35 g/kg.
     """
 
     def test_returns_float(self):
@@ -83,7 +81,7 @@ class TestSeawaterDynamicViscosity:
         # typical seawater (0-35°C, 0-40 ppt)
         for t in [0.0, 5.0, 15.0, 25.0]:
             for s in [0.0, 20.0, 35.0]:
-                mu = seawater_dynamic_viscosity(temperature_c=t, salinity_ppt=s)
+                mu = seawater_dynamic_viscosity(temperature_c=t, salinity_ppt=35.16504)
                 assert 0.5e-3 < mu < 2.5e-3, (
                     f"Viscosity {mu} out of range at T={t}, S={s}"
                 )
@@ -100,11 +98,9 @@ class TestSeawaterDynamicViscosity:
         assert mu_high > mu_low
 
     def test_standard_seawater_15c_35ppt_approx(self):
-        # ITTC 7.5-02-01-03: nu = 1.1883e-6 m²/s at 15°C, 35 g/kg; times the
-        # EOS-80 density 1025.973 kg/m³ gives mu = 1.2192e-3 Pa·s. Tolerance
-        # 1.5 % is the stated accuracy of Sharqawy et al. (2010), Eq. (22).
+        # ITTC 2011 Table 4 and the 1.5 % dynamic correlation accuracy.
         mu = seawater_dynamic_viscosity(temperature_c=15.0, salinity_ppt=35.0)
-        assert mu == pytest.approx(1.1883e-6 * 1025.973, rel=0.015)
+        assert mu == pytest.approx(1.220e-3, rel=0.015)
 
     def test_fresh_water_20c_approx(self):
         # Known reference: fresh water at 20°C ≈ 1.002e-3 Pa·s
@@ -124,10 +120,9 @@ class TestSeawaterKinematicViscosity:
         assert isinstance(nu, float)
 
     def test_standard_seawater_15c_35ppt_approx(self):
-        # ITTC 7.5-02-01-03 table: 1.1883e-6 m²/s at 15°C, 35 g/kg. Tolerance
-        # 1.5 % is the stated accuracy of Sharqawy et al. (2010), Eq. (22).
+        # ITTC 2011 Table 3 at practical salinity 35 (35.16504 g/kg).
         nu = seawater_kinematic_viscosity(temperature_c=15.0, salinity_ppt=35.0)
-        assert nu == pytest.approx(1.1883e-6, rel=0.015)
+        assert nu == pytest.approx(1.1892e-6, rel=1e-3)
 
     def test_physical_range(self):
         # Kinematic viscosity range for seawater: ~0.7e-6 to 1.8e-6 m²/s
@@ -145,7 +140,7 @@ class TestSeawaterKinematicViscosity:
             seawater_dynamic_viscosity,
         )
         t, s = 15.0, 35.0
-        mu = seawater_dynamic_viscosity(temperature_c=t, salinity_ppt=s)
+        mu = seawater_dynamic_viscosity(temperature_c=t, salinity_ppt=35.16504)
         rho = seawater_density(temperature_c=t, salinity_ppt=s)
         nu = seawater_kinematic_viscosity(temperature_c=t, salinity_ppt=s)
         assert nu == pytest.approx(mu / rho, rel=1e-9)

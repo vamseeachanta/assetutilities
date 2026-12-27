@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import dataclasses
+import math
+from numbers import Real
 from typing import Mapping, Optional
 
 _TABLE_HINT = (
@@ -31,6 +33,15 @@ class SteelGrade:
     smys_pa: float
     smus_pa: Optional[float]
     reference: str
+
+    def __post_init__(self) -> None:
+        for field in ("smys_pa", "smus_pa"):
+            value = getattr(self, field)
+            if field == "smus_pa" and value is None:
+                continue
+            if (isinstance(value, bool) or not isinstance(value, Real)
+                    or not math.isfinite(value) or value <= 0):
+                raise ValueError(f"{field} must be a finite positive strength in Pa")
 
 
 #: A caller-owned grade table: grade name -> SteelGrade.
