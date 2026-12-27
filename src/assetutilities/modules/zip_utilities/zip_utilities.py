@@ -13,7 +13,7 @@ import traceback
 from loguru import logger
 
 # Reader imports
-from assetutilities.common._atomic import staged_output
+from assetutilities.common._atomic import atomic_open
 from assetutilities.common.utilities import is_dir_valid_func
 from assetutilities.modules.zip_utilities.zip_files_to_dataframe import ZipFilestoDf
 
@@ -227,8 +227,8 @@ class ZipUtilities:
                 raise ValueError(f"Duplicate archive name: {name}")
             members[name.casefold()] = file
 
-        with staged_output(target) as pending:
-            with ZipFile(pending, "w") as archive:
+        with atomic_open(target, "wb") as stream:
+            with ZipFile(stream, "w") as archive:
                 for file in members.values():
                     archive.write(file, basename(file))
 
