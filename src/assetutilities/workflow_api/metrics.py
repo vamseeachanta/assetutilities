@@ -44,6 +44,7 @@ Design invariants (from the approved+remediated #3432 plan):
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 from assetutilities.workflow_api import identity
 
@@ -244,6 +245,30 @@ class MetricDefinitionStore:
                 f"no registered definition for ({metric_id!r}, {definition_version!r})"
             )
 
+    def matches_observation(self, observation: dict[str, Any]) -> bool:
+        """Check a submitted observation against its registered definition."""
+        definition = next(
+            (d for d in self._by_key.values()
+             if d["metric_definition_id"] == observation.get("metric_definition_id")),
+            None,
+        )
+        if definition is None:
+            return False
+        try:
+            expected = make_metric_observation(
+                definition=definition,
+                run_id=observation["run_id"],
+                value=observation["value"],
+                quality_state=observation["quality_state"],
+                derivation_evidence=observation["derivation_evidence"],
+                uncertainty=observation["uncertainty"],
+            )
+        except (KeyError, TypeError, MetricsError, identity.IdentityError):
+            return False
+        return all(observation.get(key) == expected[key] for key in (
+            "algorithm_id", "metric_definition_version", "metric_observation_id"
+        ))
+
     def versions(self, metric_id: Any) -> tuple:
         """Return all registered ``definition_version`` values for ``metric_id``."""
         return tuple(v for (m, v) in self._by_key if m == metric_id)
@@ -298,6 +323,14 @@ def make_metric_observation(
             "quality_state 'valid' requires a present value; a real numeric 0 is a "
             "value, but None is 'missing'/'not_applicable', which stays distinct"
         )
+    if quality_state == "valid" and definition["quality_rule"] == "0..1":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float, Decimal))
+            or (isinstance(value, Decimal) and not value.is_finite())
+            or not 0 <= value <= 1
+        ):
+            raise MetricsError("quality rule 0..1 requires a number between zero and one")
     if quality_state in ("not_applicable", "missing") and value is not None:
         raise MetricsError(
             f"quality_state {quality_state!r} MUST NOT carry a value "
@@ -353,9 +386,7 @@ def population_eligible(
         return False
     if run_algorithm_id != observation.get("algorithm_id"):
         return False
-    if store is None or not store.is_registered(observation.get("metric_definition_id")):
-        return False
-    return True
+    return store is not None and store.matches_observation(observation)
 
 
 def assert_population_admissible(terminal_status: str | None, surface: str) -> bool:

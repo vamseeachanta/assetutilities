@@ -154,7 +154,7 @@ class EgressGate:
             verdict = self.external_validator.validate(list(texts))
             available = True
             uncovered = list(verdict.get("uncovered", []))
-            if not verdict.get("ok", False):
+            if verdict.get("ok") is not True:
                 findings.append({"type": "external_validator", "detail": REDACTION})
         else:
             available = False

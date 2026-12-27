@@ -51,6 +51,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 import hashlib
+import math
 import re
 
 from assetutilities.workflow_api import identity
@@ -217,19 +218,7 @@ def make_output_record(
 
     refs = _validate_artifact_refs(artifact_refs)
 
-    if digest_contribution is None:
-        digest_contribution = DIGEST_INCLUDED
-    if digest_contribution not in (DIGEST_INCLUDED, DIGEST_EXCLUDED):
-        raise OutputContractError(
-            f"digest_contribution must be 'included' or 'excluded', got {digest_contribution!r}"
-        )
-    resolved_rule = None
-    if digest_contribution == DIGEST_EXCLUDED:
-        resolved_rule = _validate_exclusion_rule(exclusion_rule)
-    elif exclusion_rule is not None:
-        raise OutputContractError(
-            "exclusion_rule only applies when digest_contribution == 'excluded'"
-        )
+    digest_contribution, resolved_rule = _resolve_contribution(digest_contribution, exclusion_rule)
 
     return {
         "role": role,
@@ -248,14 +237,22 @@ def make_output_record(
     }
 
 
-def _is_digest_eligible(record: dict[str, Any]) -> bool:
-    """A curated output contributes to the equality digest iff it is labelled
-    curated AND its ``digest_contribution`` is ``included``."""
-    if not isinstance(record, dict):
-        raise OutputContractError("output record must be a dict")
-    if not is_curated_label(record.get("curated_label")):
-        return False
-    return record.get("digest_contribution", DIGEST_INCLUDED) == DIGEST_INCLUDED
+def _resolve_contribution(digest_contribution, exclusion_rule):
+    if digest_contribution is None:
+        digest_contribution = DIGEST_INCLUDED
+    if digest_contribution not in (DIGEST_INCLUDED, DIGEST_EXCLUDED):
+        raise OutputContractError(
+            f"digest_contribution must be 'included' or 'excluded', got {digest_contribution!r}"
+        )
+    resolved_rule = None
+    if digest_contribution == DIGEST_EXCLUDED:
+        resolved_rule = _validate_exclusion_rule(exclusion_rule)
+    elif exclusion_rule is not None:
+        raise OutputContractError(
+            "exclusion_rule only applies when digest_contribution == 'excluded'"
+        )
+
+    return digest_contribution, resolved_rule
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +269,9 @@ def _type_ok(spec: str, value: Any) -> bool:
     if spec == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if spec == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
+        return (isinstance(value, int) and not isinstance(value, bool)) or (
+            isinstance(value, float) and math.isfinite(value)
+        )
     if spec == "string":
         return isinstance(value, str)
     if spec == "array":
@@ -347,8 +346,28 @@ def output_equality_digest(
     digest. Undeclared normalization is presentation_only and never alters equality.
     Returns ``{"algorithm", "version", "digest", "input_digest_count"}``.
     """
+    content_digests = []
+    for record in outputs:
+        if not isinstance(record, dict):
+            raise OutputContractError("output record must be a dict")
+        if not is_curated_label(record.get("curated_label")):
+            continue
+        contribution, _ = _resolve_contribution(
+            record.get("digest_contribution"), record.get("exclusion_rule")
+        )
+        refs = _validate_artifact_refs(record.get("artifact_refs"))
+        if contribution == DIGEST_INCLUDED:
+            content_digests.extend(ref["content_digest"] for ref in refs)
+    ordered = sorted(content_digests)
+    digest = hashlib.sha256(identity.canonicalize(ordered).encode("utf-8")).hexdigest()
+
     if semantic_canonicalizer is not None:
         decl = _validate_semantic_declaration(semantic_canonicalizer)
+        # One file can name its exact bytes. A set must bind the whole sorted list.
+        if decl["raw_hash"] != digest and ordered != [decl["raw_hash"]]:
+            raise OutputContractError("semantic raw_hash does not match the current outputs")
+        if not _is_hex_sha256(decl["semantic_hash"]):
+            raise OutputContractError("semantic_hash must be a 64-char hex sha256")
         return {
             "algorithm": f"semantic:{decl['canonicalizer_id']}@{decl['canonicalizer_version']}",
             "version": OUTPUT_EQUALITY_DIGEST_VERSION,
@@ -357,14 +376,6 @@ def output_equality_digest(
             "explicit_approval": decl["explicit_approval"],
         }
 
-    content_digests = []
-    for record in outputs:
-        if not _is_digest_eligible(record):
-            continue
-        for ref in record["artifact_refs"]:
-            content_digests.append(ref["content_digest"])
-    ordered = sorted(content_digests)
-    digest = hashlib.sha256(identity.canonicalize(ordered).encode("utf-8")).hexdigest()
     return {
         "algorithm": OUTPUT_EQUALITY_DEFAULT,
         "version": OUTPUT_EQUALITY_DIGEST_VERSION,
@@ -382,6 +393,8 @@ def assert_output_equality(
     raises :class:`identity.OutputMismatchError` and mutates NOTHING
     (``reject_without_mutation``); equal digests are accepted.
     """
+    if not _is_hex_sha256(recorded_digest) or not _is_hex_sha256(observed_digest):
+        raise identity.OutputMismatchError("output equality requires two SHA-256 digests")
     return identity.assert_output_equality(
         recorded_digest, observed_digest, prior_record=prior_record
     )
@@ -407,12 +420,19 @@ def make_failure_normalization(
         "curated_diagnostic_digests": curated_diagnostic_digests,
         "replay_evidence": replay_evidence,
     }
+    _validate_failure_normalization(record)
+    return record
+
+
+def _validate_failure_normalization(record: dict[str, Any]) -> None:
     missing = [k for k in FAILURE_NORMALIZATION_REQUIRED if not record.get(k)]
     if missing:
         raise OutputContractError(
             f"failure normalization missing required fields: {missing}"
         )
-    return record
+    digests = record["curated_diagnostic_digests"]
+    if not isinstance(digests, (list, tuple)) or not all(map(_is_hex_sha256, digests)):
+        raise OutputContractError("curated_diagnostic_digests must contain only SHA-256 digests")
 
 
 def assert_status_requirements(status: str, record: dict[str, Any]) -> bool:
@@ -436,11 +456,7 @@ def assert_status_requirements(status: str, record: dict[str, Any]) -> bool:
             raise OutputContractError(
                 "a reproducible_failure run MUST carry a failure_signature (XOR discriminator)"
             )
-        missing = [k for k in FAILURE_NORMALIZATION_REQUIRED if not record.get(k)]
-        if missing:
-            raise OutputContractError(
-                f"reproducible_failure missing required normalization fields: {missing}"
-            )
+        _validate_failure_normalization(record)
         return True
     raise OutputContractError(f"unknown / non-terminal status for surfacing: {status!r}")
 
@@ -455,7 +471,7 @@ _VOL_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?
 _VOL_PID = re.compile(r"\bpid[=: ]\s*\d+", re.IGNORECASE)
 _VOL_HOST = re.compile(r"\bhost[=: ]\s*\S+", re.IGNORECASE)
 _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
-_VOL_UNIX_PATH = re.compile(r"(?:/[\w.\-]+)+/?")
+_VOL_UNIX_PATH = re.compile(r"(?<![\w./-])(?:/[\w.\-]+)+/?")
 
 # Markers after which the remainder of a file path is an importable module path.
 _MODULE_ROOT_MARKERS = ("site-packages/", "dist-packages/")

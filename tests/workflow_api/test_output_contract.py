@@ -214,7 +214,7 @@ def test_undeclared_semantic_canonicalizer_fails_closed():
     decl = {
         "canonicalizer_id": "sortcols",
         "canonicalizer_version": "1.0.0",
-        "raw_hash": _digest("raw"),
+        "raw_hash": _digest("x"),
         "semantic_hash": _digest("sem"),
         "explicit_approval": "owner@ok",
     }
@@ -698,3 +698,80 @@ def _load_fold():
     finally:
         del sys.modules[spec.name]
     return module.fold
+
+
+@pytest.mark.parametrize("bad", [None, "unknown", "g" * 64])
+def test_invalid_digests_never_establish_equality(bad):
+    with pytest.raises(identity.OutputMismatchError):
+        output_contract.assert_output_equality(bad, bad)
+
+
+def _load_output(load):
+    return _curated_output(refs=(f"load_kN\n{load}\n",), media_type="text/csv")
+
+
+def test_null_contribution_still_counts_the_load():
+    for load, prefix in [(100, "b0b6724b"), (200, "4a3a7a55")]:
+        record = dict(_load_output(load), digest_contribution=None)
+        result = output_contract.output_equality_digest([record])
+        assert result["input_digest_count"] == 1
+        assert result["digest"].startswith(prefix)
+
+
+@pytest.mark.parametrize("contribution", ["excluded", "typo"])
+def test_digest_rejects_undeclared_exclusion(contribution):
+    record = dict(_load_output(100), digest_contribution=contribution)
+    with pytest.raises(output_contract.OutputContractError):
+        output_contract.output_equality_digest([record])
+
+
+def test_semantic_declaration_is_bound_to_current_load():
+    declaration = {
+        "canonicalizer_id": "sortcols",
+        "canonicalizer_version": "1",
+        "raw_hash": _digest("load_kN\n100\n"),
+        "semantic_hash": _digest("load_kN\n100\n"),
+        "explicit_approval": True,
+    }
+    with pytest.raises(output_contract.OutputContractError, match="raw_hash"):
+        output_contract.output_equality_digest(
+            [_load_output(200)], semantic_canonicalizer=declaration
+        )
+    declaration["raw_hash"] = declaration["semantic_hash"] = _digest("load_kN\n200\n")
+    result = output_contract.output_equality_digest(
+        iter([_load_output(200)]), semantic_canonicalizer=declaration
+    )
+    assert result["digest"].startswith("dd72f346")
+
+
+def test_digest_requires_artifact_evidence():
+    with pytest.raises(output_contract.OutputContractError, match="artifact_refs"):
+        output_contract.output_equality_digest([dict(_load_output(100), artifact_refs=[])])
+
+
+@pytest.mark.parametrize("depth", [float("nan"), float("inf"), -float("inf")])
+def test_numeric_depth_must_be_finite(depth):
+    with pytest.raises(output_contract.OutputContractError, match="depth_m"):
+        output_contract.assert_payload_conforms(_schema(), {"depth_m": depth})
+
+
+def test_failure_signature_preserves_stress_units():
+    def signature(unit):
+        return output_contract.failure_signature(
+            phase="solve", code="overload", detail=f"stress = 2 {unit}"
+        )
+
+    assert signature("N/m2") != signature("N/mm2")
+
+
+@pytest.mark.parametrize("digests", [[None], [_digest("log"), "bad"], _digest("log")])
+def test_diagnostics_require_individual_digests(digests):
+    record = dict(
+        failure_phase="solve", failure_code="E1",
+        failure_signature=output_contract.failure_signature(phase="solve", code="E1"),
+        curated_diagnostic_digests=digests, replay_evidence="log",
+    )
+    with pytest.raises(output_contract.OutputContractError, match="diagnostic"):
+        output_contract.make_failure_normalization(**record)
+    with pytest.raises(output_contract.OutputContractError, match="diagnostic"):
+        output_contract.assert_status_requirements("reproducible_failure", record)
