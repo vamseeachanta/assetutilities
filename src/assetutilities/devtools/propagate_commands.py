@@ -230,22 +230,37 @@ if __name__ == "__main__":
         
         commands_dir = repo_path / ".agent-os" / "commands"
         
+        # Check every destination before copying any file, so a refused
+        # command cannot leave the others installed but unregistered.
+        targets = {}
         for cmd_name, cmd_info in self.commands_found.items():
-            source_file = cmd_info["file"]
-            
-            # Generate target filename
             target_name = cmd_name.lstrip('/').replace('-', '_') + ".py"
             target_file = commands_dir / target_name
-            
+            if target_file.is_dir():
+                logger.error("    Command path is a directory: %s", target_file)
+                return []
+            if not self.force and (target_file.exists() or target_file.is_symlink()):
+                logger.error("    Refusing to overwrite %s without --force", target_file)
+                return []
+            targets[cmd_name] = (cmd_info["file"], target_file)
+
+        created = []
+        for cmd_name, (source_file, target_file) in targets.items():
+            existed = target_file.exists() or target_file.is_symlink()
             try:
-                # Copy the file
                 shutil.copy2(source_file, target_file)
-                copied_files.append(cmd_name)
-                logger.debug(f"    Copied {cmd_name}")
-                
             except Exception as e:
                 logger.error(f"    Failed to copy {cmd_name}: {e}")
-        
+                # Remove only the files this run created; a file replaced
+                # under --force was already overwritten and stays replaced.
+                for path in created:
+                    path.unlink(missing_ok=True)
+                return []
+            if not existed:
+                created.append(target_file)
+            copied_files.append(cmd_name)
+            logger.debug(f"    Copied {cmd_name}")
+
         return copied_files
     
     def create_command_registry(self, repo_path: Path, commands: List[str]):
@@ -254,12 +269,9 @@ if __name__ == "__main__":
         
         # Load existing registry if exists
         existing_registry = {}
-        if registry_file.exists() and not self.force:
-            try:
-                with open(registry_file, 'r') as f:
-                    existing_registry = json.load(f)
-            except:
-                pass
+        if registry_file.exists():
+            with open(registry_file, 'r') as f:
+                existing_registry = json.load(f)
         
         # Build new registry
         registry = {
@@ -289,6 +301,8 @@ if __name__ == "__main__":
     def create_commands_documentation(self, repo_path: Path, commands: List[str]):
         """Create COMMANDS.md documentation file."""
         doc_file = repo_path / "COMMANDS.md"
+        if not self.force and (doc_file.exists() or doc_file.is_symlink()):
+            return True
         
         content = [
             "# Custom Slash Commands",
@@ -347,6 +361,10 @@ if __name__ == "__main__":
             # Step 2: Copy command files
             copied_commands = self.copy_command_files(repo_path)
             result["commands_installed"] = copied_commands
+            missing = self.commands_found.keys() - set(copied_commands)
+            if missing:
+                result["errors"].append("Not installed: " + ", ".join(sorted(missing)))
+                return result
             
             # Step 3: Create command registry
             self.create_command_registry(repo_path, copied_commands)
