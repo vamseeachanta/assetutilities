@@ -124,8 +124,11 @@ class OutputMismatchError(IdentityError):
 # A bare "units-bearing numeric": a number immediately followed by a unit token
 # (letters / % / common symbols) with nothing else. Dates ("2026-07-11") and
 # plain identifiers do not match, so they are not falsely rejected.
+_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_UNIT_FACTOR = r"[A-Za-z%µμ°Ω]+(?:(?:\^|\*\*)[+-]?\d+|[23²³])?"
 _UNITS_BEARING_RE = re.compile(
-    r"^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s*[A-Za-z%µμ°Ω/·]+\s*$"
+    rf"^\s*(?!{_NUMBER}\s*$){_NUMBER}(?:\s+1\s*/\s*|\s*(?:/\s*)?)"
+    rf"{_UNIT_FACTOR}(?:\s*[/·*]\s*{_UNIT_FACTOR})*\s*$"
 )
 
 
@@ -157,12 +160,18 @@ def _number_canonical(value: Any) -> str:
         raise IdentityError(f"unsupported numeric type: {type(value).__name__}")
     if dec == 0:
         return "0"
-    # normalize() collapses 5.00 -> 5 and 1000 -> 1E+3; format 'f' re-expands to
-    # plain decimal so 1e3, 1000 and Decimal('1E3') all render as "1000".
-    return format(dec.normalize(), "f")
+    # Decimal.normalize() rounds to the active context before removing zeros.
+    text = format(dec, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def _canon(value: Any) -> str:
+def _nonblank(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _canon(value: Any, *, unit_field: bool = False) -> str:
+    if unit_field and not _nonblank(value):
+        raise IdentityError("an explicit unit must be a nonblank string")
     if value is None:
         return "null"
     if value is True:
@@ -170,7 +179,9 @@ def _canon(value: Any) -> str:
     if value is False:
         return "false"
     if isinstance(value, str):
-        _reject_if_units_bearing(value)
+        # Only an explicit unit field may use a reciprocal such as 1/s.
+        if not (unit_field and re.match(r"^\s*1\s*/", value)):
+            _reject_if_units_bearing(value)
         return json.dumps(unicodedata.normalize("NFC", value), ensure_ascii=False)
     if isinstance(value, (int, float, Decimal)):
         return _number_canonical(value)
@@ -178,14 +189,15 @@ def _canon(value: Any) -> str:
         return "[" + ",".join(_canon(v) for v in value) + "]"
     if isinstance(value, dict):
         parts = []
+        seen = set()
         # RFC 8785: sort object keys by UTF-16 code-unit order.
-        for key in sorted(value, key=lambda k: _utf16_sort_key(k)):
-            if not isinstance(key, str):
-                raise IdentityError(
-                    f"object keys must be strings, got {type(key).__name__}"
-                )
-            enc_key = json.dumps(unicodedata.normalize("NFC", key), ensure_ascii=False)
-            parts.append(enc_key + ":" + _canon(value[key]))
+        for key in sorted(value, key=_utf16_sort_key):
+            name = unicodedata.normalize("NFC", key)
+            if name in seen:
+                raise IdentityError(f"duplicate normalized key: {name!r}")
+            seen.add(name)
+            encoded = _canon(value[key], unit_field=key == "unit" and "value" in value)
+            parts.append(json.dumps(name, ensure_ascii=False) + ":" + encoded)
         return "{" + ",".join(parts) + "}"
     raise IdentityError(f"cannot canonicalize value of type {type(value).__name__}")
 
@@ -319,6 +331,16 @@ def input_set_id(inputs: Iterable[Any]) -> str:
     return canonical_digest("input_set_id", components)
 
 
+def _parameter_keys(value: Any) -> Iterable[str]:
+    if isinstance(value, dict):
+        yield from value
+        for item in value.values():
+            yield from _parameter_keys(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _parameter_keys(item)
+
+
 def run_id(
     *,
     algorithm_version_id: Any,
@@ -343,7 +365,7 @@ def run_id(
         )
     if not isinstance(execution_parameters, dict):
         raise IdentityError("execution_parameters must be a dict")
-    forb = set(execution_parameters) & set(RUN_ID_FORBIDDEN)
+    forb = set(RUN_ID_FORBIDDEN).intersection(_parameter_keys(execution_parameters))
     if forb:
         raise IdentityError(
             f"run_id forbids run-scoped/PII components in execution_parameters: {sorted(forb)}"
@@ -381,13 +403,13 @@ def check_eligibility(
     ``implicit_seed``, ``implicit_execution_default``.
     """
     reasons = []
-    if not clean_tree:
+    if clean_tree is not True:
         reasons.append("dirty_source")
-    if not commit_known or not commit:
+    if commit_known is not True or not _nonblank(commit):
         reasons.append("unknown_revision")
-    if not input_schema_version or not output_schema_version:
+    if not _nonblank(input_schema_version) or not _nonblank(output_schema_version):
         reasons.append("unpinned_schema")
-    if not environment_digest:
+    if not _nonblank(environment_digest):
         reasons.append("missing_environment_digest")
     if seed is None:
         reasons.append("implicit_seed")
@@ -493,6 +515,8 @@ def assert_output_equality(
     :class:`OutputMismatchError` and mutate NOTHING (``prior_record`` is never
     written to). Equal digests are accepted.
     """
+    if not _nonblank(recorded_digest) or not _nonblank(observed_digest):
+        raise OutputMismatchError("output_equality requires two nonblank digests")
     if recorded_digest != observed_digest:
         raise OutputMismatchError(
             "output_equality mismatch under "

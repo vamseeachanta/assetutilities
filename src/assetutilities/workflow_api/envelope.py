@@ -106,6 +106,19 @@ def input_hash(cfg: dict) -> str:
     return _sha256_hexdigest(canonical_input(cfg))
 
 
+def _array_result(value):
+    """Encode the complete array in logical order, independent of print options."""
+    # Use the array interface so plain JSON workflows need no NumPy import.
+    dtype = getattr(value, "dtype", None)
+    if hasattr(value, "__array_interface__") and dtype is not None and not dtype.hasobject:
+        return {
+            "__ndarray__": hashlib.sha256(value.tobytes(order="C")).hexdigest(),
+            "shape": value.shape,
+            "dtype": dtype.descr,
+        }
+    raise TypeError(f"unsupported result type: {type(value).__name__}")
+
+
 def result_hash(payload: dict) -> str:
     """Hash a standardized result payload.
 
@@ -120,13 +133,13 @@ def result_hash(payload: dict) -> str:
         canon = {
             "kind": "files",
             "files": sorted(
-                (f.get("relative_path", f["basename"]), f["sha256"])
+                (f["relative_path"] if "relative_path" in f else f["basename"], f["sha256"])
                 for f in payload.get("outputs", [])
             ),
         }
     else:
         canon = payload
-    return _sha256_hexdigest(json.dumps(canon, sort_keys=True, default=str))
+    return _sha256_hexdigest(json.dumps(canon, sort_keys=True, default=_array_result))
 
 
 def compute_reproducible(rerun_fn: Callable[[], str], first_hash: str, verify: bool) -> bool | None:
@@ -139,7 +152,10 @@ def compute_reproducible(rerun_fn: Callable[[], str], first_hash: str, verify: b
     if not verify:
         return None
     second_hash = rerun_fn()
-    return second_hash == first_hash
+    return (
+        all(isinstance(h, str) and h.strip() for h in (first_hash, second_hash))
+        and second_hash == first_hash
+    )
 
 
 @dataclass

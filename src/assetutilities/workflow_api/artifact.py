@@ -41,6 +41,7 @@ Design invariants (from the approved+remediated #3429 plan):
 
 from __future__ import annotations
 
+from pathlib import PureWindowsPath
 from typing import Any
 import hashlib
 
@@ -166,7 +167,7 @@ def storage_locator_for(content_digest: Any) -> str:
 
 
 def _is_unsafe_locator(locator: str) -> bool:
-    if locator.startswith("/") or locator.startswith("~"):
+    if locator.startswith(("/", "~", "file:")) or PureWindowsPath(locator).drive:
         return True  # absolute path or home reference
     if "\\" in locator:
         return True  # UNC (\\server\share) or a windows/backslash path
@@ -299,8 +300,11 @@ def structured_artifact(
 # integrity: re-hash the actual bytes; the manifest is untrusted
 # ---------------------------------------------------------------------------
 
+_OMITTED = object()
+
+
 def verify_integrity(
-    record: dict[str, Any], *, stored_bytes: Any = None, structured_object: Any = None
+    record: dict[str, Any], *, stored_bytes: Any = _OMITTED, structured_object: Any = _OMITTED
 ) -> bool:
     """Re-hash the object's actual bytes and reject any disagreeing manifest.
 
@@ -311,21 +315,21 @@ def verify_integrity(
     hand-forged manifest digest. The storage locator is also re-checked against
     the recomputed digest.
     """
-    if (stored_bytes is None) == (structured_object is None):
+    if (stored_bytes is _OMITTED) == (structured_object is _OMITTED):
         raise ArtifactError("provide exactly one of stored_bytes / structured_object")
     asserted = record.get("content_digest")
-    if stored_bytes is not None:
-        actual = physical_byte_digest(stored_bytes)
-    else:
-        actual = structured_object_digest(structured_object)
+    if structured_object is not _OMITTED:
+        stored_bytes = structured_stored_bytes(structured_object)
+    actual = physical_byte_digest(stored_bytes)
     if actual != asserted:
         raise IntegrityError(
             f"content_digest mismatch: actual bytes hash to {actual} but the "
             f"manifest asserts {asserted!r}; bytes win, manifest rejected"
         )
-    locator = record.get("storage_locator")
-    if locator is not None:
-        validate_storage_locator(locator, actual)
+    size = record.get("size_bytes")
+    if type(size) is not int or size != len(bytes(stored_bytes)):
+        raise IntegrityError("size_bytes mismatch with stored bytes")
+    validate_storage_locator(record.get("storage_locator"), actual)
     return True
 
 
@@ -335,6 +339,14 @@ def verify_integrity(
 
 def _role_kind(role: Any) -> Any:
     return role.get("kind") if isinstance(role, dict) else role
+
+
+def _evidence_leaks_path(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_evidence_leaks_path(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_evidence_leaks_path(v) for v in value)
+    return isinstance(value, str) and _is_unsafe_locator(value.strip())
 
 
 def _license_permits_public(evidence: Any) -> tuple[bool, str]:
@@ -348,17 +360,19 @@ def _license_permits_public(evidence: Any) -> tuple[bool, str]:
     if not isinstance(evidence, dict):
         return False, "unstructured_license_evidence"
     redistribution = evidence.get("redistribution")
+    if not isinstance(redistribution, str):
+        return False, "redistribution_not_public"
     if redistribution in _NON_PUBLIC_REDISTRIBUTION:
         return False, f"redistribution_{redistribution}"
     if redistribution != "public":
         return False, "redistribution_not_public"
     license_id = evidence.get("license")
-    if not license_id or license_id == "ambiguous":
+    if not isinstance(license_id, str) or license_id.strip().casefold() in {
+        "", "ambiguous", "unknown"
+    }:
         return False, "ambiguous_license"
-    # a license reference that leaks a filesystem path is not publicly projectable.
-    for value in evidence.values():
-        if isinstance(value, str) and _is_unsafe_locator(value):
-            return False, "path_leak"
+    if _evidence_leaks_path(evidence):
+        return False, "path_leak"
     return True, "public_redistributable"
 
 
@@ -384,6 +398,8 @@ def project_reference_residency(
     rights absent from the artifact's byte-intrinsic evidence.
     """
     kind = _role_kind(role)
+    if not isinstance(kind, str):
+        return _excluded(record, "ambiguous_role")
     if kind in EXCLUDED_ROLE_KINDS:
         return _excluded(record, f"role_excluded:{kind}")
     if kind not in ELIGIBLE_ROLE_KINDS:

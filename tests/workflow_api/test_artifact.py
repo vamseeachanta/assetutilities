@@ -331,3 +331,45 @@ def test_structured_content_digest_is_plain_hash_of_stored_bytes():
     # and it round-trips through verify_integrity as a physical re-hash of stored bytes
     rec = artifact.structured_artifact(obj, media_type="application/json", native_format="jcs")
     assert artifact.verify_integrity(rec, stored_bytes=stored) is True
+
+
+@pytest.mark.parametrize("license_id", [True, "  ", " Ambiguous ", "UNKNOWN"])
+def test_invalid_license_is_excluded(license_id):
+    evidence = dict(_public_license(), license=license_id)
+    record = artifact.structured_artifact({}, license_evidence_ref=evidence)
+    projection = artifact.project_reference_residency(record, "curated_native_output")
+    assert projection["class"] == artifact.CLASS_EXCLUDED
+
+
+@pytest.mark.parametrize("path", ["C:/local/LICENSE", ["/local/LICENSE"], {"refs": ["../LICENSE"]}])
+def test_evidence_paths_are_checked_recursively(path):
+    evidence = dict(_public_license(), evidence_path=path)
+    record = artifact.structured_artifact({}, license_evidence_ref=evidence)
+    projection = artifact.project_reference_residency(record, "curated_native_output")
+    assert projection["class"] == artifact.CLASS_EXCLUDED
+    assert projection["reason"] == "path_leak"
+
+
+@pytest.mark.parametrize("change", [{"size_bytes": 0}, {"storage_locator": None}])
+def test_integrity_requires_correct_size_and_locator(change):
+    record = artifact.physical_artifact(b"abc", media_type="text/plain", native_format="txt")
+    with pytest.raises(artifact.ArtifactError):
+        artifact.verify_integrity({**record, **change}, stored_bytes=b"abc")
+
+
+@pytest.mark.parametrize(
+    "rights, role", [(["public"], "curated_native_output"), ("public", {"kind": []})]
+)
+def test_non_scalar_policy_is_excluded(rights, role):
+    evidence = dict(_public_license(), redistribution=rights)
+    record = artifact.structured_artifact({}, license_evidence_ref=evidence)
+    assert artifact.project_reference_residency(record, role)["class"] == artifact.CLASS_EXCLUDED
+
+
+def test_integrity_of_explicit_null():
+    record = artifact.structured_artifact(None)
+    assert record["size_bytes"] == 4
+    assert artifact.verify_integrity(record, structured_object=None)
+    assert artifact.verify_integrity(record, stored_bytes=b"null")
+    with pytest.raises(artifact.ArtifactError):
+        artifact.verify_integrity(record, stored_bytes=b"null", structured_object=None)

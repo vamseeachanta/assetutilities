@@ -184,3 +184,24 @@ def test_non_real_value_is_refused_naming_its_type(value):
 @pytest.mark.parametrize("value", [np.float32("nan"), np.float64("inf"), np.float16("-inf")])
 def test_non_finite_numpy_value_is_refused(value):
     assert refused_field({"value": value, "from_unit": "m", "to_unit": "ft"}) == "value"
+
+
+def test_temperature_difference_survives_cancellation():
+    # NIST SP 330, section 2. A Celsius interval has the same size in kelvins.
+    assert convert(10, "(degC/m)*m", "K")["result"]["value"] == pytest.approx(10)
+    assert convert(-10, "K", "degF/ft*ft")["result"]["value"] == pytest.approx(-18)
+    assert convert(10, "(degC)", "K")["result"]["value"] == pytest.approx(283.15)
+
+
+def test_plane_and_solid_angles_have_different_powers():
+    # NIST SP 330, section 5. Convert each angular factor independently.
+    assert refused_field({"value": 1, "from_unit": "degree", "to_unit": "sr"}) == "to_unit"
+    assert convert(1, "degree**2", "sr")["result"]["value"] == pytest.approx((np.pi / 180)**2)
+
+
+@pytest.mark.parametrize("field", ["from_unit", "to_unit"])
+def test_logarithmic_rate_is_refused_by_field(field):
+    payload = {"value": 3, "from_unit": "dB/km", "to_unit": "dB/m"}
+    if field == "to_unit":
+        payload["from_unit"] = "1/km"
+    assert refused_field(payload) == field

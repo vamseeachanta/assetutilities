@@ -161,6 +161,7 @@ def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> pint.Unit:
         raise ToolInputError(field, f"must be at most {MAX_UNIT_LENGTH} characters")
     text = text.strip()
     parts: list[str] = []
+    names = []
     position, previous = 0, ""
     while position < len(text):
         match = _TOKEN.match(text, position)
@@ -171,18 +172,30 @@ def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> pint.Unit:
             )
         previous = match.lastgroup or ""
         token = match.group(previous)
-        parts.append(_resolve_name(ureg, field, token) if previous == "name" else token)
+        if previous == "name":
+            names.append(len(parts))
+            token = _resolve_name(ureg, field, token)
+        parts.append(token)
         position = match.end()
     try:
-        return ureg.parse_units(" ".join(parts))
+        # Pint cancels factors before inferring intervals, e.g. (degC/m)*m.
+        if len(names) > 1:
+            for index in names:
+                delta = "delta_" + ureg.get_name(parts[index])
+                if delta in ureg._units:
+                    parts[index] = delta
+        unit = ureg.parse_units(" ".join(parts))
+        # Force lazy resolution here so invalid compounds retain their field.
+        _ = unit.dimensionality
+        return unit
     except Exception as error:  # pint raises tokenizer, syntax and type errors here
         raise ToolInputError(field, f"cannot be read as a unit: {error}") from error
 
 
-def _has_angle(ureg: pint.UnitRegistry, unit: pint.Unit) -> bool:
-    """True when the unit reduces to radians, whatever its name or prefix."""
+def _angle_power(ureg: pint.UnitRegistry, unit: pint.Unit) -> float:
+    """Count radian factors, including powers from derived units such as sr."""
     _, root = ureg.get_root_units(unit, check_nonmult=False)
-    return "radian" in root._units
+    return root._units.get("radian", 0)
 
 
 def _custom_units(units: tuple[pint.Unit, ...]) -> list[str]:
@@ -251,12 +264,8 @@ def mcp_tool(payload: dict) -> dict:
             f"cannot convert '{source}' {source.dimensionality} "
             f"to '{target}' {target.dimensionality}",
         )
-    if _has_angle(ureg, source) != _has_angle(ureg, target):
-        raise ToolInputError(
-            "to_unit",
-            f"'{source}' and '{target}' differ by an angle; apply the factor "
-            "(2 pi radians per cycle) explicitly",
-        )
+    if _angle_power(ureg, source) != _angle_power(ureg, target):
+        raise ToolInputError("to_unit", f"'{source}' and '{target}' have different angle powers")
     quantity = ureg.Quantity(value, source)
     absolute_temperature = source.dimensionality == {"[temperature]": 1} and not any(
         name.startswith("delta_") for unit in (source, target) for name in unit._units

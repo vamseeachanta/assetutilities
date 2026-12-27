@@ -12,7 +12,7 @@ ones), and identity is fail-closed / re-derivable from a verified clean context.
 from __future__ import annotations
 
 import inspect
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pytest
 
@@ -409,3 +409,54 @@ def test_envelope_hashes_are_evidence_not_identity():
     assert a["run_id"] == b["run_id"]
     # identity is bound to the VERIFIED clean commit, not the best-effort sha
     assert a["algorithm_version_id"] == b["algorithm_version_id"]
+
+
+@pytest.mark.parametrize("missing", [None, "", "  ", False])
+def test_missing_digests_cannot_establish_equality(missing):
+    with pytest.raises(identity.OutputMismatchError):
+        identity.assert_output_equality(missing, missing)
+
+
+def test_run_limits_are_independent_of_decimal_precision():
+    def run(limit):
+        return _derive(execution_parameters={"limit": limit})["run_id"]
+
+    expected = run(Decimal("0.9960"))
+    with localcontext() as context:
+        context.prec = 2
+        assert run(0.996) != run(1.04)
+        assert run(0.996) == expected
+
+
+@pytest.mark.parametrize("change", [
+    {"clean_tree": "false"}, {"commit_known": "false"}, {"clean_git_commit": " "},
+    {"input_schema_version": " "}, {"output_schema_version": " "}, {"environment_digest": " "},
+])
+def test_invalid_verification_evidence_cannot_mint_id(change):
+    with pytest.raises(identity.EligibilityError):
+        _derive(**change)
+
+
+@pytest.mark.parametrize("quantity", ["7850 kg/m3", "9.81 m/s^2", "9.81 m/s**2", "50 1/s"])
+def test_bare_compound_quantity_is_rejected(quantity):
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": quantity})
+
+
+def test_explicit_reciprocal_unit_is_valid():
+    assert identity.canonicalize("1e3") == '"1e3"'
+    frequency = {"value": 50, "unit": "1/s"}
+    assert identity.canonicalize(frequency) == '{"unit":"1/s","value":50}'
+    with pytest.raises(identity.IdentityError):
+        identity.canonicalize({"value": 50, "unit": "5 kg"})
+
+
+def test_normalized_keys_cannot_discard_measurements():
+    with pytest.raises(identity.IdentityError, match="duplicate"):
+        identity.canonicalize({"Café": 120, "Cafe\u0301": 85})
+
+
+@pytest.mark.parametrize("solver", [{"retry_count": 1}, [{"retry_count": 2}]])
+def test_nested_retry_metadata_is_rejected(solver):
+    with pytest.raises(identity.IdentityError, match="retry_count"):
+        _derive(execution_parameters={"solver": solver})

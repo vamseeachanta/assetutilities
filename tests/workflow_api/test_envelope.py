@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import numpy as np
+import pytest
+
 from assetutilities.workflow_api.envelope import (
     ResultEnvelope,
     code_version,
@@ -89,3 +92,34 @@ def test_reproducible_not_hardcoded_default_none():
 def test_reproducible_computed_true_and_false():
     assert compute_reproducible(lambda: "same", "same", verify=True) is True
     assert compute_reproducible(lambda: "drift", "same", verify=True) is False
+
+
+def test_reproducibility_checks_entire_array():
+    def digest(values):
+        return result_hash({"kind": "in_memory", "value": values})
+
+    values = np.full(1200, 0.8)
+    changed = values.copy()
+    changed[600] = 1.4
+    first = digest(values)
+    assert compute_reproducible(lambda: digest(changed), first, True) is False
+    assert first == digest(values.copy())
+    assert first != digest(values.reshape(30, 40))
+    assert first != digest(values.view(np.int64))
+
+
+def test_result_hash_refuses_unsupported_objects():
+    with pytest.raises(TypeError):
+        result_hash({"kind": "in_memory", "value": object()})
+
+
+@pytest.mark.parametrize("missing", [None, "", "  ", False])
+def test_missing_hash_is_not_reproducible(missing):
+    assert compute_reproducible(lambda: missing, missing, True) is False
+
+
+def test_relative_path_needs_no_basename():
+    output = {"relative_path": "run/a.csv", "sha256": "a" * 64}
+    before = result_hash({"kind": "files", "outputs": [output]})
+    output["basename"] = "a.csv"
+    assert result_hash({"kind": "files", "outputs": [output]}) == before
