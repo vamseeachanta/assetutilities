@@ -156,3 +156,52 @@ def test_missing_input_and_missing_callable(tmp_path, capsys):
         generate(tmp_path, "mcp", spec)
     assert "missing_call" in capsys.readouterr().err
     assert not (tmp_path / "src").exists()
+
+
+def test_numeric_field_must_lead_the_message(tmp_path, monkeypatch):
+    """A message that names the field later, not first, is the wrong rejected field (#420 read)."""
+    from assetutilities import math_helpers
+
+    generate(tmp_path, "numeric", "numeric_contracts.yaml")
+    module = runpy.run_path(str(tmp_path / "tests/test_numeric_contracts.py"))
+    row = next(r for r in module["CASES"] if r["id"].endswith("-x-str"))
+    module["test_contract"](row)
+
+    def wrong(**kwargs):
+        raise ValueError("x0 must be numeric to interpolate x")
+
+    monkeypatch.setattr(math_helpers, "linear_interp", wrong)
+    with pytest.raises(AssertionError):
+        module["test_contract"](row)
+
+
+def test_numeric_regression_reaching_another_field_fails(tmp_path, monkeypatch):
+    """True read as 1.0 for od_m trips the wt_m check, whose message also names od_m."""
+    from assetutilities import math_helpers
+
+    spec = tmp_path / "inertia.yaml"
+    spec.write_text(
+        "contracts:\n"
+        "  - call: assetutilities.math_helpers:pipe_moment_of_inertia\n"
+        "    baseline: {od_m: 2, wt_m: 0.6}\n"
+        "    fields:\n"
+        "      od_m:\n"
+        "        accept: [int, float]\n"
+        "        reject: [bool]\n"
+        "        raises: ValueError\n"
+        "        field: od_m\n"
+    )
+    generator.main(["numeric", str(spec), "--out", str(tmp_path / "out")])
+    module = runpy.run_path(str(tmp_path / "out/tests/test_numeric_contracts.py"))
+    row = next(r for r in module["CASES"] if r["id"].endswith("-od_m-bool"))
+    module["test_contract"](row)
+    original = math_helpers.pipe_moment_of_inertia
+
+    def regressed(od_m, wt_m):
+        return original(float(od_m) if isinstance(od_m, bool) else od_m, wt_m)
+
+    monkeypatch.setattr(math_helpers, "pipe_moment_of_inertia", regressed)
+    with pytest.raises(ValueError, match=r"^wt_m \(0\.6\) must be less than od_m/2 \(0\.5\)$"):
+        regressed(od_m=True, wt_m=0.6)
+    with pytest.raises(AssertionError):
+        module["test_contract"](row)
