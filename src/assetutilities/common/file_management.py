@@ -172,42 +172,11 @@ class FileManagement:
     def get_file_management_output_directory(self, cfg: Any) -> pathlib.Path:
         output_directory = cfg.file_management.get("output_directory", None)
 
-        # Use analysis root folder if output directory is not provided
-        file_management_output_directory = output_directory
-        dir_is_valid = False
-        if file_management_output_directory is None:
-            file_management_output_directory = cfg["Analysis"]["result_folder"]
-            dir_is_valid = True
+        if output_directory is None:
+            return pathlib.Path(cfg["Analysis"]["result_folder"])
 
-        # Check if user-provided-directory is valid
-        if not dir_is_valid:
-            analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
-            dir_is_valid, file_management_output_directory = is_dir_valid_func(
-                file_management_output_directory, analysis_root_folder
-            )
-
-        # Create user-provided-directory if not exists
-        if not dir_is_valid:
-            # Relative directories belong to the analysis root (where
-            # configure_result_folder also puts them), not to the caller's cwd.
-            # Joining keeps an absolute directory unchanged.
-            analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
-            file_management_output_directory = (
-                pathlib.Path(analysis_root_folder) / file_management_output_directory
-            )
-            file_management_output_directory.mkdir(parents=True, exist_ok=True)
-
-            dir_is_valid, file_management_output_directory = is_dir_valid_func(
-                file_management_output_directory, analysis_root_folder
-            )
-
-        if not dir_is_valid:
-            raise ValueError(
-                f"Directory {file_management_output_directory} is not valid"
-            )
-        else:
-            file_management_output_directory = pathlib.Path(
-                file_management_output_directory
-            )
-
-        return file_management_output_directory
+        # Only inputs may fall back to the current working directory.
+        root = pathlib.Path(cfg["Analysis"]["analysis_root_folder"])
+        destination = root / output_directory
+        destination.mkdir(parents=True, exist_ok=True)
+        return destination

@@ -673,17 +673,10 @@ class Database:
                     time_interval = datetime.timedelta(
                         hours=cfg["time_interval_in_hours"]
                     )
-                    max_time = (
-                        parser.parse(max_time).replace(
-                            microsecond=0, second=0, minute=0
-                        )
-                        + time_interval
+                    # Intervals include the start and exclude the end.
+                    number_of_time_intervals = (
+                        (parser.parse(max_time) - min_time) // time_interval + 1
                     )
-                    number_of_time_intervals = int(
-                        (max_time - min_time) / time_interval
-                    )
-                    # DEBUG
-                    # number_of_time_intervals = 2
                     for time_interval_index in range(0, number_of_time_intervals):
                         # DEBUG
                         # for time_interval_index in range(0, 2):
@@ -846,10 +839,11 @@ class Database:
                 f"(columns: {df_columns})"
             )
 
-        row = df.iloc[0].to_list()
         placeholders = [f":v_{index}" for index in range(len(df_columns))]
+        # Reading the entire row can promote integer keys to float.
         parameters = {
-            f"v_{index}": self._as_bindable(value) for index, value in enumerate(row)
+            f"v_{index}": self._as_bindable(df.iat[0, index])
+            for index in range(len(df_columns))
         }
 
         update_columns = [column for column in df_columns if column != primary_key]
@@ -1101,56 +1095,32 @@ class Database:
         self, cfg_extreme_events: dict[str, Any]
     ) -> list[pd.DataFrame]:
         result_df_array = []
-        for set_index in range(0, len(cfg_extreme_events["sets"])):
-            cfg_setting = cfg_extreme_events["sets"][set_index]
-            df = getattr(self, cfg_setting["df"])
-            table_name = cfg_setting["table_name"]
-            temp_df = df[
-                (df.TableName == table_name) & (df.StatisticsClassId == 2)
-            ].copy()
-            statistics_df = self.format_table_statistics_df_for_extreme_events(
-                cfg_setting, temp_df
-            )
-            result_df = (
-                statistics_df.sort_values(
-                    by=cfg_setting["column_name"] + "_" + cfg_setting["statistic"],
-                    ascending=False,
-                )
-                .head(cfg_setting["number_of_events"])
-                .copy()
-            )
-            for quantity_index in range(0, len(cfg_setting["related_quantities"])):
-                cfg_related_quantity = cfg_setting["related_quantities"][quantity_index]
-                table_name = cfg_related_quantity["table_name"]
-                temp_df = df[
-                    (df.TableName == table_name) & (df.StatisticsClassId == 2)
-                ].copy()
-                temp_array = []
-                quantity_column_name = (
-                    cfg_related_quantity["column_name"]
-                    + "_"
-                    + cfg_related_quantity["statistic"]
-                )
-                if len(temp_df) > 0:
-                    statistics_df = self.format_table_statistics_df_for_extreme_events(
-                        cfg_related_quantity, temp_df
+        for setting in cfg_extreme_events["sets"]:
+            df = getattr(self, setting["df"])
+            quantities = [setting, *setting["related_quantities"]]
+            names = [q["column_name"] + "_" + q["statistic"] for q in quantities]
+            bounds = ["StartTime", "EndTime"]
+            for index, (quantity, name) in enumerate(zip(quantities, names)):
+                table = quantity["table_name"]
+                rows = df[(df.TableName == table) & (df.StatisticsClassId == 2)]
+                stats = self.format_table_statistics_df_for_extreme_events(quantity, rows)
+                if names.count(name) > 1:
+                    qualified = f"{table}.{name}"
+                    stats = stats.rename(columns={name: qualified})
+                    name = qualified
+                if index == 0:
+                    result_df = (
+                        stats.dropna(subset=[name])
+                        .sort_values(by=name, ascending=False)
+                        .head(setting["number_of_events"])
+                        .copy()
                     )
-                    for row_index in range(0, len(result_df)):
-                        try:
-                            related_quantity = statistics_df[
-                                statistics_df.StartTime
-                                == result_df.StartTime.iloc[row_index]
-                            ][quantity_column_name].iloc[0]
-                        except Exception as e:
-                            logger.debug(
-                                f"Related quantity unavailable for row "
-                                f"{row_index}: {e}"
-                            )
-                            related_quantity = None
-                        temp_array.append(related_quantity)
+                elif stats.empty or result_df.empty:
+                    result_df[name] = None
                 else:
-                    temp_array = [None] * len(result_df)
-                result_df[quantity_column_name] = temp_array
+                    result_df = result_df.join(
+                        stats.set_index(bounds), on=bounds, validate="many_to_one"
+                    )
             result_df_array.append(result_df)
 
         return result_df_array
@@ -1176,69 +1146,48 @@ class Database:
                 "Data not defined for formatting table statistics: "
                 "data_set_cfg must contain both 'x' and 'y'"
             )
-        statistics_df = pd.DataFrame()
-        for column_index in range(0, len(statistics_df_column_array)):
-            column_name = statistics_df_column_array[column_index]
-            if column_name == "StartTime":
-                import dateutil.parser
+        bounds = ["StartTime"]
+        if "EndTime" in temp_df:
+            bounds.append("EndTime")
+        measurements = [
+            self._statistic_series(temp_df, name, data_set_cfg["statistic"], bounds)
+            for name in statistics_df_column_array
+            if name not in bounds
+        ]
+        if not measurements:
+            return pd.DataFrame(columns=statistics_df_column_array)
+        # Outer alignment retains intervals where only one instrument reported.
+        aligned = pd.concat(measurements, axis=1).sort_index().reset_index()
+        return aligned[statistics_df_column_array]
 
-                column_df = temp_df[
-                    temp_df.ColumnName == statistics_df_column_array[1]
-                ].sort_values(by=["StartTime"])
-                StartTime_array = column_df.StartTime.to_list()
-                StartTime_array = [
-                    dateutil.parser.parse(item) for item in StartTime_array
-                ]
-                statistics_df[column_name] = StartTime_array
-            else:
-                column_df = temp_df[
-                    temp_df.ColumnName == statistics_df_column_array[column_index]
-                ].sort_values(by=["StartTime"])
-                column_df.fillna(0, inplace=True)
-                column_array = column_df[data_set_cfg["statistic"]].to_list()
-                if (len(column_df) > 0) and (
-                    column_df.ColumnDataType.iloc[0] == "float"
-                ):
-                    column_array = [float(item) for item in column_array]
-                statistics_df[column_name] = column_array
+    @staticmethod
+    def _statistic_series(
+        rows: pd.DataFrame, column: str, statistic: str, bounds: list[str]
+    ) -> pd.Series:
+        import pandas as pd
 
-        return statistics_df
+        data = rows[rows.ColumnName == column].copy()
+        for bound in bounds:
+            data[bound] = pd.to_datetime(data[bound], format="mixed")
+        values = data.set_index(bounds)[statistic].rename(column)
+        if not data.empty:
+            dtype = str(data.ColumnDataType.iloc[0]).lower().split("(")[0].strip()
+            if dtype in {
+                "float", "real", "decimal", "numeric", "double", "double precision",
+                "int", "integer", "smallint", "bigint", "tinyint",
+            }:
+                values = pd.to_numeric(values.replace(["nan", "NaN"], float("nan")))
+        return values
 
     def format_table_statistics_df_for_extreme_events(
         self, cfg_setting: dict[str, Any], temp_df: pd.DataFrame
     ) -> pd.DataFrame:
-        import pandas as pd
-
-        statistics_df_column_array = [
-            "StartTime",
-            "EndTime",
-            cfg_setting["column_name"],
-        ]
-        statistics_df = pd.DataFrame()
-        for column_index in range(0, len(statistics_df_column_array)):
-            column_name = statistics_df_column_array[column_index]
-            if column_name in ["StartTime", "EndTime"]:
-                import dateutil.parser
-
-                column_df = temp_df[
-                    temp_df.ColumnName == statistics_df_column_array[2]
-                ].sort_values(by=["StartTime"])
-                time_array = column_df[column_name].tolist()
-                time_array = [dateutil.parser.parse(item) for item in time_array]
-                statistics_df[column_name] = time_array
-            else:
-                column_df = temp_df[
-                    temp_df.ColumnName == statistics_df_column_array[column_index]
-                ].sort_values(by=["StartTime"])
-                column_df.fillna(0, inplace=True)
-                column_array = column_df[cfg_setting["statistic"]].tolist()
-                if column_df.ColumnDataType.iloc[0] == "float":
-                    column_array = [float(item) for item in column_array]
-                statistics_df[column_name + "_" + cfg_setting["statistic"]] = (
-                    column_array
-                )
-
-        return statistics_df
+        column = cfg_setting["column_name"]
+        statistic = cfg_setting["statistic"]
+        values = self._statistic_series(
+            temp_df, column, statistic, ["StartTime", "EndTime"]
+        )
+        return values.sort_index().reset_index(name=column + "_" + statistic)
 
     def get_create_table_sql_code_from_df(
         self,

@@ -53,6 +53,32 @@ def test_download_and_process_zip_mocked(monkeypatch, tmp_path):
     assert (tmp_path / "APDRawData_sample.csv").read_text() == payload
 
 
+def download_members(monkeypatch, tmp_path, members):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for name, data in members.items():
+            zipped.writestr(name, data)
+    response = requests.Response()
+    response.status_code = 200
+    response._content = archive.getvalue()
+    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: response)
+    cfg = {"input_data": {"out_directory": tmp_path}}
+    DownloadDataFromURL().download_and_process_zip("https://example.invalid/wells.zip", cfg)
+
+
+def test_all_depths_are_written(monkeypatch, tmp_path):
+    data = "depth\n" + "".join(f"{n}\n" for n in range(1, 201))
+    download_members(monkeypatch, tmp_path, {"log.csv": data})
+    assert (tmp_path / "wells_log.csv").read_text() == data
+
+
+def test_duplicate_outputs_rejected_before_extraction(monkeypatch, tmp_path):
+    members = {"A/log.csv": "depth\n50\n", "B/log.csv": "depth\n200\n"}
+    with pytest.raises(ValueError, match="wells_log.csv"):
+        download_members(monkeypatch, tmp_path, members)
+    assert not list(tmp_path.iterdir())
+
+
 def test_http_failure_writes_no_output(monkeypatch, tmp_path):
     """A failed HTTP status raises before ZIP processing; output set is empty."""
 

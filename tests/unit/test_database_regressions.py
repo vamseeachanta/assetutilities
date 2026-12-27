@@ -138,6 +138,21 @@ def db():
     instance.conn.close()
 
 
+def test_upsert_preserves_nanosecond_key(db):
+    original = 1767225600000000000
+    db.conn.execute("CREATE TABLE samples (id INTEGER PRIMARY KEY, load REAL)")
+    db.conn.execute("INSERT INTO samples VALUES (?, 15)", (original,))
+    sql, params = db.build_upsert_statement(
+        pd.DataFrame({"id": [original + 100], "load": [100.5]}),
+        {"table_name": "samples", "primary_key": "id"},
+    )
+    db.conn.execute(sql, params)
+    assert db.conn.execute("SELECT * FROM samples ORDER BY id").fetchall() == [
+        (original, 15),
+        (original + 100, 100.5),
+    ]
+
+
 class TestSaveToDb:
     def rows(self, db, table="t"):
         return pd.read_sql_query(f"select * from {table}", db.conn)
@@ -354,6 +369,26 @@ class TestTableStatistics:
         ((_name, frame),) = tables
         assert frame["c11"].tolist() == [2.0, 2.0]  # mean of each interval
 
+    @pytest.mark.parametrize("last", ["09:30", "09:45"])
+    def test_last_half_hour(self, db, tables, monkeypatch, last):
+        times = ["2020-01-01 09:05", f"2020-01-01 {last}"]
+        whole = pd.DataFrame([dict(ColumnName="time", Minimum=times[0], Maximum=times[1])])
+        readings = pd.DataFrame({"v": [10, 100]}, index=pd.to_datetime(times))
+
+        def traces(_table, column, _type, start, end, _time):
+            return readings[(readings.index >= start) & (readings.index < end)]
+
+        monkeypatch.setattr(db, "get_table_statistics_from_db", lambda _table: whole)
+        monkeypatch.setattr(db, "get_table_column_time_traces", traces)
+        cfg = {
+            "schema": "s",
+            "time_interval_in_hours": 0.5,
+            "sets": [{"table": "t", "columns": ["v"], "time": "time"}],
+        }
+        db.get_timeline_statistics(cfg, self.COLUMNS)
+        ((_name, frame),) = tables
+        assert frame["c10"].tolist() == [10, 100]
+
 
 def statistics(column, values, table="t"):
     return [
@@ -370,7 +405,66 @@ def statistics(column, values, table="t"):
     ]
 
 
+def largest_load(db, rows, related=None):
+    db.stats = pd.DataFrame(rows)
+    setting = {
+        "df": "stats",
+        "table_name": "t",
+        "column_name": "load",
+        "statistic": "Maximum",
+        "number_of_events": 2,
+        "related_quantities": [] if related is None else [
+            {"table_name": "w", "column_name": related, "statistic": "Maximum"}
+        ],
+    }
+    return db.perform_extreme_event_analysis({"sets": [setting]})[0]
+
+
 class TestExtremeEvents:
+    def test_same_quantity_in_two_tables(self, db):
+        rows = statistics("load", [100, 90]) + statistics("load", [12, 22], "w")
+        events = largest_load(db, rows, "load")
+        assert events["t.load_Maximum"].tolist() == [100, 90]
+        assert events["w.load_Maximum"].tolist() == [12, 22]
+
+    def test_statistics_align_by_time(self, db):
+        rows = statistics("load", [100, 200]) + statistics("wind", [0, 12, 30])[1:]
+        cfg = {"x": ["StartTime"], "y": ["load", "wind"], "statistic": "Maximum"}
+        frame = db.format_table_statistics_df(pd.DataFrame(rows), cfg)
+        assert frame["StartTime"].dt.day.tolist() == [1, 2, 3]
+        assert frame.loc[1, ["load", "wind"]].tolist() == [200, 12]
+        assert pd.isna(frame.loc[0, "wind"]) and pd.isna(frame.loc[2, "load"])
+
+    def test_missing_values_never_rank(self, db):
+        rows = statistics("load", [-20, 0])
+        rows[1]["Maximum"] = float("nan")
+        events = largest_load(db, rows)
+        assert events["load_Maximum"].tolist() == [-20]
+        cfg = {"x": ["StartTime"], "y": ["load"], "statistic": "Maximum"}
+        assert pd.isna(db.format_table_statistics_df(db.stats, cfg).loc[1, "load"])
+
+    def test_decimal_ranking(self, db):
+        rows = statistics("load", [9, 100])
+        for row in rows:
+            row["ColumnDataType"] = "decimal"
+        assert largest_load(db, rows)["load_Maximum"].tolist() == [100, 9]
+        rows[0]["Maximum"] = "invalid"
+        with pytest.raises(ValueError):
+            largest_load(db, rows)
+
+    def test_related_interval_must_match_both_bounds(self, db):
+        wind = statistics("wind", [5], "w")[0]
+        longer = dict(wind, EndTime="2020-01-07", Maximum="55")
+        events = largest_load(db, statistics("load", [100]) + [longer, wind], "wind")
+        assert events["wind_Maximum"].tolist() == [5]
+        unmatched = largest_load(db, statistics("load", [100]) + [longer], "wind")
+        assert unmatched["wind_Maximum"].isna().all()
+
+    def test_missing_column_in_existing_table(self, db):
+        assert largest_load(db, statistics("wind", [5])).empty
+        rows = statistics("load", [100]) + statistics("speed", [12], "w")
+        assert largest_load(db, rows, "wind")["wind_Maximum"].isna().all()
+
     def test_largest_events_carry_related_quantities(self, db):
         db.stats = pd.DataFrame(
             statistics("load", [5, 9, 7]) + statistics("wind", [1, 2], table="w")

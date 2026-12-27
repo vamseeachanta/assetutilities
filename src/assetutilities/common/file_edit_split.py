@@ -18,11 +18,20 @@ class FileSplit:
         file_extensions = cfg.file_management["files"]["files_in_current_directory"][
             "file_extensions"
         ]
-        for file_ext_item in file_extensions:
-            input_files = cfg["file_management"]["input_files"][file_ext_item]
-
-            for input_file in input_files:
-                self.process_split_settings(input_file, cfg)
+        inputs = [
+            path
+            for ext in file_extensions
+            for path in cfg["file_management"]["input_files"][ext]
+        ]
+        destinations = set()
+        for path in inputs:
+            for setting in cfg["split_settings"]:
+                output = self._output_path(path, setting["file_suffix"], cfg).resolve()
+                if output in destinations:
+                    raise ValueError(f"Duplicate split output: {output}")
+                destinations.add(output)
+        for path in inputs:
+            self.process_split_settings(path, cfg)
 
     def process_split_settings(self, input_file, cfg):
         split_settings = cfg["split_settings"]
@@ -37,24 +46,25 @@ class FileSplit:
         line_number_cfg = split_setting_item["end"]
         end_line = self.get_line_number_by_settings(line_number_cfg, input_file)
 
-        cfg_data_format = {
-            "io": input_file,
-            "start_line": start_line,
-            "end_line": end_line,
-        }
+        data = self.get_data({"io": input_file})
+        if (
+            type(start_line) is not int
+            or type(end_line) is not int
+            or not 1 <= start_line <= end_line <= len(data)
+        ):
+            raise ValueError(
+                f"Invalid split range {start_line} to {end_line} for {len(data)} lines"
+            )
+        return data[start_line - 1 : end_line]
 
-        data = self.get_data(cfg_data_format)
-
-        return data
+    @staticmethod
+    def _output_path(input_file, file_suffix, cfg):
+        directory = Path(cfg["Analysis"]["file_management_output_directory"])
+        return directory / (Path(input_file).stem + "_" + file_suffix)
 
     def save_data(self, data, input_file, file_suffix, cfg):
-        basename = Path(input_file).stem
-        if "output_directory" in cfg["Analysis"]:
-            output_directory = cfg["Analysis"]["output_directory"]
-        output_directory = cfg["Analysis"]["file_management_output_directory"]
-
-        file_name = os.path.join(output_directory, basename + "_" + file_suffix)
-        save_data.save_ascii_file_from_array(data, file_name)
+        file_name = self._output_path(input_file, file_suffix, cfg)
+        save_data.save_ascii_file_from_array(data, str(file_name))
 
     def get_line_number_by_settings(self, line_number_cfg, input_file):
         line_number = line_number_cfg.get("line_number", None)
@@ -62,9 +72,12 @@ class FileSplit:
             cfg_file = {"io": input_file, "basename": os.path.basename(input_file)}
             cfg_keyword_lines = {"io": cfg_file["io"], "line": line_number_cfg}
 
-            line_number = rd.from_ascii_file_get_line_number_containing_keywords(
+            matches = rd.from_ascii_file_get_line_number_containing_keywords(
                 cfg_keyword_lines
             )
+            if not matches:
+                raise ValueError("No matching line for split keyword")
+            line_number = matches[0]
 
         return line_number
 

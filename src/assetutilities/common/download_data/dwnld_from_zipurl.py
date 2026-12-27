@@ -51,16 +51,19 @@ class DownloadDataFromURL:
 
         z = zipfile.ZipFile(io.BytesIO(r.content))
 
-        extracted_files = z.namelist()
-
         output_dir = cfg["input_data"]["out_directory"]
-
-        for file in extracted_files:
+        outputs = {}
+        for file in z.namelist():
             if file.endswith("/"):
                 continue
-            csv_filename = (
-                f"{base_name}_{os.path.splitext(os.path.basename(file))[0]}" + ".csv"
-            )
+            stem = os.path.splitext(os.path.basename(file))[0]
+            csv_filename = f"{base_name}_{stem}.csv"
+            key = os.path.normcase(csv_filename)
+            if key in outputs:
+                raise ValueError(f"Duplicate ZIP output: {csv_filename}")
+            outputs[key] = (file, csv_filename)
+
+        for file, csv_filename in outputs.values():
             with z.open(file) as file:
                 try:
                     df = pd.read_csv(
@@ -68,7 +71,6 @@ class DownloadDataFromURL:
                         sep=",",
                         encoding="ISO-8859-1",
                         low_memory=False,
-                        nrows=100,
                     )
                 except Exception as e:
                     logger.warning(f"Could not read {file.name} as CSV: {e}")

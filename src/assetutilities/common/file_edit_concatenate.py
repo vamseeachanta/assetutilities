@@ -2,6 +2,8 @@
 import itertools
 import os
 import shutil
+import tempfile
+from pathlib import Path
 
 # Reader imports
 from assetutilities.common.utilities import is_file_valid_func
@@ -77,18 +79,26 @@ class FileConcatenate:
 
     def concatenate_one_set(self, cfg, input_files, output_filename_path):
         analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
-        with open(output_filename_path, "wb") as wfd:
-            for f in input_files:
-                file_is_valid, valid_file = is_file_valid_func(f, analysis_root_folder)
-
-                with open(valid_file, "rb") as fd:
-                    shutil.copyfileobj(fd, wfd)
+        # Keep inputs readable even when the destination is one of them.
+        temporary = tempfile.NamedTemporaryFile(
+            dir=Path(output_filename_path).parent, delete=False
+        )
+        try:
+            with temporary as wfd:
+                for f in input_files:
+                    _, valid_file = is_file_valid_func(f, analysis_root_folder)
+                    with open(valid_file, "rb") as fd:
+                        shutil.copyfileobj(fd, wfd)
+            os.replace(temporary.name, output_filename_path)
+        finally:
+            Path(temporary.name).unlink(missing_ok=True)
 
         return cfg
 
     def concatenate_files_2d_array(self, cfg):
-        for input_set_idx in range(0, len(cfg["input"])):
-            input_set = cfg["input"][input_set_idx]
+        jobs = []
+        destinations = set()
+        for input_set in cfg["input"]:
             output_files = {"ext": [], "no_ext": []}
             output_dir = input_set.get("output_dir", None)
             if output_dir is None:
@@ -104,31 +114,28 @@ class FileConcatenate:
             input_file_labels = input_set.get("input_file_labels")
             input_files_2d = input_set["input_files"]
 
-            input_files_2d_permutations = list(itertools.product(*input_files_2d))
-            input_files_labels_permutations = list(
-                itertools.product(*input_file_labels)
-            )
+            if input_file_labels is None or [len(group) for group in input_files_2d] != [
+                len(labels) for labels in input_file_labels
+            ]:
+                raise ValueError("Each input dimension needs one label per file")
 
-            for set_2d_idx in range(0, len(input_files_2d_permutations)):
-                output_filename = input_set["output_basename"]
-                file_array = list(input_files_2d_permutations[set_2d_idx])
-                label_array = list(input_files_labels_permutations[set_2d_idx])
-
-                for label in label_array:
-                    if label == "":
-                        label_separator = ""
-                    else:
-                        label_separator = "_"
-                    output_filename = output_filename + label_separator + label
-
-                output_filename_path = os.path.join(
-                    output_dir, output_filename + "." + file_extension
+            for labels in itertools.product(*input_file_labels):
+                name = input_set["output_basename"] + "".join(
+                    "_" + label for label in labels if label
                 )
-                output_filename_path_no_ext = os.path.join(output_dir, output_filename)
-                output_files["ext"].append(output_filename_path)
-                output_files["no_ext"].append(output_filename_path_no_ext)
+                path = os.path.join(output_dir, name + "." + file_extension)
+                destination = Path(path).resolve()
+                if destination in destinations:
+                    raise ValueError(f"Duplicate case output: {path}")
+                destinations.add(destination)
+                output_files["ext"].append(path)
+                output_files["no_ext"].append(os.path.join(output_dir, name))
+            jobs.append((input_set, output_files))
 
-                cfg = self.concatenate_one_set(cfg, file_array, output_filename_path)
+        for input_set_idx, (input_set, output_files) in enumerate(jobs):
+            groups = itertools.product(*input_set["input_files"])
+            for files, path in zip(groups, output_files["ext"]):
+                cfg = self.concatenate_one_set(cfg, files, path)
 
             batch_filename = self.prepare_custom_batch(
                 cfg, input_set, input_set_idx, output_files
