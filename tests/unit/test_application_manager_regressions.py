@@ -1,16 +1,21 @@
 # ABOUTME: Regression and branch tests for ApplicationManager configuration and engine errors.
 # ABOUTME: Covers custom input merging, result folders, timing and result serialisation.
 
+import datetime
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 from assetutilities.common.ApplicationManager import (
     ConfigureApplicationInputs,
     applicationTimer,
 )
+from assetutilities.common import ApplicationManager
+from assetutilities.common.cli_parser import merge_cli_with_config, parse_cli_arguments
 from assetutilities.engine import engine
 
 
@@ -141,3 +146,83 @@ class TestEngineErrors:
     def test_unknown_basename_is_rejected(self):
         with pytest.raises(Exception, match="no_such_basename not found"):
             engine(cfg={"basename": "no_such_basename"}, config_flag=False)
+
+
+def test_custom_yaml_overrides_nested_defaults(manager, tmp_path):
+    (tmp_path / "A.csv").write_text("force\n150\n20\n")
+    (tmp_path / "B.csv").write_text("force\n50\n20\n")
+    defaults = tmp_path / "defaults.yml"
+    defaults.write_text("loads: {file: B.csv, speed: 5, units: kN}\n")
+    custom = tmp_path / "custom.yml"
+    custom.write_text(f"default_yaml: {defaults.as_posix()}\nloads: {{file: A.csv}}\n")
+    manager.ApplicationInputFile = str(tmp_path / "base.yml")
+    manager.ApplicationInputFile_dict = {"loads": {"units": "N", "case": 1}}
+    manager.get_custom_file(inputfile=str(custom))
+    cfg = manager.generateYMLInput(None, {"loads": {"speed": 10}})
+    assert pd.read_csv(tmp_path / cfg["loads"]["file"])["force"].max() == 150
+    assert cfg["loads"] == {"file": "A.csv", "case": 1, "speed": 10, "units": "kN"}
+
+
+def test_repeated_options_preserve_sibling_overrides():
+    args = parse_cli_arguments(
+        ["--loads", "case.force=150", "--loads", "case.speed=10"]
+    )
+    cfg = merge_cli_with_config({"loads": {"case": {"force": 100}}}, args)
+    assert cfg["loads"]["case"] == {"force": 150, "speed": 10}
+
+
+def test_equals_option_overrides_load():
+    args = parse_cli_arguments(["--load=150"])
+    assert merge_cli_with_config({"load": 100}, args) == {"load": 150}
+
+
+def test_dotted_inputs_keep_distinct_outputs(manager, tmp_path):
+    for index, force in enumerate([50, 100], start=1):
+        manager.get_custom_file(inputfile=str(tmp_path / f"storm.{index}.yml"))
+        cfg = {"force": force, "default": {"config": {"overwrite": {"output": True}}}}
+        manager.get_application_configuration_parameters(None, "base", cfg)
+        manager.save_cfg(manager.configure_overwrite_filenames(cfg))
+    results = tmp_path / "results"
+    assert {
+        p.name: yaml.safe_load(p.read_text())["force"] for p in results.glob("*.yml")
+    } == {
+        "storm.1.yml": 50,
+        "storm.2.yml": 100,
+    }
+
+
+@pytest.mark.parametrize("embed", [False, True])
+def test_overwrite_disabled_keeps_simultaneous_runs(
+    manager, tmp_path, monkeypatch, embed
+):
+    instant = datetime.datetime(2026, 1, 2, 3, 4)
+
+    class Clock(datetime.datetime):
+        @classmethod
+        def now(cls):
+            return instant
+
+    monkeypatch.setattr(ApplicationManager, "datetime", SimpleNamespace(datetime=Clock))
+    manager.get_custom_file(inputfile=str(tmp_path / "sweep.yml"))
+    for force in (50, 100):
+        cfg = {"force": force, "default": {"config": {"overwrite": {"output": False}}}}
+        if embed:
+            cfg = manager.configure_embed(cfg, "sweep", str(tmp_path))
+        else:
+            manager.get_application_configuration_parameters(None, "sweep", cfg)
+            manager.configure_overwrite_filenames(cfg)
+        manager.save_cfg(cfg)
+    files = (tmp_path / "results").glob("sweep_*.yml")
+    assert sorted(yaml.safe_load(p.read_text())["force"] for p in files) == [50, 100]
+
+
+def test_cli_label_keeps_leading_zeros(manager, tmp_path):
+    cfg = parse_cli_arguments(["--meta", "label=001"])
+    manager.get_custom_file(inputfile=str(tmp_path / "run.yml"))
+    manager.get_application_configuration_parameters(None, "base", cfg)
+    assert cfg["Analysis"]["file_name_for_overwrite"] == "run_001"
+
+
+def test_embed_accepts_numeric_label(manager, tmp_path):
+    cfg = manager.configure_embed({"meta": {"label": 42}}, "run", str(tmp_path))
+    assert cfg["Analysis"]["file_name_for_overwrite"] == "run_42"

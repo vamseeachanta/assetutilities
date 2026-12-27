@@ -7,6 +7,7 @@ from copy import deepcopy
 import os
 import pkgutil
 from pathlib import Path
+from uuid import uuid4
 # Standard library imports
 
 import numpy as np
@@ -44,6 +45,11 @@ def applicationTimer(func: Callable[..., Any]) -> Callable[..., Any]:
         return function_value
 
     return wrapper_applicationTimer
+
+
+def _run_filename(name: str, started: datetime.datetime) -> str:
+    # Separate concurrent runs even when the clock returns the same instant.
+    return f"{name}_{started:%Y%m%d_%Hh%Mm}_{uuid4().hex}"
 
 
 class ConfigureApplicationInputs:
@@ -104,10 +110,8 @@ class ConfigureApplicationInputs:
         custom_file_name = basename
         label = cfg.get("meta", {}).get("label", None)
         if label is not None:
-            custom_file_name = custom_file_name + "_" + label
-        file_name = (
-            custom_file_name + "_" + application_start_time.strftime("%Y%m%d_%Hh%Mm")
-        )
+            custom_file_name = f"{custom_file_name}_{label}"
+        file_name = _run_filename(custom_file_name, application_start_time)
 
         analysis_root_folder = root_folder  # INJECTED, authoritative; never os.getcwd()
         result_folder_dict, _ = self.configure_result_folder(analysis_root_folder)
@@ -206,9 +210,6 @@ class ConfigureApplicationInputs:
                 with open(self.customYaml, encoding="utf-8") as ymlfile:
                     cfgCustomValues = yaml.safe_load(ymlfile)
                     default_yaml_file = cfgCustomValues.get("default_yaml", None)
-
-                with open(self.customYaml, encoding="utf-8") as fp:
-                    custom_file_data = fp.read()
             except Exception as e:
                 # Library code must not kill the host process: engine() callers
                 # need to catch this, emit a summary carrying screening_status
@@ -224,22 +225,16 @@ class ConfigureApplicationInputs:
             custom_file_data = self.CustomInputs.replace("\\'", "'").replace(
                 "\\n", "\n"
             )
+            cfgCustomValues = yaml.safe_load(custom_file_data)
             default_yaml_file = run_dict["DefaultInputFile"]
 
         if (self.customYaml is not None) or (self.CustomInputs is not None):
-            if default_yaml_file is None:
-                cfgDefaultAndCustomValues = yaml.safe_load(custom_file_data)
-            else:
+            if default_yaml_file is not None:
                 with open(default_yaml_file, encoding="utf-8") as fp:
-                    default_file_data = fp.read()
-                custom_and_default_yaml_data = (
-                    custom_file_data + "\n" + default_file_data
-                )
-                cfgDefaultAndCustomValues = yaml.safe_load(
-                    custom_and_default_yaml_data
-                )
-
-            cfg = update_deep_dictionary(cfg, cfgDefaultAndCustomValues)
+                    defaults = yaml.safe_load(fp)
+                if defaults is not None:
+                    cfg = update_deep_dictionary(cfg, defaults)
+            cfg = update_deep_dictionary(cfg, cfgCustomValues)
             logger.debug(
                 f"Update default app configuration with contents in file {self.customYaml} ... DONE"
             )
@@ -263,7 +258,7 @@ class ConfigureApplicationInputs:
         application_start_time = datetime.datetime.now()
 
         if self.customYaml is not None:
-            custom_file_name = os.path.split(self.customYaml)[1].split(".")[0]
+            custom_file_name = Path(self.customYaml).stem
             analysis_root_folder = os.path.split(self.customYaml)[0]
             if analysis_root_folder == "":
                 analysis_root_folder = os.getcwd()
@@ -283,11 +278,9 @@ class ConfigureApplicationInputs:
 
         filename_label = cfg.get("meta", {}).get("label", None)
         if filename_label is not None:
-            custom_file_name = custom_file_name + "_" + filename_label
+            custom_file_name = f"{custom_file_name}_{filename_label}"
 
-        file_name = (
-            custom_file_name + "_" + application_start_time.strftime("%Y%m%d_%Hh%Mm")
-        )
+        file_name = _run_filename(custom_file_name, application_start_time)
         file_name_for_overwrite = custom_file_name
 
         result_folder_dict, cfg_with_fm = self.configure_result_folder(
