@@ -262,14 +262,12 @@ class ReadData:
 
         from assetutilities.common.string_utils import FromString
 
-        from_string = FromString()
-        line_text = "".join(self.from_ascii_file_get_lines_as_string_arrays(cfg))
-        line_text = from_string.remove_next_line_values(line_text)
-        cfg_temp = {"text": line_text}
-        cfg_temp.update(cfg["filter"])
-        result = from_string.get_value_by_delimiter(cfg_temp)
-
-        return result
+        lines = self.from_ascii_file_get_lines_as_string_arrays(cfg)
+        if len(lines) != 1:
+            raise ValueError(f"Expected one record for scalar extraction, got {len(lines)}")
+        return FromString().get_value_by_delimiter(
+            {**cfg["filter"], "text": lines[0].rstrip("\r\n")}
+        )
 
     def from_ascii_file_get_structured_data_delimited_white_space(
         self, cfg: dict[str, Any]
@@ -284,6 +282,10 @@ class ReadData:
             line_string_objects = line.split()
             if not line_string_objects:
                 continue  # blank lines carry no columns
+            if all_lines_float_objects and len(line_string_objects) != len(
+                all_lines_float_objects[0]
+            ):
+                raise ValueError("Expected the same number of columns in every row")
             try:
                 all_lines_float_objects.append(
                     [float(item) for item in line_string_objects]
@@ -291,23 +293,9 @@ class ReadData:
             except ValueError:  # a non-numeric token: keep the row as text
                 all_lines_float_objects.append(line_string_objects)
 
-        result: list[list[Any]] = []
-        if all_lines_float_objects:
-            result = [[] for _ in all_lines_float_objects[0]]
-
-        for line_index in range(0, len(all_lines_float_objects)):
-            for line_float_object_index in range(0, len(all_lines_float_objects[0])):
-                result[line_float_object_index].append(
-                    all_lines_float_objects[line_index][line_float_object_index]
-                )
-
         if cfg.get("DataFrame", False):
-            df = pd.DataFrame(columns=cfg.get("columns", None))
-            for column_index in range(0, len(df.columns)):
-                df[df.columns[column_index]] = result[column_index]
-            result = df
-
-        return result
+            return pd.DataFrame(all_lines_float_objects, columns=cfg.get("columns"))
+        return [list(column) for column in zip(*all_lines_float_objects)]
 
     def from_ascii_file_get_lines_as_string_arrays(self, cfg: dict[str, Any]) -> list[str]:
 
@@ -325,11 +313,15 @@ class ReadData:
             default_start_line = len(all_lines) - cfg["lines_from_end"] + 1
 
         if isinstance(cfg.get("start_line"), (list, tuple)):
+            if not cfg["start_line"]:
+                raise ValueError("No matching start_line found")
             start_line = cfg["start_line"][0]
         else:
             start_line = cfg.get("start_line", default_start_line)
 
         if isinstance(cfg.get("end_line"), (list, tuple)):
+            if not cfg["end_line"]:
+                raise ValueError("No matching end_line found")
             end_line = cfg["end_line"][0]
         else:
             end_line = cfg.get("end_line", len(all_lines))
@@ -338,7 +330,7 @@ class ReadData:
         end_line = int(end_line) if end_line is not None else len(all_lines)
 
         start_line = max(start_line, 1)
-        end_line = min(end_line, len(all_lines))
+        end_line = max(0, min(end_line, len(all_lines)))
 
         return all_lines[start_line - 1 : end_line]
 

@@ -48,7 +48,10 @@ class CopyAndPasteFiles:
         destination_dirs = cfg["destination_dirs"]
         if isinstance(destination_dirs, str):
             destination_dirs = [destination_dirs]
-        for file_name in cfg["files"]:
+        files = cfg["files"]
+        if isinstance(files, str):
+            files = [files]
+        for file_name in files:
             for destination_dir in destination_dirs:
                 shutil.copy(
                     os.path.join(cfg["source_dir"], file_name),

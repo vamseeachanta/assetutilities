@@ -7,6 +7,7 @@ import types
 
 import pandas as pd
 import pytest
+from assetutilities.common.file_edit_split import FileSplit
 from assetutilities.common.data import (
     CopyAndPasteFiles,
     DefineData,
@@ -68,6 +69,39 @@ class TestAsciiLines:
         }
         assert rd.from_ascii_file_get_value(cfg) == 2.0
 
+    def test_scalar_requires_one_record(self, rd, tmp_path):
+        path = tmp_path / "values.txt"
+        path.write_text("1 10\n2 20\n")
+        cfg = {"io": path, "filter": {"delimiter": " ", "column": 2, "data_type": "float"}}
+        with pytest.raises(ValueError, match="one record"):
+            rd.from_ascii_file_get_value(cfg)
+
+    @pytest.mark.parametrize("column", [0, -1, True, 3, 1.5])
+    def test_invalid_scalar_column(self, rd, text_file, column):
+        cfg = {
+            "io": text_file,
+            "end_line": 1,
+            "filter": {"delimiter": " ", "column": column, "data_type": "str"},
+        }
+        with pytest.raises(ValueError, match="column"):
+            rd.from_ascii_file_get_value(cfg)
+
+    def test_split_end_before_first_line_is_empty(self, tmp_path):
+        path = tmp_path / "readings.txt"
+        path.write_text("STOP\n10\n20\n30\n")
+        settings = {
+            "start": {"line_number": 1},
+            "end": {"key_words": ["STOP"], "transform": {"scale": 1, "shift": -2}},
+        }
+        assert FileSplit().get_data_for_split_item(path, {}, settings) == []
+
+    @pytest.mark.parametrize("missing", ["start", "end"])
+    def test_missing_split_marker(self, text_file, missing):
+        settings = {"start": {"line_number": 1}, "end": {"line_number": 4}}
+        settings[missing] = {"key_words": ["absent"]}
+        with pytest.raises(ValueError, match=missing):
+            FileSplit().get_data_for_split_item(text_file, {}, settings)
+
 
 class TestWhitespaceTable:
     def read(self, rd, tmp_path, text, **options):
@@ -89,6 +123,15 @@ class TestWhitespaceTable:
     def test_dataframe_output(self, rd, tmp_path):
         df = self.read(rd, tmp_path, "1 2\n3 4\n", DataFrame=True, columns=["a", "b"])
         pd.testing.assert_frame_equal(df, pd.DataFrame({"a": [1.0, 3.0], "b": [2.0, 4.0]}))
+
+    @pytest.mark.parametrize("second", ["2 20 99", "2"])
+    def test_ragged_rows_are_rejected(self, rd, tmp_path, second):
+        with pytest.raises(ValueError, match="column"):
+            self.read(rd, tmp_path, f"1 10\n{second}\n")
+
+    def test_dataframe_without_column_names(self, rd, tmp_path):
+        df = self.read(rd, tmp_path, "1 10\n2 100\n", DataFrame=True)
+        pd.testing.assert_frame_equal(df, pd.DataFrame([[1.0, 10.0], [2.0, 100.0]]))
 
     def test_unknown_delimiter_is_rejected(self, rd, tmp_path):
         with pytest.raises(ValueError, match="Unknown delimiter: 'tab'"):
@@ -270,6 +313,18 @@ class TestDatesToText:
 
 
 class TestCopyFiles:
+    def test_string_filename_copies_only_that_file(self, tmp_path):
+        dest = tmp_path / "out"
+        dest.mkdir()
+        for name in ("x", "x.csv"):
+            (tmp_path / name).write_text("new")
+            (dest / name).write_text("original")
+        CopyAndPasteFiles().copy_files(
+            {"source_dir": tmp_path, "destination_dirs": [dest], "files": "x.csv"}
+        )
+        assert (dest / "x").read_text() == "original"
+        assert (dest / "x.csv").read_text() == "new"
+
     @pytest.mark.parametrize("separator", ["", "/"])
     def test_files_reach_every_destination(self, tmp_path, separator):
         for name in ("src", "one", "two"):

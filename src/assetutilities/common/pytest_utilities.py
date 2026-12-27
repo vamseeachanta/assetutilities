@@ -31,49 +31,22 @@ def pytest_deepdiff_nested_dict(
         obtained_result,
         expected_result,
         ignore_order=ignore_order,
+        report_repetition=True,
         significant_digits=significant_digits,
     )
 
 
 def pytest_approx_float_dict(expected, rel=None, abs=None, nan_ok=False):
-    # https://stackoverflow.com/questions/56046524/check-if-python-dictionaries-are-equal-allowing-small-difference-for-floats
-    pytest = _pytest()
     if isinstance(expected, Mapping):
-        return _approx_nested_mapping_class()(expected, rel, abs, nan_ok)
-    return pytest.approx(expected, rel, abs, nan_ok)
+        return ApproxNestedMapping(expected, rel, abs, nan_ok)
+    return _pytest().approx(expected, rel=rel, abs=abs, nan_ok=nan_ok)
 
 
-_APPROX_NESTED_MAPPING = None
+class ApproxNestedMapping(dict):
+    """Use dictionary equality for keys and pytest tolerances for leaf values."""
 
-
-def _approx_nested_mapping_class():
-    """ApproxNestedMapping, built on pytest's ApproxMapping at first use."""
-    global _APPROX_NESTED_MAPPING
-    if _APPROX_NESTED_MAPPING is None:
-        _pytest()
-        from _pytest.python_api import ApproxMapping
-
-        class ApproxNestedMapping(ApproxMapping):
-            def _yield_comparisons(self, actual):
-                for k in self.expected.keys():
-                    if isinstance(actual[k], type(self.expected)):
-                        gen = ApproxNestedMapping(
-                            self.expected[k], rel=self.rel, abs=self.abs, nan_ok=self.nan_ok
-                        )._yield_comparisons(actual[k])
-                        yield from gen
-                    else:
-                        yield actual[k], self.expected[k]
-
-            def _check_type(self):
-                for _key, value in self.expected.items():
-                    if not isinstance(value, type(self.expected)):
-                        super()._check_type()
-
-        _APPROX_NESTED_MAPPING = ApproxNestedMapping
-    return _APPROX_NESTED_MAPPING
-
-
-def __getattr__(name):
-    if name == "ApproxNestedMapping":
-        return _approx_nested_mapping_class()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    def __init__(self, expected, rel=None, abs=None, nan_ok=False):
+        super().__init__(
+            (key, pytest_approx_float_dict(value, rel, abs, nan_ok))
+            for key, value in expected.items()
+        )

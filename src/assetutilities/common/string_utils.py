@@ -39,17 +39,13 @@ class FromString:
 
     def get_value_by_delimiter(self, cfg: dict[str, Any]) -> Any:
 
-        if cfg["delimiter"] == " ":
-            result = cfg["text"].split()[cfg["column"] - 1]
-            if cfg["data_type"] == "float":
-                result = float(result)
-        else:
-            delimiter = cfg["delimiter"]
-            result = cfg["text"].split(delimiter)[cfg["column"] - 1]
-            if cfg["data_type"] == "float":
-                result = float(result)
-
-        return result
+        delimiter = cfg["delimiter"]
+        fields = cfg["text"].split(None if delimiter == " " else delimiter)
+        column = cfg["column"]
+        if isinstance(column, bool) or not isinstance(column, int) or not 1 <= column <= len(fields):
+            raise ValueError(f"Expected a column number from 1 to {len(fields)}, got {column!r}")
+        result = fields[column - 1]
+        return float(result) if cfg["data_type"] == "float" else result
 
     def remove_next_line_values(self, text: str) -> str:
         return text.replace("\n", "")

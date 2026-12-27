@@ -62,3 +62,29 @@ def test_save_diff_files_writes_changed_values(tmp_path: Path):
     }
 
     assert len(list(tmp_path.glob("wwyaml_*_items.yml"))) == 1
+
+
+def test_nested_dict_checks_repetitions():
+    with pytest.raises(AssertionError):
+        pytest_deepdiff_nested_dict({"LC": [10.0, 20.0]}, {"LC": [10.0, 10.0, 20.0]})
+
+
+def test_approx_checks_nested_keys_in_both_directions():
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    full = {"LC": {"stress": 1.0, "overload": 2.0}}
+    subset = {"LC": {"stress": 1.0}}
+    assert full != pytest_approx_float_dict(subset)
+    assert subset != pytest_approx_float_dict(full)
+
+
+def test_approx_needs_only_public_pytest_api(monkeypatch):
+    import importlib
+    import sys
+
+    from assetutilities.common import pytest_utilities
+
+    # pytest 9 no longer provides this private module.
+    monkeypatch.setitem(sys.modules, "_pytest.python_api", None)
+    importlib.reload(pytest_utilities)
+    assert {"LC": 1.0} == pytest_utilities.pytest_approx_float_dict({"LC": 1.0})

@@ -1,0 +1,4 @@
+- Reject conflicting embedded PDF outputs before writing, copy single filenames intact, and preserve existing files on incomplete downloads.
+- Respect console-only logging and empty logging settings, and record standard logging warnings in the run log.
+- Check nested result keys and repeated values, and use the public pytest comparison API.
+- Reject ambiguous ASCII scalars, invalid columns, missing split markers and uneven rows. Keep unnamed DataFrame columns and return no lines for an end before the first record.
