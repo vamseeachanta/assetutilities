@@ -376,3 +376,104 @@ def test_fixtures_cover_scalar_categorical_vector_uncertainty_na_invalid():
     assert na["quality_state"] == "not_applicable"
     assert "unit_or_dimension" not in na
     assert "quality_state" not in cat_def
+
+
+@pytest.mark.parametrize("operation", ["register", "observe"])
+def test_stale_definition_id_rejected(operation):
+    definition = _definition()
+    definition["unit_or_dimension"] = "mm"
+    with pytest.raises(metrics.MetricsError):
+        if operation == "register":
+            metrics.MetricDefinitionStore().register(definition)
+        else:
+            _observation(definition, value=1500)
+
+
+def test_published_definition_is_independent_of_callers():
+    store = metrics.MetricDefinitionStore()
+    definition = _definition(derivation={"steps": ["rmse"]})
+    key = definition["metric_id"], definition["definition_version"]
+    first = store.register(definition)
+    again = store.register(definition)
+    for exposed in (definition, first, again, store.get(*key)):
+        exposed["unit_or_dimension"] = "mm"
+        exposed["derivation"]["steps"].clear()
+        assert store.get(*key) == _definition(derivation={"steps": ["rmse"]})
+
+
+@pytest.fixture
+def registered_observation():
+    store = metrics.MetricDefinitionStore()
+    definition = store.register(_definition())
+    observation = _observation(definition)
+
+    def eligible():
+        return metrics.population_eligible(
+            terminal_status="succeeded", run_algorithm_id=observation["algorithm_id"],
+            observation=observation, store=store,
+        )
+
+    return observation, eligible
+
+
+@pytest.mark.parametrize("key,value", [
+    ("algorithm_id", "team/wave/algo2"), ("metric_definition_version", "2.0.0"),
+    ("value", -1.5),
+])
+def test_recomputed_id_cannot_override_registered_definition(registered_observation, key, value):
+    observation, eligible = registered_observation
+    observation[key] = value
+    body = {k: v for k, v in observation.items()
+            if k not in ("metric_observation_id", "derivation_evidence")}
+    observation["metric_observation_id"] = identity.canonical_digest("metric_observation_id", body)
+    assert not eligible()
+
+
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf"), 2.5])
+def test_population_rejects_changed_measurement(registered_observation, value):
+    observation, eligible = registered_observation
+    observation["value"] = value
+    assert not eligible()
+
+
+@pytest.mark.parametrize("field", [
+    "run_id", "value", "uncertainty", "derivation_evidence", "metric_definition_version",
+    "metric_observation_id",
+])
+def test_population_requires_complete_record(registered_observation, field):
+    observation, eligible = registered_observation
+    del observation[field]
+    assert not eligible()
+
+
+@pytest.mark.parametrize("value", [-1.5, False, "NaN", "", []])
+def test_valid_rmse_requires_nonnegative_number(value):
+    with pytest.raises(metrics.MetricsError):
+        _observation(_definition(), value=value)
+    assert _observation(_definition(quality_rule="finite"), value=-1.5)["value"] == -1.5
+
+
+def test_observation_snapshots_vector_and_uncertainty():
+    value = [0.1, 0.2, 0.3]
+    uncertainty = {"kind": "stddev", "value": 0.05, "unit": "m"}
+    observation = _observation(_definition(data_type="vector"), value=value, uncertainty=uncertainty)
+    value[0] = 1.0
+    uncertainty["value"] = 1.0
+    assert observation["value"] == [0.1, 0.2, 0.3]
+    assert observation["uncertainty"]["value"] == 0.05
+
+
+@pytest.mark.parametrize("value,unit", [(-0.05, "m"), (False, "m"), (0.05, "s")])
+def test_standard_deviation_requires_nonnegative_number_in_metric_unit(value, unit):
+    with pytest.raises(metrics.MetricsError):
+        _observation(_definition(), uncertainty={"kind": "stddev", "value": value, "unit": unit})
+
+
+def test_structured_quality_state_is_a_metrics_error():
+    with pytest.raises(metrics.MetricsError):
+        _observation(_definition(), quality_state=[])
+
+
+def test_structured_definition_version_is_a_metrics_error():
+    with pytest.raises(metrics.MetricsError):
+        metrics.MetricDefinitionStore().register(_definition(definition_version=[1, 0]))

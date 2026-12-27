@@ -44,7 +44,11 @@ Design invariants (from the approved+remediated #3432 plan):
 
 from __future__ import annotations
 
+import math
+from copy import deepcopy
+from decimal import Decimal
 from typing import Any
+
 from assetutilities.workflow_api import identity
 
 # ---- on-main contract constants -------------------------------------------
@@ -167,6 +171,8 @@ def make_metric_definition(
             f"metric definition missing required field(s): {sorted(missing)} "
             "(directionality is ALWAYS required -- use 'none' when not meaningful)"
         )
+    if not isinstance(definition_version, str):
+        raise MetricsError("definition_version must be a string")
     if not is_owned_prefix(metric_id, algorithm_id):
         raise MetricsError(
             f"metric_id {metric_id!r} is not whole-prefix-owned by algorithm_id "
@@ -180,6 +186,17 @@ def make_metric_definition(
 # ---------------------------------------------------------------------------
 # append-only, immutable definition store (single owner per metric_id)
 # ---------------------------------------------------------------------------
+
+def _validate_definition(definition: dict) -> None:
+    if not isinstance(definition, dict) or not definition.get("metric_definition_id"):
+        raise MetricsError("definition must be built via make_metric_definition")
+    body = definition.copy()
+    claimed_id = body.pop("metric_definition_id")
+    if body.keys() != set(REQUIRED_DEFINITION_FIELDS + _EXTRA_REQUIRED_FIELDS):
+        raise MetricsError("unexpected or missing metric definition fields")
+    if make_metric_definition(**body)["metric_definition_id"] != claimed_id:
+        raise MetricsError("metric_definition_id does not match the definition")
+
 
 class MetricDefinitionStore:
     """Append-only store of MetricDefinitions with immutable published versions.
@@ -200,17 +217,11 @@ class MetricDefinitionStore:
 
     def register(self, definition: dict[str, Any]) -> dict:
         """Register ``definition`` (append-only). Returns the stored definition."""
-        if not isinstance(definition, dict):
-            raise MetricsError("definition must be a dict")
-        metric_id = definition.get("metric_id")
-        algorithm_id = definition.get("algorithm_id")
-        version = definition.get("definition_version")
-        did = definition.get("metric_definition_id")
-        if not metric_id or not algorithm_id or not version or not did:
-            raise MetricsError(
-                "definition must be built via make_metric_definition (needs metric_id, "
-                "algorithm_id, definition_version, metric_definition_id)"
-            )
+        _validate_definition(definition)
+        metric_id = definition["metric_id"]
+        algorithm_id = definition["algorithm_id"]
+        version = definition["definition_version"]
+        did = definition["metric_definition_id"]
 
         owner = self._owner.get(metric_id)
         if owner is not None and owner != algorithm_id:
@@ -228,18 +239,18 @@ class MetricDefinitionStore:
                     "published and immutable; a changed field must mint a NEW "
                     "definition_version, not overwrite the existing one"
                 )
-            return existing  # idempotent re-register of the identical body
+            return deepcopy(existing)  # idempotent re-register of the identical body
 
-        stored = dict(definition)
+        stored = deepcopy(definition)
         self._by_key[key] = stored
         self._owner[metric_id] = algorithm_id
-        return stored
+        return deepcopy(stored)
 
     def get(self, metric_id: Any, definition_version: Any) -> dict:
         """Return the stored definition for ``(metric_id, definition_version)``."""
         try:
-            return self._by_key[(metric_id, definition_version)]
-        except KeyError:
+            return deepcopy(self._by_key[(metric_id, definition_version)])
+        except (KeyError, TypeError):
             raise MetricsError(
                 f"no registered definition for ({metric_id!r}, {definition_version!r})"
             )
@@ -250,15 +261,48 @@ class MetricDefinitionStore:
 
     def is_registered(self, metric_definition_id: Any) -> bool:
         """True iff a definition with this exact ``metric_definition_id`` is stored."""
-        return any(
-            d["metric_definition_id"] == metric_definition_id
-            for d in self._by_key.values()
-        )
+        return self.get_by_id(metric_definition_id) is not None
+
+    def get_by_id(self, metric_definition_id: str) -> dict | None:
+        """Return a snapshot of the exact published version, if registered."""
+        for definition in self._by_key.values():
+            if definition["metric_definition_id"] == metric_definition_id:
+                return deepcopy(definition)
+        return None
 
 
 # ---------------------------------------------------------------------------
 # metric observation
 # ---------------------------------------------------------------------------
+
+def _finite_number(value: Any) -> bool:
+    if isinstance(value, Decimal):
+        return value.is_finite()
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate_value(definition: dict, value: Any) -> None:
+    kind = definition["data_type"]
+    if kind == "categorical":
+        if not isinstance(value, str) or not value:
+            raise MetricsError("categorical value must be non-empty text")
+        return
+    if kind == "vector":
+        if not isinstance(value, (list, tuple)) or not value:
+            raise MetricsError("vector value must be a non-empty sequence")
+        numbers = value
+    elif kind in ("scalar", "number"):
+        numbers = (value,)
+    else:
+        raise MetricsError(f"unsupported metric data_type: {kind!r}")
+    for number in numbers:
+        if not _finite_number(number):
+            raise MetricsError("expected a finite numeric measurement")
+        if definition["quality_rule"] == "rule:reject_if_nan_or_negative" and number < 0:
+            raise MetricsError("quality rule requires a nonnegative measurement")
+
 
 def make_metric_observation(
     *,
@@ -284,11 +328,10 @@ def make_metric_observation(
     - ``run_id`` and ``derivation_evidence`` are required (units unambiguous:
       the ``unit_or_dimension`` lives on the definition, not smuggled into ``value``).
     """
-    if not isinstance(definition, dict) or not definition.get("metric_definition_id"):
-        raise MetricsError("observation needs a definition built via make_metric_definition")
-    if not run_id:
+    _validate_definition(definition)
+    if not isinstance(run_id, str) or not run_id:
         raise MetricsError("observation requires a non-empty run_id")
-    if quality_state not in QUALITY_STATES:
+    if not isinstance(quality_state, str) or quality_state not in QUALITY_STATES:
         raise MetricsError(
             f"quality_state {quality_state!r} is not in the closed enum "
             f"{sorted(QUALITY_STATES)}"
@@ -303,6 +346,15 @@ def make_metric_observation(
             f"quality_state {quality_state!r} MUST NOT carry a value "
             f"(got {value!r}); not-applicable/missing are the absence of a value"
         )
+    if quality_state == "valid":
+        _validate_value(definition, value)
+    if uncertainty is not None:
+        if not isinstance(uncertainty, dict) or uncertainty.get("kind") != "stddev":
+            raise MetricsError("expected a standard deviation uncertainty")
+        if not _finite_number(uncertainty.get("value")) or uncertainty["value"] < 0:
+            raise MetricsError("standard deviation must be finite and nonnegative")
+        if uncertainty.get("unit") != definition["unit_or_dimension"]:
+            raise MetricsError("standard deviation must use the metric unit")
     if not derivation_evidence:
         raise MetricsError("observation requires non-empty derivation_evidence")
 
@@ -311,14 +363,14 @@ def make_metric_observation(
         "metric_definition_id": definition["metric_definition_id"],
         "metric_definition_version": definition["definition_version"],
         "algorithm_id": definition["algorithm_id"],
-        "value": value,
+        "value": deepcopy(value),
         "quality_state": quality_state,
-        "uncertainty": uncertainty,
+        "uncertainty": deepcopy(uncertainty),
     }
     metric_observation_id = identity.canonical_digest("metric_observation_id", body)
     return {
         **body,
-        "derivation_evidence": derivation_evidence,
+        "derivation_evidence": deepcopy(derivation_evidence),
         "metric_observation_id": metric_observation_id,
     }
 
@@ -353,9 +405,25 @@ def population_eligible(
         return False
     if run_algorithm_id != observation.get("algorithm_id"):
         return False
-    if store is None or not store.is_registered(observation.get("metric_definition_id")):
+    if store is None:
         return False
-    return True
+    definition = store.get_by_id(observation.get("metric_definition_id"))
+    if definition is None or definition["algorithm_id"] != run_algorithm_id:
+        return False
+    if definition["definition_version"] != observation.get("metric_definition_version"):
+        return False
+    try:
+        expected = make_metric_observation(
+            definition=definition,
+            run_id=observation["run_id"],
+            value=observation["value"],
+            quality_state=observation["quality_state"],
+            derivation_evidence=observation["derivation_evidence"],
+            uncertainty=observation["uncertainty"],
+        )
+        return observation["metric_observation_id"] == expected["metric_observation_id"]
+    except (KeyError, MetricsError, identity.IdentityError):
+        return False
 
 
 def assert_population_admissible(terminal_status: str | None, surface: str) -> bool:

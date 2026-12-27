@@ -237,6 +237,12 @@ if __name__ == "__main__":
             target_name = cmd_name.lstrip('/').replace('-', '_') + ".py"
             target_file = commands_dir / target_name
             
+            if target_file.is_dir():
+                logger.error("    Command path is a directory: %s", target_file)
+                continue
+            if not self.force and (target_file.exists() or target_file.is_symlink()):
+                logger.error("    Refusing to overwrite %s without --force", target_file)
+                continue
             try:
                 # Copy the file
                 shutil.copy2(source_file, target_file)
@@ -254,12 +260,9 @@ if __name__ == "__main__":
         
         # Load existing registry if exists
         existing_registry = {}
-        if registry_file.exists() and not self.force:
-            try:
-                with open(registry_file, 'r') as f:
-                    existing_registry = json.load(f)
-            except:
-                pass
+        if registry_file.exists():
+            with open(registry_file, 'r') as f:
+                existing_registry = json.load(f)
         
         # Build new registry
         registry = {
@@ -289,6 +292,8 @@ if __name__ == "__main__":
     def create_commands_documentation(self, repo_path: Path, commands: List[str]):
         """Create COMMANDS.md documentation file."""
         doc_file = repo_path / "COMMANDS.md"
+        if not self.force and (doc_file.exists() or doc_file.is_symlink()):
+            return True
         
         content = [
             "# Custom Slash Commands",
@@ -347,6 +352,10 @@ if __name__ == "__main__":
             # Step 2: Copy command files
             copied_commands = self.copy_command_files(repo_path)
             result["commands_installed"] = copied_commands
+            missing = self.commands_found.keys() - set(copied_commands)
+            if missing:
+                result["errors"].append("Not installed: " + ", ".join(sorted(missing)))
+                return result
             
             # Step 3: Create command registry
             self.create_command_registry(repo_path, copied_commands)
