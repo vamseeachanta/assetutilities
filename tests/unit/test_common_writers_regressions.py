@@ -54,6 +54,37 @@ class TestYamlStyles:
 
 
 class TestTextFiles:
+    def test_json_failure_preserves_result(self, save, tmp_path):
+        path = tmp_path / "result.json"
+        path.write_text('{"load":100}')
+        with pytest.raises(TypeError):
+            save.saveDataJson({"load": np.int64(80)}, str(tmp_path / "result"))
+        assert path.read_text() == '{"load":100}'
+
+    def test_embedded_newline(self, save, tmp_path):
+        out = tmp_path / "loads.txt"
+        save.save_ascii_file_from_array(["100\n200", "300"], str(out))
+        assert out.read_text() == "100\n200\n300\n"
+
+    def test_unterminated_comment(self, save, tmp_path):
+        head = tmp_path / "head.yml"
+        head.write_text("Load_kN: 100 # nominal")
+        out = tmp_path / "all.yml"
+        save.WriteOrcaFlexYMLFile([str(head), {"Limit_kN": 80}], str(out))
+        assert yaml.safe_load(out.read_text()) == {"Load_kN": 100, "Limit_kN": 80}
+
+    @pytest.mark.parametrize("linked", [False, True])
+    def test_orcaflex_preserves_input(self, save, tmp_path, linked):
+        source = tmp_path / "a.yml"
+        source.write_text("Load_kN: 100")
+        out = source
+        if linked:
+            out = tmp_path / "linked.yml"
+            out.hardlink_to(source)
+        with pytest.raises(ValueError):
+            save.WriteOrcaFlexYMLFile([str(source), {"Limit_kN": 80}], str(out))
+        assert source.read_text() == "Load_kN: 100"
+
     def test_lines_and_nested_lists(self, save, tmp_path):
         lines = [["a", "b"], "c\n", "d"]
         save.save_ascii_file_from_array(lines, str(tmp_path / "f"), ".txt")
@@ -90,6 +121,27 @@ class TestWorkbooks:
             "One": {"a": [3, 6], "b": [9, 12]},
             "Two": {"a": [2, 4], "b": [6, 8]},
         }
+
+    @pytest.mark.parametrize(
+        "count, names",
+        [
+            (2, ["Load", "Load"]),
+            (2, ["Load", "load"]),
+            (0, []),
+            (2, ["Load"]),
+            (1, ["Load", "Other"]),
+            (1, [""]),
+        ],
+    )
+    def test_invalid_sheets_preserve_workbook(self, save, tmp_path, count, names):
+        path = tmp_path / "loads.xlsx"
+        pd.DataFrame({"kN": [55]}).to_excel(path, sheet_name="Old")
+        frames = [pd.DataFrame({"kN": values}) for values in ([100, 200], [80])]
+        with pytest.raises(ValueError):
+            save.DataFrameArray_To_xlsx_openpyxl(
+                frames[:count], {"FileName": str(path), "SheetNames": names}
+            )
+        assert sheets(path) == {"Old": {"kN": [55]}}
 
     def test_several_frames(self, save, df, tmp_path):
         path = str(tmp_path / "w.xlsx")

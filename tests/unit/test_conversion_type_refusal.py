@@ -14,7 +14,7 @@ from assetutilities.units.domains.energy import convert_energy_units
 
 
 @pytest.mark.parametrize("fn, name", [(c.psi_to_mpa, "psi"), (c.ft_to_m, "ft"), (c.kg_to_lb, "kg")])
-@pytest.mark.parametrize("value", [None, "100", b"100", "abc"])
+@pytest.mark.parametrize("value", [None, "100", b"100", "abc", np.timedelta64(100, "ns")])
 def test_scalar_non_number_refused_by_name(fn, name, value):
     with pytest.raises(ValueError, match=rf"^{name} must be a real number"):
         fn(value)

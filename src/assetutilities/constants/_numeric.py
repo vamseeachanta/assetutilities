@@ -5,7 +5,13 @@ from numbers import Complex, Number, Real
 
 
 def _refused_type(value) -> bool:
-    """A boolean, or a complex number that is not real (#369)."""
+    """Reject flags, durations and non-real complex numbers."""
+    # np.timedelta64 is also a NumPy integer. Keep plain scalars NumPy-free.
+    if hasattr(value, "dtype"):
+        import numpy as np
+
+        if isinstance(value, np.timedelta64):
+            return True
     return isinstance(value, bool) or (isinstance(value, Complex) and not isinstance(value, Real))
 
 

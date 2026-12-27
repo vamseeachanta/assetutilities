@@ -4,7 +4,6 @@ from __future__ import annotations
 import importlib.util
 import os
 import pkgutil
-import types
 from collections.abc import Mapping, MutableMapping
 from datetime import datetime, timezone
 from html import escape
@@ -32,7 +31,7 @@ from assetutilities.common.utilities import (
 from assetutilities.common.visualization.visualization_templates_matplotlib import (
     VisualizationTemplates,
 )
-from assetutilities.common.ymlInput import read_update_file
+from assetutilities.common.ymlInput import UniqueKeyLoader, read_update_file
 from assetutilities.modules.yml_utilities.ruamel_yaml import RuamelYAML
 
 viz_templates = VisualizationTemplates()
@@ -62,6 +61,13 @@ def ymlInput(
 def update_deep(d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMapping[str, Any]:
     """Merge ``u`` into ``d``; see :func:`update_deep_dictionary`."""
     return update_deep_dictionary(d, u)
+
+
+class _PlaceholderEnvironment(ImmutableSandboxedEnvironment):
+    def getattr(self, obj: Any, attribute: str) -> Any:
+        if isinstance(obj, Mapping) and attribute in obj:
+            return obj[attribute]
+        return super().getattr(obj, attribute)
 
 
 def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None) -> Any:
@@ -103,7 +109,7 @@ def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None)
 
     # Jinja 3.1 API: sandboxed rendering and keep_trailing_newline preserve
     # config text without exposing Python internals through template attributes.
-    env = ImmutableSandboxedEnvironment(
+    env = _PlaceholderEnvironment(
         undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True
     )
     memo: dict[int, Any] = {}
@@ -197,6 +203,8 @@ class WorkingWithYAML:
                 # Scalars have no copy(); only containers need protecting.
                 data = value.copy() if isinstance(value, (dict, list)) else value
             else:
+                if isinstance(key, bool) or not isinstance(key, (int, str)):
+                    raise ValueError("Expected an integer index")
                 data = data[int(key)]
 
         return data
@@ -304,7 +312,7 @@ class WorkingWithYAML:
         cfg: dict[str, Any]
         with open(defaultYml, encoding="utf-8") as ymlfile:
             try:
-                cfg = yaml.safe_load(ymlfile)  # type: ignore[assignment]
+                cfg = yaml.load(ymlfile, Loader=UniqueKeyLoader)  # type: ignore[assignment]
             except yaml.composer.ComposerError as e:
                 logger.error(f"YAML parsing error: {e}")
                 cfg = self.yml_read_stream(defaultYml)
@@ -321,15 +329,11 @@ class WorkingWithYAML:
         stream_dict: dict[str, Any] = {}
         try:
             with open(yaml_file_name, encoding="utf-8") as ymlfile:
-                yaml_content = ymlfile.read()
-
-                docs = yaml.safe_load_all(yaml_content)
-                if type(docs) is types.GeneratorType:
-                    for doc in docs:
-                        if type(doc) is dict:
-                            stream_dict = update_deep(stream_dict, doc)  # type: ignore[assignment]
-        except yaml.YAMLError as e:
-            logger.error(f"YAML parsing error: {e}")
+                for doc in yaml.load_all(ymlfile, Loader=UniqueKeyLoader):
+                    if isinstance(doc, dict):
+                        update_deep(stream_dict, doc)
+        except yaml.YAMLError:
+            raise
         except Exception as e:
             raise Exception(
                 "Stopping Program due to some inefficient data in the YAML file"
@@ -345,7 +349,7 @@ class WorkingWithYAML:
 
     def load_yml_with_utf_8_sig(self, file_name: str) -> Any:
         with open(file_name, encoding="utf-8") as ymlfile:
-            doc = yaml.safe_load(ymlfile)
+            doc = yaml.load(ymlfile, Loader=UniqueKeyLoader)
 
         return doc
 
@@ -383,7 +387,7 @@ class WorkingWithYAML:
         file_name2 = cfg["file_name2"]
         file_name1_content = ymlInput(file_name1, resolve_placeholders=False)
         file_name2_content = ymlInput(file_name2, resolve_placeholders=False)
-        file_diff = DeepDiff(file_name1_content, file_name2_content, ignore_order=True)
+        file_diff = DeepDiff(file_name1_content, file_name2_content)
         if file_diff == {}:  # if there is no difference
             logger.info("Yaml files are the same")
         else:
@@ -402,7 +406,7 @@ class WorkingWithYAML:
             *cfg["map_list"]["file_name2"],
         )
 
-        file_diff = DeepDiff(file_name1_content, file_name2_content, ignore_order=True)
+        file_diff = DeepDiff(file_name1_content, file_name2_content)
 
         self.save_diff_files(file_diff, cfg)
 
@@ -449,10 +453,10 @@ class WorkingWithYAML:
         library_name = cfg["library_name"]
         if os.path.isfile(library_yaml_filename):
             with open(library_yaml_filename, encoding="utf-8") as ymlfile:
-                library_yaml = yaml.safe_load(ymlfile)
+                library_yaml = yaml.load(ymlfile, Loader=UniqueKeyLoader)
         else:
             data = pkgutil.get_data(library_name, cfg["filename"])
-            library_yaml = yaml.safe_load(data)
+            library_yaml = yaml.load(data, Loader=UniqueKeyLoader)
 
         return library_yaml
 

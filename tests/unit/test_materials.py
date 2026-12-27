@@ -62,11 +62,14 @@ class TestSteelGradeDataclass:
 # ---------------------------------------------------------------------------
 
 class TestAPI5LGrades:
-    """Verify each API 5L grade SMYS against published minimum values.
+    """Check the deprecated pipeline snapshot in Pa against revision ebde0e83c6e8."""
 
-    References: API 5L / ISO 3183 Table J.2 (PSL2 minimum).
-    Values in Pa.
-    """
+    def test_snapshot_source(self, STEEL_GRADES):
+        for name, grade in STEEL_GRADES.items():
+            if name.startswith("API 5L "):
+                assert "ISO 3183" not in grade.reference
+                assert "constants/materials.py" in grade.reference
+                assert "ebde0e8" in grade.reference
 
     def test_x42_grade_exists(self):
         grade = get_steel_grade("API 5L X42")
@@ -105,7 +108,7 @@ class TestAPI5LGrades:
         assert grade.smys_pa == pytest.approx(448e6, rel=1e-6)
 
     def test_x65_smus_pa(self):
-        # API 5L X65: 530 MPa SMUS (PSL2)
+        # API 5L X65: 530 MPa SMUS in the snapshot
         grade = get_steel_grade("API 5L X65")
         assert grade.smus_pa == pytest.approx(530e6, rel=1e-6)
 

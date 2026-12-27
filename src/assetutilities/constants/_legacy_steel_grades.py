@@ -6,8 +6,10 @@ assetutilities is generic and no longer owns steel-grade strength data
 (issue #225). Callers pass SMYS/SMTS values in themselves, or pass a grade
 table they own, for example digitalmodel's canonical materials table.
 
-This private module exists only so the deprecated public names keep returning
-the **same values they returned before** during the deprecation window:
+The deprecated names retain their original strengths except for a correction
+to C110 minimum tensile strength (828 to 793 MPa). C110 and P110 also have
+corrected groups (2 and 3). See Nippon Steel catalog P003en, p. 7.
+The line pipe records cite the source snapshot for their exact values.
 
 ==============================================  =====================================
 Deprecated public name                          Snapshot here
@@ -69,7 +71,7 @@ LEGACY_FY_PA = MappingProxyType({
     "FY_X80": 552e6,
 })
 
-_API5L_REF = "API 5L 46th Ed / ISO 3183:2019 Table J.2"
+_API5L_REF = "assetutilities src/assetutilities/constants/materials.py at ebde0e83c6e8 (legacy snapshot)"
 
 # Formerly ``assetutilities.constants.materials.STEEL_GRADES`` (Pa).
 LEGACY_STEEL_GRADES = MappingProxyType({
@@ -98,8 +100,8 @@ LEGACY_CASING_GRADES = MappingProxyType({
     "L80": CasingGrade("L80", smys_mpa=552, suts_mpa=655, grade_group="2"),
     "C90": CasingGrade("C90", smys_mpa=621, suts_mpa=689, grade_group="2"),
     "T95": CasingGrade("T95", smys_mpa=655, suts_mpa=724, grade_group="2"),
-    "C110": CasingGrade("C110", smys_mpa=758, suts_mpa=828, grade_group="3"),
-    "P110": CasingGrade("P110", smys_mpa=758, suts_mpa=862, grade_group="1"),
+    "C110": CasingGrade("C110", smys_mpa=758, suts_mpa=793, grade_group="2"),
+    "P110": CasingGrade("P110", smys_mpa=758, suts_mpa=862, grade_group="3"),
     "Q125": CasingGrade("Q125", smys_mpa=862, suts_mpa=931, grade_group="4"),
 })
 

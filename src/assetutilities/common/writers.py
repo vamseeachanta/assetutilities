@@ -23,8 +23,9 @@ class SaveData:
     def saveDataJson(self, data: Any, fileName: str) -> None:
         import json
 
+        payload = json.dumps(data)
         with open(fileName + ".json", "w") as f:
-            json.dump(data, f)
+            f.write(payload)
 
     def saveDataYaml(
         self,
@@ -67,7 +68,7 @@ class SaveData:
             for item in array:
                 line = "".join(item) if isinstance(item, list) else item
                 f.write(line)
-                if "\n" not in line:
+                if not line.endswith("\n"):
                     f.write("\n")
 
     def DataFrame_To_xlsx_xlsxwriter(
@@ -99,12 +100,18 @@ class SaveData:
     def DataFrameArray_To_xlsx_openpyxl(
         self, dfArray: list[pd.DataFrame], data: dict[str, Any]
     ) -> None:
+        names = data["SheetNames"]
+        if not dfArray or len(names) != len(dfArray):
+            raise ValueError("Provide at least one frame and one sheet name per frame")
+        if any(not isinstance(name, str) or not name.strip() for name in names):
+            raise ValueError("Sheet names must be nonempty strings")
+        if len({name.casefold() for name in names}) != len(names):
+            raise ValueError("Sheet names must be unique")
+
         logger.info("Opening new workbook")
         with pd.ExcelWriter(data["FileName"], engine="openpyxl") as writer:
-            for dfIndex in range(0, len(dfArray)):
-                dfArray[dfIndex].to_excel(
-                    writer, sheet_name=data["SheetNames"][dfIndex]
-                )
+            for frame, name in zip(dfArray, names):
+                frame.to_excel(writer, sheet_name=name)
 
             """
             References:
@@ -225,11 +232,20 @@ class SaveData:
 
     def WriteOrcaFlexYMLFile(self, Files: list[Any], output_filename: str) -> None:
         logger.info(f'Write file: "{output_filename}" .... ')
+        if os.path.exists(output_filename):
+            for file in Files:
+                if isinstance(file, (str, os.PathLike)) and os.path.samefile(
+                    file, output_filename
+                ):
+                    raise ValueError("OrcaFlex output would overwrite an input file")
         with open(output_filename, "w") as f:
             for file in Files:
-                if isinstance(file, str):
+                if isinstance(file, (str, os.PathLike)):
                     with open(file) as infile:
-                        f.write(infile.read())
+                        fragment = infile.read()
+                    f.write(fragment)
+                    if fragment and not fragment.endswith("\n"):
+                        f.write("\n")
                 else:
                     yaml.dump(file, f)
         logger.info(f'Write file: "{output_filename}" .... COMPLETE')

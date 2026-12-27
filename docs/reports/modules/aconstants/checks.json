@@ -1,16 +1,16 @@
 {
-  "date": "2026-12-19",
-  "python": "3.12.3",
+  "date": "2026-12-27",
+  "python": "3.12.14",
   "pytest": "8.4.2",
   "tree_state": "uncommitted",
   "existing_selection": {
-    "command": "uv run --no-project --with 'pytest>=7.4,<9' python -m pytest tests/unit/test_constants.py tests/unit/test_seawater.py tests/unit/test_materials.py tests/test_casing_grades.py -q -rA -p no:cacheprovider --override-ini addopts= --basetemp=<scratch>",
-    "passed": 133,
+    "command": "uv run python -m pytest tests/unit/test_constants.py tests/unit/test_seawater.py tests/unit/test_materials.py tests/test_casing_grades.py -q -rA -p no:cacheprovider --override-ini addopts= --basetemp=<scratch>",
+    "passed": 134,
     "failed": 0,
     "skipped": 0
   },
   "report_selection": {
-    "command": "uv run --no-project --with 'pytest>=7.4,<9' python -m pytest tests/reports/test_constants_report.py -q -rA -p no:cacheprovider --override-ini addopts= --basetemp=<scratch>",
+    "command": "uv run python -m pytest tests/reports/test_constants_report.py -q -rA -p no:cacheprovider --override-ini addopts= --basetemp=<scratch>",
     "python_utf8_environment": "unset",
     "passed": 8,
     "failed": 0,

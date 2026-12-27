@@ -30,6 +30,13 @@ def test_numbers_keep_their_kind_and_decimals_are_rounded(tmp_path):
     ]
 
 
+def test_csv_identifiers_and_region_keep_spelling(tmp_path):
+    source = tmp_path / "welds.csv"
+    source.write_text("weld,region\n001,NA\n01,\n")
+    WordUtilities().router(_cfg("csv_to_docx", source))
+    assert _table(tmp_path / "welds.docx") == [["weld", "region"], ["001", "NA"], ["01", ""]]
+
+
 def test_only_the_file_ending_is_changed(tmp_path):
     folder = tmp_path / "old.csv.files"
     folder.mkdir()
