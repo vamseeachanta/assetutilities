@@ -341,3 +341,10 @@ class TestGetModulePath:
 
         with pytest.raises(ImportError):
             get_module_path("this_module_does_not_exist_xyz")
+
+
+@pytest.mark.parametrize("check", [is_dir_valid_func, is_file_valid_func])
+@pytest.mark.parametrize("path", [None, False, 0])
+def test_non_paths_are_returned_unresolved(check, path, tmp_path):
+    valid, original = check(path, tmp_path)
+    assert valid is False and original is path

@@ -10,6 +10,30 @@ import pandas as pd
 from loguru import logger
 
 
+def _measurement(value: Any) -> Any:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("A boolean is not a numeric measurement or coefficient")
+    if isinstance(value, np.integer):
+        return int(value)
+    return value
+
+
+def _linear(data: Any, scale: Any, shift: Any) -> Any:
+    scale, shift = _measurement(scale), _measurement(shift)
+    if isinstance(data, list):
+        return [_measurement(item) * scale + shift for item in data]
+    if isinstance(data, (np.ndarray, pd.Series)):
+        if pd.api.types.is_bool_dtype(data.dtype):
+            raise ValueError("A boolean array is not numeric measurement data")
+        if pd.api.types.is_object_dtype(data.dtype):
+            for item in np.asarray(data).flat:
+                _measurement(item)
+        if pd.api.types.is_integer_dtype(data.dtype):
+            # Widen before multiplying so narrow integer inputs cannot wrap.
+            data = data.astype(float)
+    return _measurement(data) * scale + shift
+
+
 class Transform:
     def numpy_interp(
         self,
@@ -28,8 +52,8 @@ class Transform:
         ut_array = []
         for df_row in range(0, len(df)):
             try:
-                latitude = float(df[latitude_column].iloc[df_row])
-                longitude = float(df[longitude_column].iloc[df_row])
+                latitude = float(_measurement(df[latitude_column].iloc[df_row]))
+                longitude = float(_measurement(df[longitude_column].iloc[df_row]))
                 x, y, zone, ut = utm.from_latlon(latitude, longitude)
             except (TypeError, ValueError):
                 # A missing or non-numeric coordinate, or one outside the UTM
@@ -63,14 +87,9 @@ class Transform:
     ) -> dict[str, Any]:
         if cfg is None:
             cfg = {}
-        json_dict = {}
-        if df is not None:
-            orient = cfg.get("orient", "records")
-            if len(df.columns.unique()) == len(df.columns):
-                json_string = df.to_json(orient=orient)
-                json_dict = json.loads(json_string)
-
-        return json_dict
+        if df is None:
+            return {}
+        return json.loads(self.dataframe_to_json(df, {**cfg, "index": False}))
 
     def df_JSON_strings_values_to_dict(
         self, df: Optional[pd.DataFrame], cfg_settings: dict[str, Any]
@@ -88,8 +107,6 @@ class Transform:
     def dataframe_to_json(
         self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
     ) -> Union[str, dict[str, Any]]:
-        import pandas as pd
-
         if cfg is None:
             cfg = {}
         json_string = ""
@@ -102,13 +119,9 @@ class Transform:
                 df = df.copy()
                 df.insert(0, column="   ", value=list(df.index))
 
-            if len(df.columns.unique()) == len(df.columns):
-                json_string = df.apply(lambda x: pd.Series(x.dropna()), axis=1).to_json(
-                    orient=orient
-                )
-            else:
+            if not df.columns.is_unique:
                 df = self.df_transform_repeat_columns_to_unique_columns(df)
-                json_string = df.to_json(orient=orient)
+            json_string = df.to_json(orient=orient, double_precision=15)
         return json_string
 
     def df_transform_repeat_columns_to_unique_columns(
@@ -261,7 +274,7 @@ class Transform:
                 scale = transform_item["scale"]
                 shift = transform_item["shift"]
                 data = list(transformed_df[column])
-                transformed_df[column] = [item * scale + shift for item in data]
+                transformed_df[column] = _linear(data, scale, shift)
 
         return transformed_df
 
@@ -276,13 +289,7 @@ class TransformData:
 
     def linear(self, cfg: dict[str, Any]) -> dict[str, Any]:
 
-        scale = cfg["scale"]
-        shift = cfg["shift"]
-        if type(cfg["data"]) is list:
-            cfg["data"] = [item * scale + shift for item in cfg["data"]]
-        else:
-            cfg["data"] = cfg["data"] * scale + shift
-
+        cfg["data"] = _linear(cfg["data"], cfg["scale"], cfg["shift"])
         return cfg
 
 

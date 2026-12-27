@@ -46,6 +46,9 @@ def _find_path(
     a configuration win over the current directory. Returns whether it was found,
     and the path: resolved when found, as given when not.
     """
+    if not isinstance(path, (str, bytes, os.PathLike)):
+        return False, path
+
     in_root = None
     if analysis_root_folder is not None and not os.path.isabs(path):
         in_root = os.path.join(analysis_root_folder, path)

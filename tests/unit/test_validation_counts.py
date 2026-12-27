@@ -89,3 +89,49 @@ def test_missing_mean_at_exact_limit_with_different_columns():
     # Binary (0.1 + 0.2) / 2 is just above 0.15. Three blanks in 20 are not.
     frame = pd.DataFrame({"a": [None] + [1] * 9, "b": [None] * 2 + [1] * 8})
     assert DataValidator().validate_dataframe(frame)["quality_score"] == 100
+
+
+@pytest.mark.parametrize("field", ["depth", "value"])
+def test_duplicate_headers_fail_before_per_column_checks(field):
+    df = pd.DataFrame([[None, v] for v in [None, 2, 3, 4]], columns=[field, field])
+    result = DataValidator().validate_dataframe(df)
+    assert result["valid"] is False
+    assert "duplicate" in result["issues"][0].lower()
+
+
+@pytest.mark.parametrize("values", [["bad", "?"], [True, False], [float("inf"), "-inf"]])
+def test_required_numeric_field_needs_a_finite_measurement(values):
+    df = pd.DataFrame({"value": values})
+    result = DataValidator().validate_dataframe(df, required_fields=["value"])
+    assert result["valid"] is False
+    assert result["type_issues"] == ["value: 2 non-numeric values"]
+
+
+def test_mixed_numeric_field_counts_boolean_but_accepts_numeric_text():
+    df = pd.DataFrame({"value": [False, "1.25", "bad"]})
+    result = DataValidator().validate_dataframe(df, required_fields=["value"])
+    assert result["valid"] is True
+    assert result["type_issues"] == ["value: 2 non-numeric values"]
+
+
+def test_unique_constraint_fails_even_with_high_score():
+    df = pd.DataFrame({"id": [1, 1]})
+    result = DataValidator().validate_dataframe(df, unique_field="id")
+    assert result["quality_score"] == 98
+    assert result["valid"] is False
+
+
+def test_scalar_numeric_field_checks_the_whole_name(tmp_path):
+    path = tmp_path / "rules.yml"
+    path.write_text("validation:\n  numeric_fields: depth\n")
+    result = DataValidator(path).validate_dataframe(pd.DataFrame({"depth": ["bad"]}))
+    assert result["type_issues"] == ["depth: 1 non-numeric values"]
+
+
+@pytest.mark.parametrize("fields", ["null", "[depth, 1]", "{depth: true}"])
+def test_invalid_numeric_configuration_fails_validation(tmp_path, fields):
+    path = tmp_path / "rules.yml"
+    path.write_text(f"validation:\n  numeric_fields: {fields}\n")
+    result = DataValidator(path).validate_dataframe(pd.DataFrame({"depth": ["bad"]}))
+    assert result["valid"] is False
+    assert "numeric_fields" in result["issues"][0]
