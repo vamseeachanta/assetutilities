@@ -7,7 +7,11 @@ Use deterministic functions in src/ or the repository root with JSON-compatible
 arguments and results. Snapshots omit symlinks and untracked files. Supply
 abs_tol and rel_tol per case. Neither tolerance hides the underlying values.
 For pytest, map dependency names to import directories in dependency_paths.
-Use {} for no extra packages. Resolved means a failure signature disappeared.
+Use {} for no extra packages. Pytest runs with the snapshot root as rootdir and
+only the snapshot root's configuration file, so parent folders cannot change
+node IDs or options. Unquoted YAML times such as 12:30 are refused (YAML 1.1
+reads them as base-60 numbers); quote them to pass text.
+Resolved means a failure signature disappeared.
 Compare the node outcomes before drawing conclusions about a fix.
 Differences are evidence for review. Exit 0 means the comparison completed.
 No assertions, approvals or waivers are generated.
@@ -32,6 +36,8 @@ import tempfile
 CALCULATIONS = "compare_calculation_revisions"
 TESTS = "compare_test_failure_sets"
 EXAMPLES = "scripts/reusable/examples/compare_revisions"
+# Pytest's own search order for a configuration file at the snapshot root.
+PYTEST_CONFIGS = ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 EXAMPLE = f"python scripts/reusable/compare_revisions.py {CALCULATIONS} {EXAMPLES}/regression_cases.yaml"
 
 
@@ -69,6 +75,16 @@ def encode(value):
     return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
 
 
+def tolerance(name, value):
+    """Accept a finite real number >= 0 using the repository's shared checks."""
+    src = str(Path(__file__).resolve().parents[2] / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    from assetutilities.calculations._checks import require_non_negative
+
+    require_non_negative(name, value)
+
+
 def read_config(path, command):
     import yaml
 
@@ -83,6 +99,16 @@ def read_config(path, command):
             require(all(isinstance(k, str) for k in result), "expected string keys")
             return result
 
+        def refuse_sexagesimal(self, node):
+            # YAML 1.1 reads 12:30 as 750 and 1:30.5 as 90.5: refuse, never guess.
+            require(":" not in node.value,
+                    f"ambiguous time-like value {node.value!r}: quote it or write a number")
+            constructor = {"tag:yaml.org,2002:int": yaml.SafeLoader.construct_yaml_int,
+                           "tag:yaml.org,2002:float": yaml.SafeLoader.construct_yaml_float}
+            return constructor[node.tag](self, node)
+
+    for tag in ("tag:yaml.org,2002:int", "tag:yaml.org,2002:float"):
+        Loader.add_constructor(tag, Loader.refuse_sexagesimal)
     require(path.is_file(), f"missing input file {path}")
     data = yaml.load(path.read_text(encoding="utf-8"), Loader=Loader)
     calculations = command == CALCULATIONS
@@ -102,9 +128,7 @@ def read_config(path, command):
             require(("args" in item or "kwargs" in item) and isinstance(item.get("args", []), list)
                     and isinstance(item.get("kwargs", {}), dict), f"{name}: supply args or kwargs")
             for key in ("abs_tol", "rel_tol"):
-                value = item[key]
-                require(type(value) in (int, float) and math.isfinite(value) and value >= 0,
-                        f"{name}: invalid {key}")
+                tolerance(f"{name}: {key}", item[key])
         else:
             name = item
             require(isinstance(name, str) and name.isprintable() and not name.startswith(("-", "@")),
@@ -186,27 +210,60 @@ class Evidence:
             self.nodes[report.nodeid] = report.outcome
 
 
-def run_tests(targets):
+def pytest_options(source, scratch):
+    """Pin rootdir, config file and conftest search to the exported snapshot."""
+    config = next((source / name for name in PYTEST_CONFIGS if (source / name).is_file()), None)
+    if config is None:
+        config = Path(scratch) / "pytest.ini"  # empty, outside the snapshot
+        config.write_text("", encoding="utf-8")
+    return [f"--rootdir={source}", f"--confcutdir={source}", "-c", str(config)]
+
+
+def run_tests(targets, scratch):
     import pytest
 
     evidence = Evidence()
     code = pytest.main(["-p", "no:cacheprovider", "--color=no", "--continue-on-collection-errors",
-                        "--", *targets], plugins=[evidence])
+                        *pytest_options(Path.cwd(), scratch), "--", *targets], plugins=[evidence])
     require(code == 0 or (code == 1 and evidence.failures), f"pytest exited {code}")
     require("unrun" not in evidence.nodes.values(), "pytest left selected tests unrun")
     return vars(evidence)
 
 
 def worker():
-    """Start without site startup hooks, including the editable working copy."""
+    """Start without site startup hooks; the caller's resolved package folders follow."""
     request = json.load(sys.stdin)
     sys.path[:0] = [str(Path.cwd() / "src"), str(Path.cwd()), *request["roots"]]
-    sys.path.extend(request["site"])
+    sys.path.extend(p for p in request["site"] if p not in sys.path)
     if "cases" in request:
         result = calculate(request["cases"])
     else:
-        result = run_tests(request["targets"])
+        result = run_tests(request["targets"], Path(request["result"]).parent)
     Path(request["result"]).write_text(encode(result), encoding="utf-8")
+
+
+def package_dirs(paths, repository, sites):
+    """Import folders the caller's site setup resolved, minus the working copy.
+
+    sites (site-packages and an enabled user site) are always kept, even in a
+    repository-local .venv. Other entries, such as folders added by .pth path
+    lines or site.addsitedir hooks, are kept when outside the repository, so the
+    editable working copy cannot leak in. The worker runs no .pth hook itself.
+    """
+    repository, kept = Path(repository).resolve(), []
+    for entry in [*sites, *paths]:
+        if not entry or entry in kept or not os.path.exists(entry):
+            continue
+        if entry in sites or not Path(entry).resolve().is_relative_to(repository):
+            kept.append(entry)
+    return kept
+
+
+def site_dirs():
+    sites = list(site.getsitepackages())
+    if site.ENABLE_USER_SITE:
+        sites.append(site.getusersitepackages())
+    return sites
 
 
 def run_revision(sha, data, roots):
@@ -218,7 +275,7 @@ def run_revision(sha, data, roots):
             members = (m for m in archive if m.isfile() or m.isdir())
             archive.extractall(source, members=members, filter="data")
         key = "cases" if "cases" in data else "targets"
-        request = {key: data[key], "roots": roots, "site": site.getsitepackages(),
+        request = {key: data[key], "roots": roots, "site": package_dirs(sys.path, Path.cwd(), site_dirs()),
                    "result": str(result)}
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("GIT_", "PYTHON", "PYTEST_"))}

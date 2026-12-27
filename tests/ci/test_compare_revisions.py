@@ -5,10 +5,13 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
+import site
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/reusable/compare_revisions.py"
@@ -87,8 +90,8 @@ def test_only_{value}():
             ["git", *args], cwd=self.root, env=self.env, text=True
         ).strip()
 
-    def compare(self, command, *args, ok=True):
-        self.write("input.yaml", json.dumps(self.config))
+    def compare(self, command, *args, ok=True, text=None):
+        self.write("input.yaml", json.dumps(self.config) if text is None else text)
         result = subprocess.run(
             [sys.executable, str(SCRIPT), command, "input.yaml", *args],
             cwd=self.root, env=self.env, capture_output=True, text=True,
@@ -151,6 +154,76 @@ def test_only_{value}():
         self.assertIn(r"case\|2", output)
         self.assertIn("test_only_1", output)
         self.assertIn("test_only_2", output)
+
+    def test_time_like_yaml_scalars_are_refused(self):
+        head = "baseline: HEAD^\ncandidate: HEAD\ncases:\n"
+        case = "  - {{id: t, callable: sample.compute, args: [{}], abs_tol: 0, rel_tol: 0}}\n"
+        # YAML 1.1 would read 12:30 as 12*60+30 = 750 and 1:30.5 as 60+30.5 = 90.5, -1:10 as -70.
+        for value in ("12:30", "1:30.5", "-1:10", "!!int 12:30"):
+            self.compare(CALCULATIONS, ok=False, text=head + case.format(value))
+        for key in ("abs_tol", "rel_tol"):
+            bad = case.format(1).replace(f"{key}: 0", f"{key}: 0:30")
+            self.compare(CALCULATIONS, ok=False, text=head + bad)
+        # Quoted, the time stays text and reaches the callable, which refuses it.
+        rows = list(csv.DictReader(io.StringIO(
+            self.compare(CALCULATIONS, text=head + case.format("'12:30'")))))
+        self.assertEqual(rows[0]["status"], "exception")
+        self.assertEqual(rows[0]["baseline_exception"], "builtins.TypeError")
+        # Ordinary numbers still load: 1.5e+3 = 1500 and 1_000 = 1000 are not times.
+        for value, doubled in (("1.5e+3", 3000.0), ("1_000", 2000)):
+            rows = list(csv.DictReader(io.StringIO(
+                self.compare(CALCULATIONS, text=head + case.format(value)))))
+            self.assertEqual(json.loads(rows[0]["candidate_value"]), {"answer": [doubled]})
+
+    def test_tolerances_refuse_non_numbers(self):
+        for bad in (None, True, False, ".nan", ".inf", "-1", "'0.1'", "2026-12-27", "[0]"):
+            text = ("baseline: HEAD^\ncandidate: HEAD\ncases:\n  - {id: t, callable: "
+                    f"sample.compute, args: [1], abs_tol: {bad}, rel_tol: 0}}\n")
+            self.compare(CALCULATIONS, ok=False, text=text)
+
+    def test_parent_pytest_config_does_not_change_node_ids(self):
+        parent = self.root / "parent"
+        (parent / "scratch").mkdir(parents=True)
+        # A bare parent pytest.ini would make each temporary folder name part of the node ID.
+        (parent / "pytest.ini").write_text("[pytest]\n")
+        self.write("dep/src/digitalmodel/__init__.py", "flag = 1\n")
+        self.write("dep/REVISION", self.git("rev-parse", "HEAD") + "\n")
+        self.config.update(targets=["test_numbers.py"],
+                           dependency_paths={"digitalmodel": "dep/src"})
+        self.env = dict(self.env, TMPDIR=str(parent / "scratch"))
+        output = self.compare(TESTS)
+        self.assertIn("Selected nodes: 5 baseline, 5 candidate", output)
+        self.assertIn("| shared | test_numbers.py::test_same | call |", output)
+        self.assertNotIn("| new | test_numbers.py::test_same", output)
+        self.assertNotIn("unverified", output)
+        # Parent options and conftest files are ignored as well.
+        (parent / "pytest.ini").write_text("[pytest]\naddopts = -k nothing_matches\n")
+        (parent / "conftest.py").write_text("raise RuntimeError('parent conftest')\n")
+        self.assertEqual(self.compare(TESTS), output)
+
+    def test_worker_package_dirs_keep_installed_folders_only(self):
+        module = runpy.run_path(str(SCRIPT))
+        package_dirs = module["package_dirs"]
+        user = self.root.parent / (self.root.name + "-user-site")
+        user.mkdir()
+        self.addCleanup(user.rmdir)
+        added = self.root.parent / (self.root.name + "-pth-added")
+        added.mkdir()
+        self.addCleanup(added.rmdir)
+        inside = self.root / "src"
+        inside.mkdir(exist_ok=True)
+        venv = self.root / ".venv/lib/site-packages"
+        venv.mkdir(parents=True)
+        paths = ["", str(inside), str(added), str(self.root / "missing"), str(added)]
+        # Site folders survive even inside the repository; the working copy does not.
+        self.assertEqual(package_dirs(paths, self.root, [str(venv), str(user)]),
+                         [str(venv), str(user), str(added)])
+        with unittest.mock.patch.object(site, "ENABLE_USER_SITE", True), \
+                unittest.mock.patch.object(site, "getusersitepackages", return_value=str(user)):
+            self.assertIn(str(user), module["site_dirs"]())
+        with unittest.mock.patch.object(site, "ENABLE_USER_SITE", False), \
+                unittest.mock.patch.object(site, "getusersitepackages", return_value=str(user)):
+            self.assertNotIn(str(user), module["site_dirs"]())
 
     def test_bad_test_selection(self):
         self.config["dependency_paths"] = {}
