@@ -282,3 +282,61 @@ class TestEmptyCustomInputs:
         manager.get_custom_file(run)
         with pytest.raises(ValueError, match="default.yml"):
             manager.generateYMLInput(run, {})
+
+
+class TestInputFilePathsMustBePaths:
+    """A file argument that is not a path must not reach open() as a descriptor.
+
+    open(True) or open(np.int64(1)) opens descriptor 1, and the ``with`` block
+    then closes the host's standard output; 0 would read standard input.
+    """
+
+    BAD = [True, np.bool_(False), np.int64(1), 0, np.nan, 1.5 + 0j,
+           np.timedelta64(1, "D"), datetime.datetime(2026, 1, 1), np.ma.masked, b"d.yml"]
+
+    @staticmethod
+    def _stdout_still_open():
+        import os
+
+        os.fstat(1)  # raises OSError when descriptor 1 was closed
+
+    @pytest.mark.parametrize("value", BAD)
+    def test_default_input_file_must_be_a_path(self, manager, value):
+        run = {"CustomInputs": "a: 1", "DefaultInputFile": value, "RunName": "r"}
+        manager.ApplicationInputFile = "not-a-file"
+        manager.ApplicationInputFile_dict = {}
+        manager.get_custom_file(run)
+        with pytest.raises(ValueError, match="DefaultInputFile"):
+            manager.generateYMLInput(run, {})
+        self._stdout_still_open()
+
+    @pytest.mark.parametrize("value", ["1", "true", "0"])
+    def test_default_yaml_in_a_custom_file_must_be_a_path(self, manager, tmp_path, value):
+        custom = tmp_path / "custom.yml"
+        custom.write_text(f"default_yaml: {value}\n")
+        manager.ApplicationInputFile = "not-a-file"
+        manager.ApplicationInputFile_dict = {}
+        manager.get_custom_file(None, inputfile=str(custom))
+        with pytest.raises(ValueError, match="default_yaml"):
+            manager.generateYMLInput(None, {})
+        self._stdout_still_open()
+
+    @pytest.mark.parametrize("value", [True, np.int64(1), np.nan, np.timedelta64(1, "D")])
+    def test_custom_input_file_must_be_a_path(self, manager, value):
+        manager.ApplicationInputFile = "not-a-file"
+        manager.ApplicationInputFile_dict = {}
+        manager.get_custom_file(None, inputfile=value)
+        with pytest.raises(ValueError, match="input file"):
+            manager.generateYMLInput(None, {})
+        self._stdout_still_open()
+
+    def test_path_objects_and_text_paths_still_work(self, manager, tmp_path):
+        default = tmp_path / "default.yml"
+        default.write_text("loads: {force: 150, speed: 5}\n")
+        for path in (default, str(default)):
+            run = {"CustomInputs": "", "DefaultInputFile": path, "RunName": "r"}
+            manager.ApplicationInputFile = "not-a-file"
+            manager.ApplicationInputFile_dict = {}
+            manager.get_custom_file(run)
+            cfg = manager.generateYMLInput(run, {"loads": {"speed": 10}})
+            assert cfg == {"loads": {"force": 150, "speed": 10}}
