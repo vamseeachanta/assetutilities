@@ -230,28 +230,37 @@ if __name__ == "__main__":
         
         commands_dir = repo_path / ".agent-os" / "commands"
         
+        # Check every destination before copying any file, so a refused
+        # command cannot leave the others installed but unregistered.
+        targets = {}
         for cmd_name, cmd_info in self.commands_found.items():
-            source_file = cmd_info["file"]
-            
-            # Generate target filename
             target_name = cmd_name.lstrip('/').replace('-', '_') + ".py"
             target_file = commands_dir / target_name
-            
             if target_file.is_dir():
                 logger.error("    Command path is a directory: %s", target_file)
-                continue
+                return []
             if not self.force and (target_file.exists() or target_file.is_symlink()):
                 logger.error("    Refusing to overwrite %s without --force", target_file)
-                continue
+                return []
+            targets[cmd_name] = (cmd_info["file"], target_file)
+
+        created = []
+        for cmd_name, (source_file, target_file) in targets.items():
+            existed = target_file.exists() or target_file.is_symlink()
             try:
-                # Copy the file
                 shutil.copy2(source_file, target_file)
-                copied_files.append(cmd_name)
-                logger.debug(f"    Copied {cmd_name}")
-                
             except Exception as e:
                 logger.error(f"    Failed to copy {cmd_name}: {e}")
-        
+                # Remove only the files this run created; a file replaced
+                # under --force was already overwritten and stays replaced.
+                for path in created:
+                    path.unlink(missing_ok=True)
+                return []
+            if not existed:
+                created.append(target_file)
+            copied_files.append(cmd_name)
+            logger.debug(f"    Copied {cmd_name}")
+
         return copied_files
     
     def create_command_registry(self, repo_path: Path, commands: List[str]):

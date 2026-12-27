@@ -139,3 +139,72 @@ def test_command_path_must_not_be_a_directory(tmp_path, run):
     destination.mkdir(parents=True)
     assert run("propagate-commands", "--repos", "good", "--force") == 1
     assert not list(destination.iterdir())
+
+
+@pytest.mark.parametrize("option", ["--target-dir", "--repos"])
+@pytest.mark.parametrize("blank", [" ", "\t", "  "])
+def test_blank_path_cannot_replace_local_commands(tmp_path, run, option, blank):
+    local = []
+    for name in ("good", "other"):
+        commands = tmp_path / name / COMMANDS
+        commands.mkdir(parents=True)
+        (commands / "alpha.py").write_text("# local")
+        local.append(commands / "alpha.py")
+    assert run("propagate-commands", option, blank, "--force") != 0
+    assert [path.read_text() for path in local] == ["# local", "# local"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot create a blank name")
+@pytest.mark.parametrize("action", ACTIONS)
+@pytest.mark.parametrize("blank", [" ", "\t"])
+def test_blank_name_is_refused_even_when_it_exists(tmp_path, run, action, blank):
+    # On Linux a blank name can be a real directory; Windows maps it to the
+    # current directory. Either way the request is refused before any write.
+    repo = tmp_path / blank / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "pyproject.toml").touch()
+    (tmp_path / blank / ".git").mkdir()
+    (tmp_path / blank / "pyproject.toml").touch()
+    assert run(action, "--target-dir", blank, "--force" if action == "propagate-commands" else "--dry-run") != 0
+    assert run(action, "--repos", blank, "--force" if action == "propagate-commands" else "--dry-run") != 0
+    assert not (repo / COMMANDS).exists()
+    assert not (tmp_path / blank / COMMANDS).exists()
+
+
+def test_blank_source_is_refused(tmp_path, monkeypatch, run):
+    # The run fixture builds the repositories; the source here is blank.
+    monkeypatch.setattr(sys, "argv", ["devtools", "propagate-commands", "--source", " ", "--repos", "good"])
+    assert cli.main() != 0
+    assert not (tmp_path / "good" / COMMANDS).exists()
+
+
+def _installed(commands):
+    return sorted(p.name for p in commands.iterdir() if p.name != "__init__.py")
+
+
+def test_refused_command_installs_nothing_and_retry_succeeds(tmp_path, run):
+    (tmp_path / "source" / COMMANDS / "beta.py").write_text("# new")
+    commands = tmp_path / "good" / COMMANDS
+    commands.mkdir(parents=True)
+    (commands / "beta.py").write_text("# local")
+    assert run("propagate-commands", "--repos", "good") == 1
+    assert _installed(commands) == ["beta.py"]
+    (commands / "beta.py").unlink()
+    assert run("propagate-commands", "--repos", "good") == 0
+    assert _installed(commands) == ["alpha.py", "beta.py"]
+
+
+def test_failed_copy_removes_files_created_by_the_run(tmp_path, run, monkeypatch):
+    (tmp_path / "source" / COMMANDS / "beta.py").write_text("# new")
+    copy = propagate_commands.shutil.copy2
+
+    def second_fails(source, target):
+        if target.name == "beta.py":
+            raise PermissionError("read only")
+        return copy(source, target)
+
+    monkeypatch.setattr(propagate_commands.shutil, "copy2", second_fails)
+    assert run("propagate-commands", "--repos", "good") == 1
+    assert _installed(tmp_path / "good" / COMMANDS) == []
+    monkeypatch.setattr(propagate_commands.shutil, "copy2", copy)
+    assert run("propagate-commands", "--repos", "good") == 0

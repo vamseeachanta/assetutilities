@@ -33,13 +33,19 @@ def _positive_workers(value):
     return workers
 
 
+def _blank(path_text):
+    # Windows resolves a whitespace-only name to the current directory, so a
+    # blank name must be refused before any path is built from it.
+    return not isinstance(path_text, str) or not path_text.strip()
+
+
 def _repository_paths(args, base_dir, discover, *, allow_single=False):
-    if not args.target_dir or not base_dir.is_dir():
+    if _blank(args.target_dir) or not base_dir.is_dir():
         logger.error("Invalid target directory: %r", args.target_dir)
         return []
     if args.repos:
         for repo in args.repos:
-            if not repo or not (base_dir / repo).is_dir():
+            if _blank(repo) or not (base_dir / repo).is_dir():
                 logger.error("Invalid repository directory: %r", repo)
                 return []
         return [base_dir / repo for repo in args.repos]
@@ -172,7 +178,7 @@ def cmd_propagate_commands(args):
     """Execute the propagate-commands command."""
     # Determine source repository
     if args.source is not None:
-        if not args.source or not Path(args.source).is_dir():
+        if _blank(args.source) or not Path(args.source).is_dir():
             logger.error("Invalid source directory: %r", args.source)
             return 1
         source_repo = Path(args.source).resolve()
