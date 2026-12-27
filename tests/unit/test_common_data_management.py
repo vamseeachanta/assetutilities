@@ -232,3 +232,39 @@ class TestGetDfArrayFromCfg:
 
             # Assert
             assert "custom_label" in result[0]
+
+
+def test_duplicate_basenames_require_distinct_labels(tmp_path):
+    groups = []
+    for folder, force in [("a", 150), ("b", 50)]:
+        path = tmp_path / folder / "load.csv"
+        path.parent.mkdir()
+        path.write_text(f"force\n{force}\n20\n")
+        groups.append({"file_name": str(path)})
+    cfg = {
+        "Analysis": {"analysis_root_folder": str(tmp_path)},
+        "data": {"groups": groups},
+    }
+    dm = DataManagement()
+    with pytest.raises(ValueError, match="load.csv"):
+        dm.get_df_array_from_cfg(cfg)
+    groups[0]["label"], groups[1]["label"] = "first", "second"
+    first, second = dm.get_df_array_from_cfg(cfg)
+    assert first["first"]["force"].max() == 150
+    assert second["second"]["force"].max() == 50
+
+
+def test_csv_transform_runs_after_filtering(tmp_path):
+    path = tmp_path / "force.csv"
+    path.write_text("force\n150\n20\n")
+    group = {
+        "file_name": str(path),
+        "filter": [{"column": "force", "value": 150}],
+        "transform": [{"column": "force", "scale": 1000, "shift": 0}],
+    }
+    cfg = {
+        "Analysis": {"analysis_root_folder": str(tmp_path)},
+        "data": {"groups": [group]},
+    }
+    frames = DataManagement().get_df_array_from_cfg(cfg)
+    assert frames[0]["force.csv"]["force"].tolist() == [150_000]
