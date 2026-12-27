@@ -75,6 +75,7 @@ class _FakeHTTPError(Exception):
 def _make_fake_hub(
     *,
     oid=FAKE_OID,
+    private=True,
     store=None,
     create_repo_exc=None,
     create_commit_exc=None,
@@ -103,6 +104,10 @@ def _make_fake_hub(
                 raise create_repo_exc
             return types.SimpleNamespace(**kwargs)
 
+        def repo_info(self, *, repo_id, repo_type):
+            assert (repo_id, repo_type) == (REPO, "dataset")
+            return types.SimpleNamespace(private=private)
+
         def create_commit(self, **kwargs):
             record["create_commit_calls"].append(kwargs)
             if create_commit_exc is not None:
@@ -115,11 +120,18 @@ def _make_fake_hub(
         def list_repo_commits(self, **kwargs):
             return [types.SimpleNamespace(commit_id=oid)]
 
+    cache = {}
+
     def _hf_hub_download(**kwargs):
         record["download_calls"].append(kwargs)
         if download_exc is not None:
             raise download_exc
-        data = store[kwargs["filename"]]
+        filename = kwargs["filename"]
+        if kwargs.get("force_download") or filename not in cache:
+            if filename not in store:
+                raise _FakeHTTPError(404)
+            cache[filename] = store[filename]
+        data = cache[filename]
         fd, path = tempfile.mkstemp(prefix="fake-hf-")
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
@@ -153,6 +165,32 @@ def test_real_port_conforms_to_hfport_interface():
 # ---------------------------------------------------------------------------
 # 2. exact captured revision
 # ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("private", [None, "", 0])
+def test_private_requires_a_boolean(private):
+    with pytest.raises(hf_port_mod.HfError, match="private"):
+        hf_port_mod.HuggingFaceHubHfPort(repo_id=REPO, private=private)
+
+
+@pytest.mark.parametrize("visibility", [False, None, 1])
+def test_private_upload_requires_confirmed_private_repo(monkeypatch, visibility):
+    module, record = _make_fake_hub(private=visibility)
+    _install(monkeypatch, module)
+    port = hf_port_mod.HuggingFaceHubHfPort(repo_id=REPO)
+    with pytest.raises(hf_port_mod.HfError, match="private"):
+        port.create_commit(objects={OBJ_DIGEST: OBJ_BYTES}, card=CARD_BYTES)
+    assert not record["create_commit_calls"]
+
+
+def test_all_object_addresses_checked_before_upload(monkeypatch):
+    module, record = _make_fake_hub()
+    _install(monkeypatch, module)
+    port = hf_port_mod.HuggingFaceHubHfPort(repo_id=REPO)
+    objects = {OBJ_DIGEST: OBJ_BYTES, hashlib.sha256(b"abc").hexdigest(): b"xyz"}
+    with pytest.raises(hf_port_mod.HfError, match="content-address"):
+        port.create_commit(objects=objects, card=CARD_BYTES)
+    assert not record["create_commit_calls"]
+
 
 def test_create_commit_returns_captured_revision(monkeypatch):
     module, record = _make_fake_hub(oid="c" * 40)
@@ -392,7 +430,7 @@ def _build_projection():
     )
 
 
-def _drive_to_accepted(machine):
+def _drive_to_pinned(machine):
     machine.validate()
     machine.replay()
     machine.render_draft()
@@ -402,7 +440,6 @@ def _drive_to_accepted(machine):
     )
     machine.promote_to_hf_candidate()
     machine.pin_report()
-    machine.accept()
 
 
 def test_promotion_machine_runs_end_to_end_with_a_faked_real_port(monkeypatch):
@@ -421,9 +458,33 @@ def test_promotion_machine_runs_end_to_end_with_a_faked_real_port(monkeypatch):
         ledger=ledger_mod.Ledger(),
         egress=egress_mod.EgressGate(env_tokens={}),
     )
-    _drive_to_accepted(machine)
+    _drive_to_pinned(machine)
+    machine.accept()
 
     assert machine.state == "accepted"
     assert machine.candidate_revision == FAKE_OID  # exact hub oid flowed through the machine
     assert len(record["create_commit_calls"]) == 1  # exactly one real commit, no overwrite
     assert record["download_calls"]  # post-upload re-hash actually fetched via the adapter
+
+    assert all(call["force_download"] is True for call in record["download_calls"])
+
+
+def test_accept_rejects_cached_files_missing_on_hub(monkeypatch):
+    projection = _build_projection()
+    store = {
+        hf_port_mod.CARD_PATH: projection.dataset_card(),
+        artifact.storage_locator_for(OBJ_DIGEST): OBJ_BYTES,
+    }
+    module, _ = _make_fake_hub(store=store)
+    _install(monkeypatch, module)
+    machine = promotion_mod.PromotionMachine(
+        projection,
+        hf_port=hf_port_mod.HuggingFaceHubHfPort(repo_id=REPO),
+        ledger=ledger_mod.Ledger(),
+        egress=egress_mod.EgressGate(env_tokens={}),
+    )
+    _drive_to_pinned(machine)
+    store.clear()
+    with pytest.raises(promotion_mod.PromotionError, match="404"):
+        machine.accept()
+    assert not machine.ledger.records()
