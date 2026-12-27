@@ -1,5 +1,9 @@
+import datetime
+import math
+import numbers
 import os
 import re
+import shutil
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 import io as io_module
 from PIL import Image
@@ -12,6 +16,7 @@ from loguru import logger
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter, column_index_from_string
 from openpyxl.utils.cell import coordinate_from_string
+from openpyxl.utils.datetime import WINDOWS_EPOCH, to_excel
 from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
 
 try:
@@ -36,27 +41,86 @@ _SEARCH_IF = re.compile(
 )
 
 
+def _search_text(value, wb):
+    """Text that Excel's SEARCH sees for a cell value, or None if not certain.
+
+    Excel searches text as is, shows logical values as TRUE and FALSE, and
+    turns numbers into General text. Dates and times are serial numbers
+    (1 January 2026 is 46023 and noon is 0.5), not Python's date text. A
+    number that General text could round or write in E notation, and any
+    other type, gives None so that no branch is guessed.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bool, np.bool_)):
+        return str(bool(value)).upper()
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta)):
+        value = to_excel(value, getattr(wb, "epoch", WINDOWS_EPOCH))
+    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    if not isinstance(value, numbers.Real) or kind in ("m", "M"):
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    if number == int(number) and abs(number) < 1e11:
+        return str(int(number))
+    text = repr(number)
+    digits = text.lstrip("-").replace(".", "").lstrip("0")
+    if "e" in text or len(digits) > 15 or abs(number) >= 1e11:
+        return None
+    return text
+
+
 def _display_value(value, number_format):
+    """Text a cell shows under the first section of its number format.
+
+    Accepts any cell value: ``None`` shows blank, logical values show TRUE or
+    FALSE, real numbers follow the digit placeholders ``0``, ``#`` and ``?``
+    and a percent sign, and any other value shows as text. A non-finite number
+    (which a saved workbook cannot hold) shows blank. A format without digit
+    placeholders, such as General, keeps two decimals as before.
+    """
     if value is None:
         return ""
-    if isinstance(value, bool):
-        return str(value).upper()
-    if not isinstance(value, (int, float)):
+    if isinstance(value, (bool, np.bool_)):
+        return str(bool(value)).upper()
+    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    if not isinstance(value, numbers.Real) or kind in ("m", "M"):
         return str(value)
+    if not math.isfinite(value):
+        return ""
+    if number_format is not None and not isinstance(number_format, str):
+        raise ValueError(f"number_format must be text, got {number_format!r}")
 
     # Quoted and escaped characters are literals, including percent signs.
     code = (number_format or "").split(";")[0]
-    operators = re.sub(r'"[^"]*"|\\.', "", code)
-    digits = re.search(r'0(?:\.([0#]+))?', operators)
-    if not digits:
-        return f"{value:.2f}"
-    places = len(digits[1] or "")
+    operators = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", code)
+    numeric = re.search(r"[0#?,]*\.?[0#?]+|[0#?,]*[0#?]", operators)
+    if not numeric:
+        return f"{float(value):.2f}"
+    whole, _, fraction = numeric[0].partition(".")
+    required = len(fraction) - len(fraction.lstrip("0"))
+    places = len(fraction)
     number = Decimal(str(value))
     if "%" in operators:
         number *= 100
     with localcontext() as context:
         context.rounding = ROUND_HALF_UP
-        return f"{number:.{places}f}" + ("%" if "%" in code else "")
+        grouping = "," if re.search(r"[0#?],+[0#?]", whole) else ""
+        text = f"{number:{grouping}.{places}f}"
+    if places:
+        # Optional decimals (# and ?) drop trailing zeros; 0 keeps them.
+        integer, decimals = text.split(".")
+        decimals = decimals[:required] + decimals[required:].rstrip("0")
+        text = f"{integer}.{decimals}"  # Excel keeps the point: 2 under 0.## is "2."
+    if "0" not in whole:
+        # No mandatory integer digit: 0.49 under #.00 shows .49, as in Excel.
+        sign = "-" if text.startswith("-") else ""
+        body = text.lstrip("-")
+        if body == "0" or body.startswith("0."):
+            body = body[1:]
+        text = sign + body if body else ""
+    return text + ("%" if "%" in code else "")
 
 
 class ExcelUtilities:
@@ -145,9 +209,11 @@ class ExcelUtilities:
         groups = cfg["data"]["groups"]
         for group in groups:
             analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
-            template_file = group["target"]["template"]
-            is_file_valid, template_file = is_file_valid_func(
-                template_file, analysis_root_folder
+            template_name = group["target"].get("template")
+            if not isinstance(template_name, str) or not template_name.strip():
+                raise ValueError(f"Template workbook must be a file name, got {template_name!r}")
+            template_found, template_file = is_file_valid_func(
+                template_name, analysis_root_folder
             )
             target_file = group["target"]["filename"]
             is_file_valid = False
@@ -159,6 +225,14 @@ class ExcelUtilities:
             if not is_file_valid:
                 target_file = os.path.join(analysis_root_folder, target_file)
                 os.makedirs(os.path.dirname(target_file), exist_ok=True)
+            # A blank or missing template would start an empty workbook and
+            # replace the report; the template and the report must also differ.
+            if not template_found or not os.path.isfile(template_file):
+                raise FileNotFoundError(f"Template workbook {template_name!r} not found")
+            if os.path.exists(target_file) and os.path.samefile(template_file, target_file):
+                raise shutil.SameFileError(
+                    f"Template and target are the same file: {target_file}"
+                )
             imports = []
             for csv in group["csvs"]:
                 found, path = is_file_valid_func(
@@ -352,7 +426,10 @@ class ExcelUtilities:
                 cell = wb[sheet][address]
                 if cell.value is None or cell.data_type in ("f", "e"):
                     return None
-                branch = yes if pattern.casefold() in str(cell.value).casefold() else no
+                text = _search_text(cell.value, wb)
+                if text is None:
+                    return None  # Needs a value calculated by Excel.
+                branch = yes if pattern.casefold() in text.casefold() else no
                 if branch.startswith('"'):
                     return branch[1:-1].replace('""', '"')
                 return float(branch)

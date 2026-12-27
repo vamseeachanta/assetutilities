@@ -1,7 +1,10 @@
 # ABOUTME: Tests for exporting Excel ranges as pictures without Microsoft Excel.
 # ABOUTME: Reads the text and colours handed to the table, so the expected values are exact.
 
+import datetime
 import json
+
+import numpy as np
 
 import matplotlib
 
@@ -235,6 +238,15 @@ def test_search_displays_the_selected_factor(tmp_path, tables):
         (-0.9, "0", "-1"),
         (-0.5, "0", "-1"),
         (False, "General", "FALSE"),
+        (0.49, "#.00", ".49"),
+        (0.85, "#.00", ".85"),
+        (1234.5, "#,##0.00", "1,234.50"),
+        (0.125, "#%", "13%"),
+        (0.125, "0.0%", "12.5%"),
+        (2.5, "0.##", "2.5"),
+        (2.0, "0.##", "2."),
+        (np.int32(7), "0.0", "7.0"),
+        (float("nan"), "0.00", ""),
     ],
 )
 def test_image_preserves_readings(tmp_path, tables, value, code, expected):
@@ -280,3 +292,74 @@ def test_closed_workbook_reference(tmp_path, utility, name, source, target, valu
         result = openpyxl.load_workbook(tmp_path / "refs.xlsx", data_only=True)
         assert result["Summary"][target or "A3"].value == value
         assert result["Summary"]["A2"].value is None
+
+
+@pytest.mark.parametrize(
+    "value,pattern,expected",
+    [
+        (datetime.datetime(2026, 1, 1), "2026", 0.5),  # serial 46023
+        (datetime.datetime(2026, 1, 1), "46023", 0.85),
+        (datetime.time(12, 0), ":", 0.5),  # serial 0.5
+        (datetime.time(12, 0), "0.5", 0.85),
+        (True, "TRU", 0.85),
+        (np.int32(125), "12", 0.85),
+        (1 / 3, "3", None),  # General text would round: not guessed
+    ],
+)
+def test_search_sees_the_text_excel_sees(value, pattern, expected):
+    book, _ = _book("inputs")
+    book["inputs"]["A1"] = value
+    formula = f'=IF(ISNUMBER(SEARCH("{pattern}",inputs!A1)),0.85,0.5)'
+    assert ExcelUtilities()._evaluate_simple_formula(formula, book) == expected
+
+
+def _reference(tmp_path, source_sheet="Loads", target_sheet="Summary"):
+    return {
+        "task": "cross_reference_values_from_closed_workbooks",
+        "files": {
+            "source": {"path": str(tmp_path), "workbook": "loads.xlsx",
+                       "worksheet": source_sheet, "cell_range": "B2"},
+            "target": {"path": f"{tmp_path}/", "workbook": "refs.xlsx",
+                       "worksheet": target_sheet, "cell_range": "A3"},
+        },
+    }
+
+
+@pytest.mark.parametrize("utility", [ExcelUtilities, ExcelUtilitiesParallel])
+@pytest.mark.parametrize("error", ["#N/A", "#DIV/0!"])
+def test_reference_keeps_an_excel_error(tmp_path, utility, error):
+    book, sheet = _book("Loads")
+    sheet["B2"] = error
+    assert sheet["B2"].data_type == "e"
+    book.save(tmp_path / "loads.xlsx")
+    utility().router(_reference(tmp_path))
+    cell = openpyxl.load_workbook(tmp_path / "refs.xlsx")["Summary"]["A3"]
+    assert (cell.value, cell.data_type) == (error, "e")
+
+
+@pytest.mark.parametrize("utility", [ExcelUtilities, ExcelUtilitiesParallel])
+def test_uncached_formula_preserves_the_target(tmp_path, utility):
+    book, sheet = _book("Loads")
+    sheet["B2"] = "=40+2"  # openpyxl saves no calculated result
+    book.save(tmp_path / "loads.xlsx")
+    target, summary = _book("Summary")
+    summary["A3"] = 99
+    target.save(tmp_path / "refs.xlsx")
+    before = (tmp_path / "refs.xlsx").read_bytes()
+    with pytest.raises(ValueError, match="without a saved result"):
+        utility().router(_reference(tmp_path))
+    assert (tmp_path / "refs.xlsx").read_bytes() == before
+
+
+@pytest.mark.parametrize("utility", [ExcelUtilities, ExcelUtilitiesParallel])
+def test_reference_updates_the_sheet_named_in_other_case(tmp_path, utility):
+    book, sheet = _book("Loads")
+    sheet["B2"] = 42
+    book.save(tmp_path / "loads.xlsx")
+    target, report = _book("Report")
+    report["A3"] = 99
+    target.save(tmp_path / "refs.xlsx")
+    utility().router(_reference(tmp_path, "loads", "report"))
+    result = openpyxl.load_workbook(tmp_path / "refs.xlsx")
+    assert result.sheetnames == ["Report"]
+    assert result["Report"]["A3"].value == 42

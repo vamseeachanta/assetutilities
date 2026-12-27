@@ -1,8 +1,10 @@
 """Inclusive page ranges have hand-enumerated text and page-count answers."""
 
+import datetime
 from pathlib import Path
 import shutil
 
+import numpy as np
 import pytest
 from PyPDF2 import PdfReader, PdfWriter
 
@@ -50,10 +52,36 @@ def test_embedded_same_name_inputs_keep_both_pages(tmp_path):
     ) == [123, 456]
 
 
-@pytest.mark.parametrize("pages", [[2, 4], [3, 2], [4, 5], [0, 1], [True, 2], [1, 2.5]])
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [2, 4], [3, 2], [4, 5], [0, 1], [True, 2], [1, 2.5], [1.0, 2],
+        [float("nan"), 2], [None, 2], ["1", 2], [1 + 0j, 2], [1],
+        [np.bool_(True), 2], [np.timedelta64(1, "D"), 2],
+        [np.datetime64("2026-01-01"), 2], [datetime.date(2026, 1, 1), 2],
+        [datetime.timedelta(days=1), 2], [np.ma.masked, 2],
+    ],
+)
 def test_invalid_range_creates_no_output(tmp_path, pages):
     source = tmp_path / "report.pdf"
     _pdf(source, [100, 200, 300])
     with pytest.raises(ValueError, match="page"):
         EditPDF().edit_pdf({"files": [{"io": str(source), "pages": [pages]}]})
     assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("analysis", [None, {}])
+def test_null_analysis_section_extracts_the_page(tmp_path, analysis):
+    source = tmp_path / "report.pdf"
+    _pdf(source, [100, 200, 300])
+    EditPDF().edit_pdf({"Analysis": analysis, "files": [{"io": str(source), "pages": [[2, 2]]}]})
+    reader = PdfReader(f"{source}_page_2-2.pdf")
+    assert [page.mediabox.width for page in reader.pages] == [200]
+
+
+def test_numpy_integer_pages_are_accepted(tmp_path):
+    source = tmp_path / "report.pdf"
+    _pdf(source, [100, 200, 300])
+    EditPDF().edit_pdf({"files": [{"io": str(source), "pages": [[np.int32(1), np.int64(3)]]}]})
+    reader = PdfReader(f"{source}_page_1-3.pdf")
+    assert [page.mediabox.width for page in reader.pages] == [100, 200, 300]

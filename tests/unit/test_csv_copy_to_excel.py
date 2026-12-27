@@ -287,3 +287,39 @@ def test_failed_excel_write_preserves_original(tmp_path):
     result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(cfg)
     assert not result["processing_results"][0]["success"]
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("template", ["", "   ", None, "absent.xlsx", "SAME"])
+def test_bad_template_never_replaces_the_report(tmp_path, template):
+    report = tmp_path / "report.xlsx"
+    _workbook(report, Loads=[[90]], Summary=[["=Loads!A1"]])
+    before = report.read_bytes()
+    _csv(tmp_path, "new", [10])
+    group = {
+        "target": {
+            "template": report.name if template == "SAME" else template,
+            "filename": report.name,
+        },
+        "csvs": [_group("new", report.name, "Loads")],
+    }
+    with pytest.raises((ValueError, FileNotFoundError, shutil.SameFileError)):
+        ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+    assert report.read_bytes() == before
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_sheet_name_in_other_case_replaces_the_existing_sheet(tmp_path, parallel):
+    path = tmp_path / "report.xlsx"
+    _workbook(path, Loads=[["kN"], [90]], Summary=[["=Loads!A2"]])
+    (tmp_path / "new.csv").write_text("kN\n10\n")
+    csv = _group("new", path.name, "loads")
+    if parallel:
+        result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(_cfg(tmp_path, [csv]))
+        assert result["processing_results"][0]["success"]
+    else:
+        _workbook(tmp_path / "template.xlsx", Loads=[["kN"], [90]], Summary=[["x"]])
+        group = {"target": {"template": "template.xlsx", "filename": path.name}, "csvs": [csv]}
+        ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+    book = openpyxl.load_workbook(path)
+    assert book.sheetnames == ["Loads", "Summary"]
+    assert book["Loads"]["A2"].value == 10

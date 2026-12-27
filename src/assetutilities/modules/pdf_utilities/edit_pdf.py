@@ -1,9 +1,34 @@
+import numbers
 import os
 
 import PyPDF2
 from loguru import logger
 
+from assetutilities.calculations._checks import require_in_range
 from assetutilities.common.path_resolver import PathResolver
+
+
+def _page_range(pages, count):
+    """Return ``(first, last)`` for an inclusive 1-based range of ``count`` pages.
+
+    Accepts a list or tuple of two whole numbers (Python or NumPy integers)
+    with 1 <= first <= last <= count. Booleans, NaN, None, floats, dates,
+    durations (including NumPy timedelta64), complex values and text are
+    refused with ``ValueError`` before any page is written.
+    """
+    if not isinstance(pages, (list, tuple)) or len(pages) != 2:
+        raise ValueError(f"Invalid page range {pages!r} for {count} pages")
+    try:
+        for number in pages:
+            require_in_range("page", number, 1, count)
+            if not isinstance(number, numbers.Integral):
+                raise ValueError(f"page must be a whole number, got {number!r}")
+    except ValueError as error:
+        raise ValueError(f"Invalid page range {pages!r} for {count} pages: {error}") from None
+    first, last = (int(number) for number in pages)
+    if first > last:
+        raise ValueError(f"Invalid page range {pages!r} for {count} pages")
+    return first, last
 
 
 class EditPDF:
@@ -32,18 +57,11 @@ class EditPDF:
         pdf_reader = PyPDF2.PdfReader(file_path)
 
         count = len(pdf_reader.pages)
-        for pages in pages_groups:
-            if (
-                not isinstance(pages, (list, tuple))
-                or len(pages) != 2
-                or any(type(n) is not int for n in pages)
-                or not 1 <= pages[0] <= pages[1] <= count
-            ):
-                raise ValueError(f"Invalid page range {pages!r} for {count} pages")
+        pages_groups = [_page_range(pages, count) for pages in pages_groups]
 
         basename = os.path.basename(file_name)
         suffix = ""
-        if cfg.get("Analysis", {}).get("embed"):
+        if (cfg.get("Analysis") or {}).get("embed"):
             # Distinct source directories share the embedded result folder.
             names = [os.path.basename(item["io"]).casefold() for item in cfg["files"]]
             if names.count(basename.casefold()) > 1:
