@@ -22,6 +22,20 @@ def _checks(findings):
     return [(f["row"], f["check"], f["field"]) for f in findings]
 
 
+@pytest.mark.parametrize("field", ["due_field", "status_field", "name_field", "revision_field"])
+@pytest.mark.parametrize("value", [None, "", "  ", 1])
+def test_invalid_column_name_is_refused(field, value):
+    rows = [{"document_number": "D1", "due_date": "2026-11-30", "status": "open"}]
+    with pytest.raises(ValueError, match=field):
+        check_register(rows, {field: value}, as_of=AS_OF)
+
+
+@pytest.mark.parametrize("register", ["", [None], {}])
+def test_invalid_register_is_refused(register):
+    with pytest.raises(ValueError, match="register"):
+        check_register(register, {"mandatory": ["title"]}, as_of=AS_OF)
+
+
 def test_clean_register_has_no_findings():
     rows = [{"document_number": "PRJ-ABC-ZZ-01-DR-A-0001", "revision": "P01",
              "status": "S2", "due_date": "2026-12-15"}]

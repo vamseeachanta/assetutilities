@@ -17,6 +17,15 @@ from assetutilities.constants._numeric import check_magnitude
 from assetutilities.units.registry import get_registry
 
 
+def _reject_booleans(name: str, value: Any) -> None:
+    """Check before Pint can promote a mixed sequence to a numeric array."""
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a real number, got {value!r}")
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            _reject_booleans(f"{name}[{index}]", item)
+
+
 def _check_quantity(name: str, quantity: pint.Quantity) -> None:
     """Validate in the supplied unit so errors identify the actual input."""
     minimum = None
@@ -78,6 +87,7 @@ class TrackedQuantity:
         registry: Any = None,
     ) -> None:
         ureg = registry or get_registry()
+        _reject_booleans("value", value)
         self._quantity = ureg.Quantity(value, unit)
         _check_quantity("value", self._quantity)
         self._provenance: list[ProvenanceEntry] = [

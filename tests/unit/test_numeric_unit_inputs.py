@@ -211,3 +211,18 @@ def test_unary_operation_checks_mutated_temperature(operation, bad):
 @pytest.mark.parametrize("bad", [*NONFINITE, -1])
 def test_numpy_config_dimension(bad):
     check_error(parse_config_value, "diameter", np.float32(bad), "diameter")
+
+
+@pytest.mark.parametrize("value", [np.bool_(True), True, [10, True], (10, np.bool_(False))])
+def test_boolean_magnitude_refused_before_coercion(value):
+    @unit_checked(load="kN")
+    def total(load):
+        return np.sum(load)
+
+    with pytest.raises(ValueError, match="load"):
+        total(value)
+
+
+def test_tracked_sequence_cannot_hide_boolean_magnitude():
+    with pytest.raises(ValueError, match=r"value\[1\]"):
+        TrackedQuantity([10, True], "kN")

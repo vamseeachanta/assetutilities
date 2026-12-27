@@ -91,3 +91,17 @@ class TestUnitCheckedPreservesMetadata:
 
     def test_docstring_preserved(self):
         assert "Simplified elastic buckling" in calc_buckling_stress.__doc__
+
+
+def test_tracked_area_needs_a_declared_unit():
+    force = TrackedQuantity(1000, "N")
+    area = TrackedQuantity(100, "cm**2")
+    with pytest.raises(ValueError, match="area"):
+        calc_pressure(1, force, area)
+
+    # SI prefixes give 100 cm² = 100 * (0.01 m)² = 0.01 m².
+    @unit_checked(length="m", force="N", area="m**2", _return="Pa")
+    def simple_stress(length, force, area):
+        return force / area
+
+    assert simple_stress(1, force, area).magnitude == pytest.approx(100_000)

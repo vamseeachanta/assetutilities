@@ -29,6 +29,8 @@ from typing import Any, Iterable, Mapping
 import numpy as np
 import pandas as pd
 
+from assetutilities.modules.submittal_qc.cross_references import _rows
+
 
 def _blank(value: Any) -> bool:
     if value is None:
@@ -81,6 +83,11 @@ def _names(rules: Mapping[str, Any], key: str) -> list[str]:
 def check_register(register: Any, rules: Mapping[str, Any], *,
                    as_of: dt.date) -> list[dict[str, Any]]:
     """Return every rule violation in ``register``, in row order."""
+    if not isinstance(register, pd.DataFrame):
+        register = _rows(register, "register", [])
+    for key in ("name_field", "revision_field", "status_field", "due_field"):
+        if key in rules and (not isinstance(rules[key], str) or not rules[key].strip()):
+            raise ValueError(f"{key} must be a non-empty column name")
     name_re = _pattern(rules, "name_pattern")
     rev_re = _pattern(rules, "revision_pattern")
     mandatory = _names(rules, "mandatory")

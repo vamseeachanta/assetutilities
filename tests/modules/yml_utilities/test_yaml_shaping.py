@@ -52,3 +52,15 @@ def test_shaping_emits_scalar_pairs_in_flow_style(tmp_path):
     text = destination.read_text(encoding="utf-8-sig")
     assert "- [1, 2]" in text
     assert "- [3, 4]" in text
+
+
+def test_failed_dump_preserves_previous_yaml(tmp_path):
+    import numpy as np
+    from ruamel.yaml.representer import RepresenterError
+
+    path = tmp_path / "load.yml"
+    path.write_bytes(b"load_kN: 80\n")
+    with pytest.raises(RepresenterError):
+        save_yml({"load_kN": np.float64(12.5)}, path)
+    assert path.read_bytes() == b"load_kN: 80\n"
+    assert list(tmp_path.iterdir()) == [path]

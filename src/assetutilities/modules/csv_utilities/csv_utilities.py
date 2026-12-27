@@ -14,6 +14,7 @@ class CSVUtilities:
         """
 
         cfg_Zipext_file = cfg["csv_utilities"]["file"]
+        header = None if cfg["csv_utilities"].get("headerless", False) else "infer"
         delimiter = (
             cfg["csv_utilities"]["delimiter"]
             if "delimiter" in cfg["csv_utilities"]
@@ -27,6 +28,7 @@ class CSVUtilities:
             df = pd.read_csv(
                 text_file,
                 sep=delimiter,
+                header=header,
                 on_bad_lines="warn",
                 low_memory=False,
                 nrows=nrows,
@@ -37,6 +39,7 @@ class CSVUtilities:
             df = pd.read_csv(
                 text_file,
                 sep=delimiter,
+                header=header,
                 on_bad_lines="warn",
                 low_memory=False,
                 nrows=nrows,

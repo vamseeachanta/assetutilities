@@ -17,6 +17,8 @@ from ruamel.yaml.comments import (
 from ruamel.yaml.scalarstring import FoldedScalarString, LiteralScalarString
 from ruamel.yaml.tag import Tag
 
+from assetutilities.common._atomic import staged_output
+
 
 def _new_yaml(data=None):
     """Keep parser state local, including after a rejected document."""
@@ -160,8 +162,9 @@ def save_yml(data, output_file_path, shape_output=False):
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
 
-    with open(output_file_path, "w", encoding="utf-8", newline="\n") as f:
-        _new_yaml(data).dump(data, f)
+    with staged_output(output_file_path) as pending:
+        with pending.open("w", encoding="utf-8", newline="\n") as f:
+            _new_yaml(data).dump(data, f)
 
     return output_file_path
 

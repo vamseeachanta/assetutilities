@@ -25,7 +25,9 @@ class ZipFilestoDf:
 
     def zip_file_to_dataframe(self, cfg: dict[str, Any]) -> Dict[str, pd.DataFrame]:
         """
-        Extracts files from a ZIP archive and returns Pandas DataFrame(s) as dictionary.
+        Return DataFrames keyed by unique member stems.
+        Set zip_utilities.headerless to true to read the first row as data.
+        Optional column_names rename columns in either mode.
         """
 
         column_names = cfg["zip_utilities"]["column_names"]
@@ -58,22 +60,26 @@ class ZipFilestoDf:
         dataframe_dict: dict[str, pd.DataFrame],
         delimiter: str,
     ) -> dict[str, pd.DataFrame]:
+        keys = set(dataframe_dict)
         for file_to_read in file_list:
+            key = os.path.splitext(os.path.basename(file_to_read))[0]
+            if key in keys:
+                raise ValueError(f"Duplicate ZIP table key: {key}")
+            keys.add(key)
             try:
                 with zf.open(file_to_read) as file:
                     cfg["csv_utilities"] = {}
                     cfg["csv_utilities"]["file"] = file
                     cfg["csv_utilities"]["delimiter"] = delimiter
                     cfg["csv_utilities"]["nrows"] = nrows
+                    cfg["csv_utilities"]["headerless"] = cfg["zip_utilities"].get(
+                        "headerless", False
+                    )
                     df = csv_utilities.read_zip_file_with_latin1(cfg)
 
-                # If column names are provided and the df has no header set the column names
                 if column_names:
                     df.columns = column_names
-
-                file_basename = os.path.basename(file_to_read)
-                file_name_without_extension, extension = os.path.splitext(file_basename)
-                dataframe_dict[file_name_without_extension] = df
+                dataframe_dict[key] = df
 
             except Exception as e:
                 logger.error(f"Error opening/processing file '{file_to_read}': {e}")

@@ -4,6 +4,7 @@ from typing import Any
 import os
 import re
 from os.path import basename
+from pathlib import Path
 from zipfile import ZipFile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from multiprocessing import cpu_count
@@ -12,6 +13,7 @@ import traceback
 from loguru import logger
 
 # Reader imports
+from assetutilities.common._atomic import staged_output
 from assetutilities.common.utilities import is_dir_valid_func
 from assetutilities.modules.zip_utilities.zip_files_to_dataframe import ZipFilestoDf
 
@@ -215,9 +217,20 @@ class ZipUtilities:
         zip_name = f"{zip_stem_name}.zip"
         result_folder = cfg["Analysis"]["result_folder"]
         zip_file_path = os.path.join(result_folder, zip_name)
-        with ZipFile(zip_file_path, "w") as zip:
-            for file in files:
-                zip.write(file, basename(file))
+        target = Path(zip_file_path).resolve()
+        members = {}
+        for file in files:
+            if Path(file).resolve() == target:
+                raise ValueError("ZIP destination cannot be an input file")
+            name = basename(file)
+            if name.casefold() in members:
+                raise ValueError(f"Duplicate archive name: {name}")
+            members[name.casefold()] = file
+
+        with staged_output(target) as pending:
+            with ZipFile(pending, "w") as archive:
+                for file in members.values():
+                    archive.write(file, basename(file))
 
         logger.info(f"Zip file: {zip_name} ... SUCCESS")
 

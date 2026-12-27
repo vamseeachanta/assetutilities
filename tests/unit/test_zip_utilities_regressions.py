@@ -47,6 +47,18 @@ class TestZipToDataframe:
         frames = read(archive({"empty.csv": "", "one.csv": "a\n1\n"}))
         assert list(frames) == ["one"]
 
+    def test_duplicate_table_keys_are_rejected(self, archive):
+        path = archive({"A/load.csv": "kN\n90\n", "B/load.csv": "kN\n10\n"})
+        with pytest.raises(ValueError, match="load"):
+            read(path)
+
+    def test_headerless_keeps_first_measurement(self, archive):
+        path = archive({"load.csv": "0,90\n1,10\n"})
+        cfg = {"zip_utilities": {"file_name": path, "column_names": ["t", "kN"],
+                                 "nrows": 2, "headerless": True}}
+        frames = ZipFilestoDf().zip_file_to_dataframe(cfg)
+        assert frames["load"].to_dict("list") == {"t": [0, 1], "kN": [90, 10]}
+
     def test_empty_archive_is_rejected(self, archive):
         with pytest.raises(ValueError, match="is empty"):
             read(archive({}))
@@ -189,3 +201,33 @@ class TestZipByStem:
             "case": ["case.csv", "case.csv.gz"],
             "case.csv": ["case.csv.csv"],
         }
+
+
+def test_missing_source_preserves_existing_archive(tmp_path, archive):
+    path = archive({"original.csv": "kN\n80\n"})
+    before = path.read_bytes()
+    cfg = {"Analysis": {"result_folder": tmp_path}}
+    with pytest.raises(FileNotFoundError):
+        ZipUtilities().zip_files(cfg, [tmp_path / "absent.csv"], path.stem)
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_archive_cannot_replace_its_input(tmp_path, archive):
+    path = archive({"original.csv": "kN\n80\n"})
+    before = path.read_bytes()
+    cfg = {"Analysis": {"result_folder": tmp_path}}
+    with pytest.raises(ValueError, match="input"):
+        ZipUtilities().zip_files(cfg, [path], path.stem)
+    assert path.read_bytes() == before
+
+
+def test_duplicate_archive_names_refused_before_writing(tmp_path):
+    paths = [tmp_path / folder / "load.csv" for folder in ("A", "B")]
+    for path, load in zip(paths, [90, 10]):
+        path.parent.mkdir()
+        path.write_text(f"kN\n{load}\n")
+    cfg = {"Analysis": {"result_folder": tmp_path}}
+    with pytest.raises(ValueError, match="load.csv"):
+        ZipUtilities().zip_files(cfg, paths, "run")
+    assert not (tmp_path / "run.zip").exists()

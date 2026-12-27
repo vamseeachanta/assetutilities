@@ -10,7 +10,12 @@ from typing import Any, Callable
 
 import numpy as np
 
-from assetutilities.units.quantity import ProvenanceEntry, TrackedQuantity, _check_quantity
+from assetutilities.units.quantity import (
+    ProvenanceEntry,
+    TrackedQuantity,
+    _check_quantity,
+    _reject_booleans,
+)
 from assetutilities.units.registry import get_registry
 
 
@@ -24,14 +29,16 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
     unit (recording provenance), and its magnitude is extracted before the
     function body runs.  Raw magnitudes with declared units must be finite
     and absolute temperatures must be at least 0 K. Raw and tracked inputs
-    may be mixed. Raw values pass through unchanged.
+    may be mixed. Raw values pass through unchanged. Dimensional tracked
+    inputs require declared units. Undeclared dimensionless inputs are
+    converted to plain ratios.
 
     The return value is wrapped in a ``TrackedQuantity`` if ``_return`` is
     specified **and** at least one input was a ``TrackedQuantity``.
 
     Example
     -------
-    >>> @unit_checked(length="m", force="N", _return="Pa")
+    >>> @unit_checked(length="m", force="N", area="m**2", _return="Pa")
     ... def simple_stress(length, force, area):
     ...     return force / area
     """
@@ -51,19 +58,19 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
             for name, value in list(bound.arguments.items()):
                 expected_unit = unit_specs.get(name)
 
-                if expected_unit is not None and isinstance(value, (Number, list, tuple, np.ndarray)):
-                    _check_quantity(name, get_registry().Quantity(value, expected_unit))
                 if isinstance(value, TrackedQuantity):
                     had_tracked = True
-
-                    if expected_unit is not None:
-                        converted = value.to(expected_unit)
-                        provenance_entries.extend(converted.provenance)
-                        bound.arguments[name] = converted.magnitude
-                    else:
-                        _check_quantity(name, value._quantity)
-                        provenance_entries.extend(value.provenance)
-                        bound.arguments[name] = value.magnitude
+                    if expected_unit is None:
+                        if value._quantity.dimensionality:
+                            raise ValueError(f"{name} requires a declared unit")
+                        expected_unit = "dimensionless"
+                    converted = value.to(expected_unit)
+                    provenance_entries.extend(converted.provenance)
+                    bound.arguments[name] = converted.magnitude
+                elif expected_unit is not None:
+                    _reject_booleans(name, value)
+                    if isinstance(value, (Number, list, tuple, np.ndarray)):
+                        _check_quantity(name, get_registry().Quantity(value, expected_unit))
 
             # bound.args/kwargs keep *args, **kwargs and positional-only
             # parameters in place, which fn(**arguments) does not.
