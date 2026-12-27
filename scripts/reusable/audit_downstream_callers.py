@@ -164,22 +164,41 @@ def python_files(repo, commit, source):
 
 
 def qualified(node, names=None):
-    """Follow simple aliases and instances such as reader = Reader()."""
+    """Return every static target of a name chain, following aliases and instances.
+
+    ``names`` maps each local name to a tuple of possible targets, None for a local
+    value. Without ``names`` the single spelled-out chain is returned.
+    """
     if isinstance(node, ast.Name):
-        return node.id if names is None else names.get(node.id)
+        if names is None:
+            return [node.id]
+        return [t for t in names.get(node.id, ()) if t]
     if isinstance(node, ast.Attribute):
-        parent = qualified(node.value, names)
-        if parent:
-            return f"{parent}.{node.attr}"
+        return [f"{p}.{node.attr}" for p in qualified(node.value, names)]
     if isinstance(node, ast.Call):
-        func = qualified(node.func, names)
-        if func:
-            return func + "()"
-    return None
+        return [f + "()" for f in qualified(node.func, names)]
+    return []
+
+
+class Frame:
+    """A function or module scope: its current names, every binding it ever made
+    and the function bodies that run later against those bindings."""
+
+    def __init__(self, names):
+        self.names = names
+        self.history = defaultdict(set)
+        for name, targets in names.items():
+            self.history[name].update(targets)
+        self.pending = []
 
 
 class Scan(ast.NodeVisitor):
-    """Collect symbolic references first so module traversal order never matters."""
+    """Collect symbolic references first so module traversal order never matters.
+
+    Statements run in order. A function body runs later, so it is scanned after
+    its defining scope ends, and each free name may hold any value its defining
+    function or module scope ever bound. Class bodies are skipped by methods.
+    """
 
     def __init__(self, path, source, tree, leaves):
         module = PurePosixPath(path).relative_to(source).with_suffix("")
@@ -195,24 +214,56 @@ class Scan(ast.NodeVisitor):
                 )
         self.leaves = leaves
         self.refs = []
-        self.names = self.globals = {}
-        self.visit(tree)
+        self.frame = Frame({})
+        self.names = self.globals = self.frame.names
+        self.history = self.frame.history
+        self.run(self.frame, tree.body)
 
-    def bind(self, node, local, target, kind):
-        self.names[local] = target
-        if target and not target.endswith("()"):
-            if self.names is self.globals and (self.package or local in self.public):
-                kind = "re-export"
-            self.refs.append((node.lineno, kind, target, local))
+    def run(self, frame, body):
+        saved = self.frame, self.names, self.history
+        self.frame, self.names, self.history = frame, frame.names, frame.history
+        for statement in body:
+            self.visit(statement)
+        while frame.pending:
+            inner_body, arguments = frame.pending.pop(0)
+            inner = Frame({k: tuple(v) for k, v in frame.history.items()})
+            if arguments:
+                for arg in [
+                    *arguments.posonlyargs,
+                    *arguments.args,
+                    *arguments.kwonlyargs,
+                    arguments.vararg,
+                    arguments.kwarg,
+                ]:
+                    if arg:
+                        inner.names[arg.arg] = (None,)
+                        inner.history[arg.arg] = {None}
+            self.run(inner, inner_body)
+        self.frame, self.names, self.history = saved
+
+    def assign(self, local, targets):
+        self.names[local] = tuple(targets)
+        self.history[local].update(targets)
+
+    def bind(self, node, local, targets, kind):
+        targets = list(targets) or [None]
+        self.assign(local, targets)
+        for target in targets:
+            if target and not target.endswith("()"):
+                if self.names is self.globals and (
+                    self.package or local in self.public
+                ):
+                    kind = "re-export"
+                self.refs.append((node.lineno, kind, target, local))
 
     def visit_Import(self, node):
         for item in node.names:
             local = item.asname or item.name.split(".")[0]
             self.bind(
-                item if hasattr(item, "lineno") else node, local, item.name, "import"
+                item if hasattr(item, "lineno") else node, local, [item.name], "import"
             )
             if not item.asname:
-                self.names[local] = local
+                self.assign(local, [local])
 
     def visit_ImportFrom(self, node):
         parts = []
@@ -233,24 +284,31 @@ class Scan(ast.NodeVisitor):
             self.bind(
                 item if hasattr(item, "lineno") else node,
                 item.asname or item.name,
-                target,
+                [target],
                 "import",
             )
 
     def visit_Assign(self, node):
         self.visit(node.value)
-        target = qualified(node.value, self.names)
+        targets = qualified(node.value, self.names)
+        # Targets run after the value, left to right: obj(...).attr = value calls.
         for name in node.targets:
             if isinstance(name, ast.Name):
-                self.bind(name, name.id, target, "alias")
+                self.bind(name, name.id, targets, "alias")
+            else:
+                self.visit(name)
 
     def visit_AnnAssign(self, node):
+        self.visit(node.annotation)
         if node.value:
             self.visit(node.value)
-            if isinstance(node.target, ast.Name):
+        if isinstance(node.target, ast.Name):
+            if node.value:
                 self.bind(
                     node, node.target.id, qualified(node.value, self.names), "alias"
                 )
+        else:
+            self.visit(node.target)
 
     def visit_FunctionDef(self, node):
         if node.name in self.leaves:
@@ -260,54 +318,57 @@ class Scan(ast.NodeVisitor):
         for decorator in node.decorator_list:
             self.visit(decorator)
         if isinstance(node, ast.ClassDef):
-            for base in node.bases:
+            for base in [*node.bases, *node.keywords]:
                 self.visit(base)
+            self.assign(node.name, [None])
+            # A class body runs now and sees its function or module scope,
+            # never an enclosing class body.
+            saved = self.names, self.history
+            self.names, self.history = self.frame.names.copy(), defaultdict(set)
+            for statement in node.body:
+                self.visit(statement)
+            self.names, self.history = saved
         else:
             self.visit(node.args)
-        self.names[node.name] = None
-        self.visit_scope(node.body, getattr(node, "args", None))
+            self.assign(node.name, [None])
+            self.frame.pending.append((node.body, node.args))
 
     visit_AsyncFunctionDef = visit_ClassDef = visit_FunctionDef
 
     def visit_Lambda(self, node):
         self.visit(node.args)
-        self.visit_scope([node.body], node.args)
-
-    def visit_scope(self, body, arguments):
-        outer = self.names
-        self.names = outer.copy()
-        if arguments:
-            for arg in ast.iter_child_nodes(arguments):
-                if isinstance(arg, ast.arg):
-                    self.names[arg.arg] = None
-        for statement in body:
-            self.visit(statement)
-        self.names = outer
+        self.frame.pending.append(([ast.Expr(node.body)], node.args))
 
     def visit_Call(self, node):
-        target = qualified(node.func, self.names)
-        if target:
-            self.refs.append((node.lineno, "call", target, qualified(node.func)))
+        local = "".join(qualified(node.func))
+        for target in qualified(node.func, self.names):
+            self.refs.append((node.lineno, "call", target, local))
         self.generic_visit(node)
 
 
 def resolve(target, bindings):
-    """Expand imported module attributes and re-export chains, stopping at cycles."""
+    """Return each name a target takes along its re-export chain, stopping at cycles.
+
+    A caller of a public re-export matches both the public path and the provider.
+    """
     seen = set()
+    # Keep a call result distinct from its function. Only treat a constructor
+    # as a possible owner when the caller accesses an attribute on its result.
+    chain = [target.replace("().", ".")]
     while True:
-        # Keep a call result distinct from its function. Only treat a constructor
-        # as a possible owner when the caller accesses an attribute on its result.
-        parts = target.replace("().", ".").split(".")
+        parts = chain[-1].split(".")
         for end in range(len(parts), 0, -1):
             key = ".".join(parts[:end])
             if key in bindings:
                 if key in seen:
-                    return None
+                    return chain
                 seen.add(key)
-                target = ".".join([bindings[key], *parts[end:]])
+                chain.append(
+                    ".".join([bindings[key], *parts[end:]]).replace("().", ".")
+                )
                 break
         else:
-            return ".".join(parts)
+            return chain
 
 
 def findings(files, source, symbols):
@@ -323,8 +384,9 @@ def findings(files, source, symbols):
     for path, tree in files:
         scan = Scan(path, source, tree, leaves)
         references.extend((path, *ref) for ref in scan.refs)
-        for name, target in scan.globals.items():
+        for name, targets in scan.globals.items():
             key = f"{scan.module}.{name}"
+            target = targets[-1] if targets else None
             if target and key != target:
                 bindings[key] = target
 
@@ -333,10 +395,12 @@ def findings(files, source, symbols):
         if kind == "possible copy (review)":
             matches = leaves[target]
         else:
-            resolved = resolve(target, bindings)
-            matches = prefixes.get(resolved, ())
-            if kind == "call":
-                matches = [s for s in matches if s == resolved]
+            matches = {
+                symbol
+                for name in resolve(target, bindings)
+                for symbol in prefixes.get(name, ())
+                if kind != "call" or symbol == name
+            }
         for symbol in matches:
             rows.add((path, line, symbol, kind, local))
     return sorted(rows)

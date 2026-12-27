@@ -172,3 +172,89 @@ def test_reject_source_symlinks(tmp_path, snapshot):
     result = audit(tmp_path, snapshot)
     assert result.returncode != 0 and "src/link.py" in result.stderr
     assert not result.stdout
+
+
+def one_file(tmp_path, symbol, text):
+    repo = tmp_path / "single"
+    repo.mkdir()
+    (repo / "use.py").write_text(text)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "test")
+    git(repo, "config", "user.email", "test@example.invalid")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "snapshot")
+    config = {
+        "symbols": [symbol],
+        "consumers": [{"path": "single", "revision": "HEAD"}],
+    }
+    result = audit(tmp_path, config)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_public_reexport_path_matches_its_callers(tmp_path, snapshot):
+    snapshot["symbols"] = ["app.fetch"]
+    report = audit(tmp_path, snapshot).stdout
+    assert "| `app.fetch` | import | `src/app/use.py:1`" in report
+    assert "| `app.fetch` | call | `src/app/use.py:4`" in report
+    assert "no static matches" not in report
+
+
+@pytest.mark.parametrize(
+    "symbol,text,line",
+    [
+        # Method bodies skip the class namespace.
+        (
+            "math.sqrt",
+            "from math import sqrt\nclass C:\n"
+            "    def sqrt(self, x): return sqrt(x)\nanswer = C().sqrt(9)\n",
+            3,
+        ),
+        # A function body sees module bindings made after its definition.
+        (
+            "math.sqrt",
+            "def run(): return sqrt(9)\nfrom math import sqrt\nanswer = run()\n",
+            1,
+        ),
+        # Lambdas, nested functions and methods of nested classes too.
+        (
+            "math.sqrt",
+            "def outer():\n    class C:\n        sqrt = None\n"
+            "        f = lambda self: sqrt(4)\n    return C\nfrom math import sqrt\n",
+            4,
+        ),
+        # Calls inside assignment targets run.
+        (
+            "logging.getLogger",
+            "from logging import getLogger\ngetLogger('worker').disabled = True\n",
+            2,
+        ),
+        (
+            "logging.getLogger",
+            "from logging import getLogger\ngetLogger('w').level: int = 10\n",
+            2,
+        ),
+        (
+            "logging.getLogger",
+            "from logging import getLogger\nx = {}\nx[getLogger('w')] = y = 1\n",
+            3,
+        ),
+    ],
+)
+def test_calls_found_through_scopes_and_targets(tmp_path, symbol, text, line):
+    assert f"| `{symbol}` | call | `use.py:{line}`" in one_file(tmp_path, symbol, text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A parameter shadows the module import in a deferred body.
+        "from math import sqrt\ndef run(sqrt): return sqrt(9)\n",
+        "from math import sqrt\nrun = lambda *sqrt: sqrt(9)\n",
+        # Module code runs in order: the local definition wins here.
+        "from math import sqrt\ndef sqrt(x): return x\nsqrt(9)\n",
+    ],
+)
+def test_shadowed_names_are_not_calls(tmp_path, text):
+    report = one_file(tmp_path, "math.sqrt", text)
+    assert "| call |" not in report
