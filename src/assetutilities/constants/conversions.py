@@ -7,8 +7,7 @@ Mass is non-negative. Temperatures are absolute readings with a lower limit
 of 0 K, -273.15 °C or -459.67 °F. Supply real scalars or numeric NumPy
 arrays. Invalid inputs raise ValueError.
 """
-from decimal import Decimal
-from numbers import Real
+from numbers import Number
 
 from assetutilities.constants._numeric import check_magnitude as _check_magnitude
 from assetutilities.constants import RHO_SEAWATER, G
@@ -16,11 +15,12 @@ from assetutilities.constants import RHO_SEAWATER, G
 
 def _magnitude(name, value, minimum=None):
     """Promote before checking limits so NumPy cannot round the limit down."""
-    if isinstance(value, (Real, Decimal)) and not isinstance(value, bool):
-        try:
-            value = float(value)
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(f"{name} must be a real number, got {value!r}") from exc
+    if isinstance(value, Number):
+        # Check the original scalar type before float() can erase it.
+        _check_magnitude(name, value)
+        value = float(value)
+        if minimum is None:
+            return value
     else:
         import numpy as np
 
