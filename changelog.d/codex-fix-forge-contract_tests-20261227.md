@@ -1,0 +1,1 @@
+- Generate MCP adapters, numeric type tests and standalone benchmark regressions from reviewed YAML with `scripts/reusable/contract_tests.py`.
