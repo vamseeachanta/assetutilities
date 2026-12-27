@@ -1,3 +1,6 @@
+import math
+
+import numpy as np
 import pytest
 from assetutilities.calculations.tlp_well_system import (
     tendon_effective_tension,
@@ -57,3 +60,27 @@ class TestTlpWellSystem:
     def test_platform_set_down_invalid_offset_raises_error(self):
         with pytest.raises(ValueError, match="must be less than length"):
             platform_set_down(length=100.0, delta_horiz=100.0)
+
+
+def test_unsigned_pretension_cannot_hide_loss_of_tension():
+    with pytest.raises(ValueError, match="effective tension must be positive"):
+        tendon_effective_tension(np.uint32(5_000_000), 5_500_000)
+
+
+def test_miner_sum_with_unsigned_cycles():
+    damage = wellhead_fatigue_accumulation([100], [np.uint16(50_000)], 25, 1e12, 3)
+    assert damage == pytest.approx(50_000 * 25 / (1e12 / 100**3))
+
+
+def test_set_down_with_int16_length():
+    assert platform_set_down(np.int16(1_000), 30) == pytest.approx(
+        1_000 - math.sqrt(1_000**2 - 30**2)
+    )
+
+
+@pytest.mark.parametrize(
+    "ranges, cycles, field", [("", "", "stress_ranges"), ([], "", "annual_cycles")]
+)
+def test_blank_spectrum_is_invalid(ranges, cycles, field):
+    with pytest.raises(ValueError, match=f"^{field}"):
+        wellhead_fatigue_accumulation(ranges, cycles, 25, 1e12, 3)

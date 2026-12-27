@@ -74,8 +74,8 @@ def fatigue_life_years(
     Reference: derived here, life = N_f / (cycles per year); cycles / (cycles/year)
     = years.
     """
-    _checks.require_positive("n_f", n_f)
-    _checks.require_positive("cycles_per_year", cycles_per_year)
+    n_f = _checks.require_positive("n_f", n_f)
+    cycles_per_year = _checks.require_positive("cycles_per_year", cycles_per_year)
     return n_f / cycles_per_year
 
 
@@ -102,8 +102,8 @@ def annual_fatigue_damage(
     Reference: derived here, the single-block Palmgren-Miner ratio
     D = n_applied / N_f (cycles / cycles).
     """
-    _checks.require_non_negative("n_applied", n_applied)
-    _checks.require_positive("n_f", n_f)
+    n_applied = _checks.require_non_negative("n_applied", n_applied)
+    n_f = _checks.require_positive("n_f", n_f)
     return n_applied / n_f
 
 
@@ -129,6 +129,8 @@ def accumulate_fatigue_damage(
     Reference: derived here, the linear Palmgren-Miner sum
     D = sum(n_i / N_fi), each term from :func:`annual_fatigue_damage`.
     """
+    if isinstance(blocks, (str, bytes, bytearray)):
+        raise ValueError("blocks must be a sequence of cycle pairs")
     fractions = []
     for i, (n_applied, n_f) in enumerate(blocks):
         _checks.require_non_negative(f"blocks[{i}] n_applied", n_applied)
@@ -153,8 +155,8 @@ def sweeney_effective_stress(
     Returns:
         Effective (von Mises equivalent) stress in psi.
     """
-    _checks.require_finite("sigma_hoop", sigma_hoop)
-    _checks.require_finite("sigma_axial", sigma_axial)
+    sigma_hoop = _checks.require_finite("sigma_hoop", sigma_hoop)
+    sigma_axial = _checks.require_finite("sigma_axial", sigma_axial)
     val = sigma_hoop**2 - sigma_hoop * sigma_axial + sigma_axial**2
     return math.sqrt(val)
 
@@ -192,8 +194,8 @@ def viv_wellhead_fatigue_damage(
     _checks.require_positive("viv_stress_range_psi", viv_stress_range_psi)
     _checks.require_positive("A", A)
     _checks.require_positive("m", m)
-    _checks.require_non_negative("viv_frequency_hz", viv_frequency_hz)
-    _checks.require_non_negative("exposure_years", exposure_years)
+    viv_frequency_hz = _checks.require_non_negative("viv_frequency_hz", viv_frequency_hz)
+    exposure_years = _checks.require_non_negative("exposure_years", exposure_years)
     n_applied = viv_frequency_hz * exposure_years * _SECONDS_PER_YEAR
     if n_applied == 0.0:
         return 0.0
@@ -220,9 +222,11 @@ def denison_conductor_tensioner_load(
     Returns:
         Tensioner design load in kips.
     """
-    _checks.require_non_negative("pretension_kips", pretension_kips)
-    _checks.require_non_negative("viv_amplification", viv_amplification)
-    _checks.require_non_negative("hydrodynamic_load_kips", hydrodynamic_load_kips)
+    pretension_kips = _checks.require_non_negative("pretension_kips", pretension_kips)
+    viv_amplification = _checks.require_non_negative("viv_amplification", viv_amplification)
+    hydrodynamic_load_kips = _checks.require_non_negative(
+        "hydrodynamic_load_kips", hydrodynamic_load_kips
+    )
     return pretension_kips + viv_amplification * hydrodynamic_load_kips
 
 
