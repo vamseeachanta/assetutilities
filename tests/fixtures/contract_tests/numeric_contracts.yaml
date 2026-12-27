@@ -1,0 +1,32 @@
+contracts:
+  - call: assetutilities.math_helpers:linear_interp
+    baseline: {x: 1, x0: 0, y0: 0, x1: 2, y1: 3}
+    expected: {y: 1.5}
+    tolerance: {rel: 1.0e-12}
+    fields:
+      x:
+        accept: [int, float, np.int64, np.float32]
+        reject: [bool, bool_false, str, none, complex, np.bool_, np.complex128, np.datetime64, np.timedelta64, array, object_array]
+        raises: ValueError
+        field: x
+  - call: assetutilities.calculations.lifecycle_cost:annual_equivalent_cost
+    baseline: {npv: 1000, discount_rate: 0.1, life_years: 5}
+    expected: {aec: 263.79748079474535}
+    tolerance: {rel: 1.0e-12}
+    fields:
+      npv:
+        accept: [int, float, np.int32, np.float64]
+        reject: [bool, bool_false, str, none, complex, np.bool_, np.datetime64, np.timedelta64, array]
+        raises: ValueError
+        field: npv
+  - call: assetutilities.units.unit_convert_mcp:mcp_tool
+    baseline: {payload: {value: 5, from_unit: psi, to_unit: MPa}}
+    outputs: {p: result.value}
+    expected: {p: 0.03447378646584181}
+    tolerance: {rel: 1.0e-12}
+    fields:
+      payload.value:
+        accept: [np.int64, np.float32]
+        reject: [bool, np.bool_, str, none, complex, array]
+        raises: assetutilities.units.unit_convert_mcp:ToolInputError
+        field: value
