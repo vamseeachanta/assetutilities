@@ -1,0 +1,19 @@
+# Compare synthetic inputs across the pressure conversion and input-check changes.
+baseline: 8e71a153b68bdc811435f1baa90380b7452d514f
+candidate: ff73b0c69b72b7fd4d945e3f157fc7626c34cdb6
+cases:
+  - id: pressure
+    callable: assetutilities.constants.conversions.psi_to_mpa
+    args: [10]
+    abs_tol: 0
+    rel_tol: 0
+  - id: cash_flow
+    callable: assetutilities.calculations.lifecycle_cost.net_present_value
+    kwargs: {costs: [100, 110, 121], discount_rate: 0.1}
+    abs_tol: 0
+    rel_tol: 0
+  - id: boolean_rate
+    callable: assetutilities.calculations.lifecycle_cost.net_present_value
+    args: [[100, 110], true]
+    abs_tol: 0
+    rel_tol: 0

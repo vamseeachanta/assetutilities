@@ -1,0 +1,9 @@
+{
+  "name": "compare_revisions",
+  "need": "Use this before reviewing a change that may affect calculation results or pytest failures.",
+  "replaces": "Manually recording baseline values, rerunning failing tests on main and reconciling failure lists for a review.",
+  "input": "Reviewed regression_cases.yaml or test_comparison.yaml and two trusted local Git revisions.",
+  "output": "CSV of computed values and exception types or Markdown of pytest failures, node changes and dependency revisions.",
+  "example": "python scripts/reusable/compare_revisions.py compare_calculation_revisions scripts/reusable/examples/compare_revisions/regression_cases.yaml",
+  "minutes_saved_per_use": 10
+}

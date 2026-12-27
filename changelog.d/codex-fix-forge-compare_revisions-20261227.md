@@ -1,0 +1,1 @@
+- `scripts/reusable/compare_revisions.py` compares calculation results or pytest failures across two local Git revisions and leaves reference tests intact.
