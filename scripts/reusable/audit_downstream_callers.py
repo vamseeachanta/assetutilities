@@ -177,12 +177,15 @@ def qualified(node, names=None):
         return [f"{p}.{node.attr}" for p in qualified(node.value, names)]
     if isinstance(node, ast.Call):
         return [f + "()" for f in qualified(node.func, names)]
+    if isinstance(node, ast.NamedExpr):
+        return [node.target.id] if names is None else qualified(node.value, names)
     return []
 
 
 class Frame:
     """A function or module scope: its current names, every binding it ever made
-    and the function bodies that run later against those bindings."""
+    and the deferred bodies (functions, lambdas, generators) that run later
+    against those bindings, each as (callback, parameters)."""
 
     def __init__(self, names):
         self.names = names
@@ -195,9 +198,11 @@ class Frame:
 class Scan(ast.NodeVisitor):
     """Collect symbolic references first so module traversal order never matters.
 
-    Statements run in order. A function body runs later, so it is scanned after
-    its defining scope ends, and each free name may hold any value its defining
-    function or module scope ever bound. Class bodies are skipped by methods.
+    Statements run in order. A function, lambda or generator body runs later, so
+    it is scanned after its defining scope ends, and each free name may hold any
+    value its defining function or module scope ever bound. Methods and
+    comprehension bodies skip the class namespace. A public module name is
+    recorded as its own target so local callers match the public path.
     """
 
     def __init__(self, path, source, tree, leaves):
@@ -213,6 +218,7 @@ class Scan(ast.NodeVisitor):
                     n.value for n in ast.walk(node.value) if isinstance(n, ast.Constant)
                 )
         self.leaves = leaves
+        self.comprehensions = 0
         self.refs = []
         self.frame = Frame({})
         self.names = self.globals = self.frame.names
@@ -222,10 +228,13 @@ class Scan(ast.NodeVisitor):
     def run(self, frame, body):
         saved = self.frame, self.names, self.history
         self.frame, self.names, self.history = frame, frame.names, frame.history
-        for statement in body:
-            self.visit(statement)
+        if callable(body):
+            body()
+        else:
+            for statement in body:
+                self.visit(statement)
         while frame.pending:
-            inner_body, arguments = frame.pending.pop(0)
+            callback, arguments = frame.pending.pop(0)
             inner = Frame({k: tuple(v) for k, v in frame.history.items()})
             if arguments:
                 for arg in [
@@ -238,7 +247,7 @@ class Scan(ast.NodeVisitor):
                     if arg:
                         inner.names[arg.arg] = (None,)
                         inner.history[arg.arg] = {None}
-            self.run(inner, inner_body)
+            self.run(inner, callback)
         self.frame, self.names, self.history = saved
 
     def assign(self, local, targets):
@@ -248,13 +257,41 @@ class Scan(ast.NodeVisitor):
     def bind(self, node, local, targets, kind):
         targets = list(targets) or [None]
         self.assign(local, targets)
+        public = self.names is self.globals and (self.package or local in self.public)
+        exported = False
         for target in targets:
             if target and not target.endswith("()"):
-                if self.names is self.globals and (
-                    self.package or local in self.public
-                ):
-                    kind = "re-export"
+                if public:
+                    kind, exported = "re-export", True
                 self.refs.append((node.lineno, kind, target, local))
+        own = f"{self.module}.{local}" if self.module else local
+        if exported and own not in targets:
+            # Keep the provider last: findings() binds the public path to it.
+            self.assign(local, [own, *targets])
+            self.refs.append((node.lineno, kind, own, local))
+
+    def store(self, target, value):
+        """Bind an assignment target, pairing literal tuples element by element.
+
+        ``value`` is the assigned expression, or None when it is unknown.
+        """
+        if isinstance(target, ast.Name):
+            names = qualified(value, self.names) if value is not None else []
+            self.bind(target, target.id, names, "alias")
+        elif isinstance(target, ast.Starred):
+            self.store(target.value, None)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            paired = (
+                isinstance(value, (ast.Tuple, ast.List))
+                and len(value.elts) == len(target.elts)
+                and not any(
+                    isinstance(e, ast.Starred) for e in [*value.elts, *target.elts]
+                )
+            )
+            for index, element in enumerate(target.elts):
+                self.store(element, value.elts[index] if paired else None)
+        else:
+            self.visit(target)
 
     def visit_Import(self, node):
         for item in node.names:
@@ -290,13 +327,19 @@ class Scan(ast.NodeVisitor):
 
     def visit_Assign(self, node):
         self.visit(node.value)
-        targets = qualified(node.value, self.names)
         # Targets run after the value, left to right: obj(...).attr = value calls.
-        for name in node.targets:
-            if isinstance(name, ast.Name):
-                self.bind(name, name.id, targets, "alias")
-            else:
-                self.visit(name)
+        for target in node.targets:
+            self.store(target, node.value)
+
+    def visit_NamedExpr(self, node):
+        self.visit(node.value)
+        targets = qualified(node.value, self.names)
+        self.bind(node.target, node.target.id, targets, "alias")
+        if self.names is not self.frame.names and self.comprehensions:
+            # Inside a comprehension it binds the enclosing function or module.
+            saved, self.names = self.names, self.frame.names
+            self.assign(node.target.id, targets or [None])
+            self.names = saved
 
     def visit_AnnAssign(self, node):
         self.visit(node.annotation)
@@ -320,16 +363,19 @@ class Scan(ast.NodeVisitor):
         if isinstance(node, ast.ClassDef):
             for base in [*node.bases, *node.keywords]:
                 self.visit(base)
-            self.assign(node.name, [None])
             # A class body runs now and sees its function or module scope,
-            # never an enclosing class body.
+            # never an enclosing class body. The class name binds afterwards.
             saved = self.names, self.history
             self.names, self.history = self.frame.names.copy(), defaultdict(set)
             for statement in node.body:
                 self.visit(statement)
             self.names, self.history = saved
+            self.assign(node.name, [None])
         else:
+            # Defaults and annotations, including the return one, run now.
             self.visit(node.args)
+            if node.returns:
+                self.visit(node.returns)
             self.assign(node.name, [None])
             self.frame.pending.append((node.body, node.args))
 
@@ -338,6 +384,39 @@ class Scan(ast.NodeVisitor):
     def visit_Lambda(self, node):
         self.visit(node.args)
         self.frame.pending.append(([ast.Expr(node.body)], node.args))
+
+    def comprehension(self, node):
+        """Scan a comprehension after its first iterable.
+
+        It runs in its own scope that sees the function or module scope, never a
+        class body. Its loop targets are local values.
+        """
+        saved = self.names
+        self.names = self.frame.names.copy()
+        self.comprehensions += 1
+        for index, generator in enumerate(node.generators):
+            if index:
+                self.visit(generator.iter)
+            self.store(generator.target, None)
+            for condition in generator.ifs:
+                self.visit(condition)
+        for part in ("elt", "key", "value"):
+            if hasattr(node, part):
+                self.visit(getattr(node, part))
+        self.comprehensions -= 1
+        self.names = saved
+
+    def visit_ListComp(self, node):
+        # The first iterable runs now, in the current scope.
+        self.visit(node.generators[0].iter)
+        self.comprehension(node)
+
+    visit_SetComp = visit_DictComp = visit_ListComp
+
+    def visit_GeneratorExp(self, node):
+        # Only the first iterable runs now; the body runs when consumed.
+        self.visit(node.generators[0].iter)
+        self.frame.pending.append((lambda: self.comprehension(node), None))
 
     def visit_Call(self, node):
         local = "".join(qualified(node.func))

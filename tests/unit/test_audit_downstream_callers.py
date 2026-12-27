@@ -258,3 +258,118 @@ def test_calls_found_through_scopes_and_targets(tmp_path, symbol, text, line):
 def test_shadowed_names_are_not_calls(tmp_path, text):
     report = one_file(tmp_path, "math.sqrt", text)
     assert "| call |" not in report
+
+
+def test_explicit_public_reexport_matches_local_callers(tmp_path):
+    # Round 3 point 1: the public name app.root is the provider math.sqrt.
+    repo = tmp_path / "single"
+    (repo / "src/app").mkdir(parents=True)
+    (repo / "src/app/__init__.py").write_text(
+        "from math import sqrt as root\n__all__ = ['root']\nanswer = root(9)\n"
+    )
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "test")
+    git(repo, "config", "user.email", "test@example.invalid")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "snapshot")
+    config = {
+        "symbols": ["app.root", "math.sqrt"],
+        "consumers": [{"path": "single", "revision": "HEAD", "source": "src"}],
+    }
+    result = audit(tmp_path, config)
+    assert result.returncode == 0, result.stderr
+    for symbol in ("app.root", "math.sqrt"):
+        assert f"| `{symbol}` | re-export | `src/app/__init__.py:1`" in result.stdout
+        assert f"| `{symbol}` | call | `src/app/__init__.py:3`" in result.stdout
+    assert "no static matches" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "symbol,text,line",
+    [
+        # Round 3 point 2: comprehension bodies skip the class namespace.
+        (
+            "math.sqrt",
+            "from math import sqrt\nclass C:\n    sqrt = None\n"
+            "    roots = [sqrt(x) for x in (9,)]\n",
+            4,
+        ),
+        (
+            "math.sqrt",
+            "from math import sqrt\nclass C:\n    sqrt = None\n"
+            "    roots = list(sqrt(x) for x in (9,))\n",
+            4,
+        ),
+        (
+            "math.sqrt",
+            "from math import sqrt\nclass C:\n    sqrt = None\n"
+            "    roots = {x: sqrt(x) for x in (9,)}\n",
+            4,
+        ),
+        # A generator body runs later and sees a later module import.
+        (
+            "math.sqrt",
+            "g = (sqrt(x) for x in [9])\nfrom math import sqrt\nanswer = next(g)\n",
+            1,
+        ),
+        # The first iterable runs now, in the class namespace.
+        (
+            "math.sqrt",
+            "from math import sqrt\nclass C:\n    roots = [x for x in (sqrt(9),)]\n",
+            3,
+        ),
+        # Round 3 point 3: return annotations run when the function is defined.
+        (
+            "typing.NamedTuple",
+            "from typing import NamedTuple\n"
+            "def run() -> NamedTuple('Output', [('value', int)]): pass\n",
+            2,
+        ),
+        # Round 3 point 4: the base and body see the previous binding.
+        (
+            "collections.Counter",
+            "from collections import Counter\nclass Counter(Counter):\n"
+            "    empty = Counter()\n",
+            3,
+        ),
+        # Round 3 point 5: unpacked assignments and named expressions.
+        (
+            "math.sqrt",
+            "import math\nroot, power = math.sqrt, math.pow\nanswer = root(9)\n",
+            3,
+        ),
+        (
+            "math.sqrt",
+            "import math\n[root, (power, _)] = math.sqrt, (math.pow, 1)\nroot(9)\n",
+            3,
+        ),
+        ("math.sqrt", "import math\nanswer = (root := math.sqrt)(9)\n", 2),
+        ("math.sqrt", "import math\nif (root := math.sqrt):\n    root(9)\n", 3),
+        # A named expression in a comprehension binds the enclosing scope.
+        (
+            "math.sqrt",
+            "import math\n[(root := math.sqrt) for _ in (1,)]\nroot(9)\n",
+            3,
+        ),
+    ],
+)
+def test_calls_found_in_comprehensions_annotations_and_unpacking(
+    tmp_path, symbol, text, line
+):
+    assert f"| `{symbol}` | call | `use.py:{line}`" in one_file(tmp_path, symbol, text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Comprehension targets and unpacked names shadow the import.
+        "from math import sqrt\nroots = [sqrt(9) for sqrt in (abs,)]\n",
+        "from math import sqrt\nsqrt, power = abs, pow\nsqrt(9)\n",
+        "from math import sqrt\nsqrt, *rest = abs, pow\nsqrt(9)\n",
+        "from math import sqrt\n(sqrt := abs)\nsqrt(9)\n",
+        # After the class statement, the name is the new class.
+        "from math import sqrt\nclass sqrt: pass\nsqrt(9)\n",
+    ],
+)
+def test_rebound_names_are_not_calls(tmp_path, text):
+    assert "| call |" not in one_file(tmp_path, "math.sqrt", text)
