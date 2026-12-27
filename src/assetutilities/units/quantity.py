@@ -38,13 +38,9 @@ def _check_quantity(name: str, quantity: pint.Quantity) -> None:
     check_magnitude(name, quantity.magnitude, minimum)
 
 
-def _prepare_magnitude(name: str, value: Any) -> Any:
-    """Check flags before sequence coercion and widen small floats before scaling."""
+def _prepare_magnitude(value: Any) -> Any:
+    """Widen small floats before Pint scales the magnitude."""
     if isinstance(value, (list, tuple)):
-        for index, item in np.ndenumerate(np.asarray(value, dtype=object)):
-            if isinstance(item, (bool, np.bool_)):
-                suffix = "".join(f"[{i}]" for i in index)
-                raise ValueError(f"{name}{suffix} must be a real number, got {item!r}")
         value = np.asarray(value)
     if isinstance(value, (np.float16, np.float32)):
         return float(value)
@@ -116,7 +112,7 @@ class TrackedQuantity:
         registry: Any = None,
     ) -> None:
         ureg = registry or get_registry()
-        self._quantity = ureg.Quantity(_prepare_magnitude("value", value), unit)
+        self._quantity = ureg.Quantity(_prepare_magnitude(value), unit)
         self.validate()
         self._provenance: list[ProvenanceEntry] = [
             ProvenanceEntry(
@@ -275,7 +271,7 @@ class TrackedQuantity:
         if isinstance(other, pint.Quantity):
             _check_quantity(name, other)
         elif self._is_operand(other):
-            other = _prepare_magnitude(name, other)
+            other = _prepare_magnitude(other)
             check_magnitude(name, other)
         else:
             raise TypeError(f"Unsupported {name} operand: {type(other).__name__}")

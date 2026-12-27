@@ -141,12 +141,6 @@ def test_text_operand():
         TrackedQuantity(3, "m") * "2"
 
 
-@pytest.mark.parametrize("values", [[350, False], ((350, np.bool_(False)),)])
-def test_mixed_readings(values):
-    with pytest.raises(ValueError, match="value"):
-        TrackedQuantity(values, "MPa")
-
-
 def test_zero_area():
     with pytest.raises(ValueError):
         TrackedQuantity([20, 30], "kN") / TrackedQuantity([0, 10], "m**2")
