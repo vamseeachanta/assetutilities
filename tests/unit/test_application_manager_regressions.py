@@ -226,3 +226,59 @@ def test_cli_label_keeps_leading_zeros(manager, tmp_path):
 def test_embed_accepts_numeric_label(manager, tmp_path):
     cfg = manager.configure_embed({"meta": {"label": 42}}, "run", str(tmp_path))
     assert cfg["Analysis"]["file_name_for_overwrite"] == "run_42"
+
+
+class TestEmptyCustomInputs:
+    """An empty YAML document is an empty mapping (#426 after-merge read, point 1)."""
+
+    @pytest.mark.parametrize("text", ["", "   ", "# only a comment", "\\n# c\\n"])
+    def test_empty_text_keeps_defaults_and_overrides(self, manager, tmp_path, text):
+        default = tmp_path / "default.yml"
+        default.write_text("loads: {force: 150, speed: 5}\n")
+        run = {"CustomInputs": text, "DefaultInputFile": str(default), "RunName": "r"}
+        manager.ApplicationInputFile = "not-a-file"
+        manager.ApplicationInputFile_dict = {}
+        manager.get_custom_file(run)
+        cfg = manager.generateYMLInput(run, {"loads": {"speed": 10}})
+        assert cfg == {"loads": {"force": 150, "speed": 10}}
+
+    def test_empty_custom_file_keeps_defaults_and_overrides(self, manager, tmp_path):
+        custom = tmp_path / "custom.yml"
+        custom.write_text("# nothing to change\n")
+        manager.ApplicationInputFile = "not-a-file"
+        manager.ApplicationInputFile_dict = {"loads": {"force": 150, "speed": 5}}
+        manager.get_custom_file(None, inputfile=str(custom))
+        cfg = manager.generateYMLInput(None, {"loads": {"speed": 10}})
+        assert cfg == {"loads": {"force": 150, "speed": 10}}
+
+    @pytest.mark.parametrize("text", ["- 150\\n- 5", "150", "[force, speed]", "a: [1"])
+    def test_text_that_is_not_a_mapping_is_refused(self, manager, text):
+        run = {"CustomInputs": text, "DefaultInputFile": None, "RunName": "r"}
+        manager.ApplicationInputFile = "not-a-file"
+        manager.ApplicationInputFile_dict = {}
+        manager.get_custom_file(run)
+        with pytest.raises(ValueError, match="CustomInputs"):
+            manager.generateYMLInput(run, {})
+
+    @pytest.mark.parametrize(
+        "value",
+        [True, np.bool_(True), np.int64(1), np.nan, 1.5 + 0j, np.timedelta64(1, "D"),
+         datetime.datetime(2026, 1, 1), np.ma.masked, b"a: 1"],
+    )
+    def test_custom_inputs_that_are_not_text_are_refused(self, manager, value):
+        run = {"CustomInputs": value, "DefaultInputFile": None, "RunName": "r"}
+        manager.ApplicationInputFile = "not-a-file"
+        manager.ApplicationInputFile_dict = {}
+        manager.get_custom_file(run)
+        with pytest.raises(ValueError, match="CustomInputs"):
+            manager.generateYMLInput(run, {})
+
+    def test_default_file_that_is_not_a_mapping_is_refused(self, manager, tmp_path):
+        default = tmp_path / "default.yml"
+        default.write_text("- 150\n- 5\n")
+        run = {"CustomInputs": "a: 1", "DefaultInputFile": str(default), "RunName": "r"}
+        manager.ApplicationInputFile = "not-a-file"
+        manager.ApplicationInputFile_dict = {}
+        manager.get_custom_file(run)
+        with pytest.raises(ValueError, match="default.yml"):
+            manager.generateYMLInput(run, {})

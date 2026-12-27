@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 import datetime
 from copy import deepcopy
@@ -208,8 +208,13 @@ class ConfigureApplicationInputs:
         if self.customYaml is not None:
             try:
                 with open(self.customYaml, encoding="utf-8") as ymlfile:
-                    cfgCustomValues = yaml.safe_load(ymlfile)
-                    default_yaml_file = cfgCustomValues.get("default_yaml", None)
+                    # An empty or comment-only document means "change nothing".
+                    cfgCustomValues = yaml.safe_load(ymlfile) or {}
+                if not isinstance(cfgCustomValues, Mapping):
+                    raise TypeError(
+                        f"top level must be a mapping, got {type(cfgCustomValues).__name__}"
+                    )
+                default_yaml_file = cfgCustomValues.get("default_yaml", None)
             except Exception as e:
                 # Library code must not kill the host process: engine() callers
                 # need to catch this, emit a summary carrying screening_status
@@ -222,10 +227,26 @@ class ConfigureApplicationInputs:
                     f"{self.customYaml}"
                 ) from e
         elif self.CustomInputs is not None:
+            # Accepted: YAML text whose top level is a mapping. Empty, blank or
+            # comment-only text is an empty mapping (it changes nothing).
+            # Anything else, including a boolean, NaN, bytes, a NumPy scalar,
+            # a duration, a date or a masked entry, is refused.
+            if not isinstance(self.CustomInputs, str):
+                raise ValueError(
+                    f"CustomInputs must be YAML text, got {self.CustomInputs!r}"
+                )
             custom_file_data = self.CustomInputs.replace("\\'", "'").replace(
                 "\\n", "\n"
             )
-            cfgCustomValues = yaml.safe_load(custom_file_data)
+            try:
+                cfgCustomValues = yaml.safe_load(custom_file_data) or {}
+            except yaml.YAMLError as e:
+                raise ValueError(f"CustomInputs is not valid YAML: {e}") from e
+            if not isinstance(cfgCustomValues, Mapping):
+                raise ValueError(
+                    "CustomInputs must be a YAML mapping, got "
+                    f"{type(cfgCustomValues).__name__}"
+                )
             default_yaml_file = run_dict["DefaultInputFile"]
 
         if (self.customYaml is not None) or (self.CustomInputs is not None):
@@ -233,6 +254,11 @@ class ConfigureApplicationInputs:
                 with open(default_yaml_file, encoding="utf-8") as fp:
                     defaults = yaml.safe_load(fp)
                 if defaults is not None:
+                    if not isinstance(defaults, Mapping):
+                        raise ValueError(
+                            f"Default input file {default_yaml_file} must hold a "
+                            f"YAML mapping, got {type(defaults).__name__}"
+                        )
                     cfg = update_deep_dictionary(cfg, defaults)
             cfg = update_deep_dictionary(cfg, cfgCustomValues)
             logger.debug(
