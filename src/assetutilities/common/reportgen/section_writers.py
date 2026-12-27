@@ -7,6 +7,8 @@ from .writers import DefaultDOCXWriter, ReportWriter, ReportWriterRegistry
 class SectionMarkdownWriter(ReportWriter):
     """Write hierarchical Markdown sections."""
 
+    report_format = "md"
+
     def __init__(self, dom: DocumentDOM):
         if not isinstance(dom, DocumentDOM):
             raise TypeError("SectionMarkdownWriter expects a DocumentDOM instance")

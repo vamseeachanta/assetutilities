@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+import numpy as np
 import pytest
 from bs4 import BeautifulSoup
 from docx import Document
@@ -178,3 +179,76 @@ def test_nontext_format_is_invalid(tmp_path, value, top_level):
 def test_empty_format_uses_markdown(tmp_path):
     run(config(tmp_path, [["120 kN FAIL"]], ""))
     assert "120 kN FAIL" in (tmp_path / "loads.out.md").read_text()
+
+
+def test_unconfigured_generator_does_not_divert_decorated_results(tmp_path):
+    from assetutilities.common.reportgen import explain_function
+
+    @explain_function()
+    def check(result):
+        return result
+
+    a = ReportGenerator()
+    a.initialize_from_config(config(tmp_path, [], "md", None, "A"))
+    a.dom.switch_to_section("Results")
+    check("0.60 PASS")
+    ReportGenerator()  # constructed only, never initialized or selected
+    check("1.20 FAIL")
+    a.flush_report()
+    text = (tmp_path / "A.out.md").read_text()
+    assert "0.60 PASS" in text and "1.20 FAIL" in text
+
+
+@pytest.mark.parametrize(
+    "fmt, writer", [("docx", "SectionDocxWriter"), ("docx", None), ("html", None)]
+)
+@pytest.mark.parametrize(
+    "table",
+    [
+        "Case|Load|Check\nLC1|135|FAIL\nLC2|80|PASS",
+        "|Case|Load|\n|---||\n|LC1|135|",
+        "|Case|Load|\n|nan|---|\n|LC1|135|",
+    ],
+)
+def test_missing_separator_rejected_before_writing(tmp_path, fmt, writer, table):
+    para = {"type": "markdown_table", "content": table}
+    with pytest.raises(ValueError, match="separator"):
+        run(config(tmp_path, [para], fmt, writer))
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("content", [None, 5, b"|A|\n|-|\n|1|", float("nan")])
+def test_table_parser_refuses_non_text(content):
+    from assetutilities.common.reportgen.writers import parse_markdown_table
+
+    with pytest.raises(ValueError, match="text"):
+        parse_markdown_table(content)
+
+
+@pytest.mark.parametrize(
+    "fmt, writer",
+    [
+        ("", "SectionDocxWriter"),
+        ("", "DefaultDOCXWriter"),
+        ("word", "DefaultDOCXWriter"),
+        ("md", "SectionDocxWriter"),
+        ("md", "DefaultHTMLWriter"),
+        ("docx", "SectionMarkdownWriter"),
+        ("html", "DefaultMDWriter"),
+    ],
+)
+def test_incompatible_writer_keeps_previous_report(tmp_path, fmt, writer):
+    target = tmp_path / "loads.out.md"
+    target.write_text("135 kN FAIL")
+    with pytest.raises(ValueError, match="writes"):
+        run(config(tmp_path, [["80 kN PASS"]], fmt, writer))
+    assert target.read_bytes() == b"135 kN FAIL"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("writer", [True, 1, np.int32(1), float("nan")])
+def test_non_text_writer_class_rejected(tmp_path, writer):
+    with pytest.raises(ValueError, match="report_writer_class"):
+        run(config(tmp_path, [["80 kN PASS"]], "md", writer))
+    assert not list(tmp_path.iterdir())
+

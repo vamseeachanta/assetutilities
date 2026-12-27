@@ -35,8 +35,22 @@ class DocumentDOM:
 
     @classmethod
     def current(cls):
-        """Get the document selected for decorated calls in this context."""
-        return cls._active.get() or cls()
+        """Return the report last initialized or selected in this context.
+
+        Constructing a document does not select it, so an unconfigured
+        generator cannot divert decorated results from the active report.
+        Without an active report, a new document is created and selected.
+        """
+        document = cls._active.get()
+        if document is None:
+            document = cls()
+            document.select()
+        return document
+
+    def select(self) -> "DocumentDOM":
+        """Make this document receive decorated calls in this context."""
+        self._active.set(self)
+        return self
 
     def __init__(self):
         self.important_paths = {
@@ -62,7 +76,6 @@ class DocumentDOM:
         self.sections: List[Section] = []
         self.current_section: Optional[Section] = None
         self.references = []
-        self._active.set(self)
 
     def _initialize_first_section(self) -> None:
         """Initialize the first section with report details"""
@@ -112,7 +125,7 @@ class DocumentDOM:
             for paragraph in paragraphs:
                 if paragraph.get("type") == "citation":
                     render_citation(paragraph, self.references)
-        self._active.set(self)
+        self.select()
 
     def _process_sections(self, sections_data: List[Dict[str, Any]]) -> None:
         """Process all sections from config data"""
@@ -159,7 +172,7 @@ class DocumentDOM:
 
     def add_section(self, name: str, title: str = None) -> Section:
         """Add a new section to the document"""
-        self._active.set(self)
+        self.select()
         section = Section(name, title)
         self.sections.append(section)
         self.current_section = section
@@ -169,7 +182,7 @@ class DocumentDOM:
         """Switch to an existing section or create new if not exists"""
         for section in self.sections:
             if section.name == name:
-                self._active.set(self)
+                self.select()
                 self.current_section = section
                 return section
         return self.add_section(name)

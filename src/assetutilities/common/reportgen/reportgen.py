@@ -69,6 +69,16 @@ class ReportGenerator:
 
         # Check if writer class specified
         writer_class = self.dom.report_details.get("report_writer_class")
+        if writer_class is not None and not isinstance(writer_class, str):
+            raise ValueError("report_writer_class must be text")
+        writer_impl = ReportWriterRegistry.get_writer(writer_class or "")
+        writer_format = getattr(writer_impl, "report_format", None)
+        if writer_format and writer_format != self.target_format.value:
+            # Checked before any writer opens the destination (no fallback).
+            raise ValueError(
+                f"{writer_class} writes {writer_format}, "
+                f"not target_report_type {format_type!r}"
+            )
         if writer_class:
             paragraphs = [
                 paragraph

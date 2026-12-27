@@ -40,6 +40,9 @@ class ReportWriterRegistry:
 class ReportWriter(ABC):
     """Abstract base class for report writers"""
 
+    #: File format the writer produces; None when a custom writer does not say.
+    report_format: Optional[str] = None
+
     def __init__(self, dom: Any):
         self.dom = dom
         self.validate_paths()
@@ -121,6 +124,8 @@ class ReportWriter(ABC):
 class DefaultMDWriter(ReportWriter):
     """Default implementation of markdown report writer"""
 
+    report_format = "md"
+
     def __init__(self, dom: Any):
         super().__init__(dom)
 
@@ -167,6 +172,8 @@ class DefaultMDWriter(ReportWriter):
 
 class DefaultDOCXWriter(ReportWriter):
     """Default implementation of Word document report writer"""
+
+    report_format = "docx"
 
     def __init__(self, dom: Any):
         super().__init__(dom)
@@ -245,6 +252,8 @@ class DefaultDOCXWriter(ReportWriter):
 
 def parse_markdown_table(markdown_table: str) -> tuple[list[str], list[list[str]]]:
     """Parse the pipe tables used by reportgen, preserving escaped cell pipes."""
+    if not isinstance(markdown_table, str):
+        raise ValueError("markdown_table content must be text")
     lines = markdown_table.strip().splitlines()
 
     def cells(line):
@@ -258,14 +267,20 @@ def parse_markdown_table(markdown_table: str) -> tuple[list[str], list[list[str]
     if len(lines) < 2:
         raise ValueError("Table requires headers and a separator")
     headers = cells(lines[0])
+    separator = cells(lines[1])
     rows = [cells(line) for line in lines[2:] if line.strip()]
-    if not headers or any(len(row) != len(headers) for row in [cells(lines[1]), *rows]):
+    if not headers or any(len(row) != len(headers) for row in [separator, *rows]):
         raise ValueError("Table rows must match the header column count")
+    # The second line is discarded, so it must be a separator, not a result row.
+    if not all(re.fullmatch(r":?-+:?", cell) for cell in separator):
+        raise ValueError("Table second line must be a separator such as |---|---|")
     return headers, rows
 
 
 class DefaultHTMLWriter(ReportWriter):
     """Self-contained HTML with escaped content and inline print styling."""
+
+    report_format = "html"
 
     def _paragraph(self, para: dict) -> str:
         if para.get("type") == "citation":
