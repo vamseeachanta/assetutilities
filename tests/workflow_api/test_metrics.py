@@ -29,6 +29,9 @@ approved+remediated #3432 plan:
 
 from __future__ import annotations
 
+from decimal import Decimal
+
+import numpy as np
 import pytest
 
 from assetutilities.workflow_api import identity, metrics
@@ -477,3 +480,121 @@ def test_structured_quality_state_is_a_metrics_error():
 def test_structured_definition_version_is_a_metrics_error():
     with pytest.raises(metrics.MetricsError):
         metrics.MetricDefinitionStore().register(_definition(definition_version=[1, 0]))
+
+
+# ---------------------------------------------------------------------------
+# round 2: interval rules, evidence, empty definition fields, input domain
+# ---------------------------------------------------------------------------
+
+def _recovery_factor(**over):
+    # The recovery-factor definition of tests/workflow_api/test_publication.py.
+    fields = dict(
+        metric_id="wed/gasfield/recovery_factor", algorithm_id="wed/gasfield",
+        definition_version="1", label="Recovery factor", meaning="fraction recovered",
+        unit_or_dimension="fraction", data_type="number", derivation="curated",
+        applicability="all", directionality="higher_is_better", quality_rule="0..1",
+    )
+    fields.update(over)
+    return metrics.make_metric_definition(**fields)
+
+
+def _admitted(definition, value, evidence="log"):
+    store = metrics.MetricDefinitionStore()
+    store.register(definition)
+    observation = _observation(definition, value=value, derivation_evidence=evidence)
+    return metrics.population_eligible(
+        terminal_status="succeeded", run_algorithm_id=definition["algorithm_id"],
+        observation=observation, store=store,
+    )
+
+
+@pytest.mark.parametrize("value", [0, 0.0, 0.5, 1, 1.0, np.int32(1), np.float64(0.25)])
+def test_interval_rule_admits_values_inside_and_on_endpoints(value):
+    assert _admitted(_recovery_factor(), value)
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.5, 1.0000001, -1e-12])
+def test_interval_rule_refuses_values_outside(value):
+    with pytest.raises(metrics.MetricsError, match=r"\[0, 1\]"):
+        _admitted(_recovery_factor(), value)
+
+
+def test_interval_rule_checks_every_vector_element():
+    definition = _recovery_factor(metric_id="wed/gasfield/rf_series", data_type="vector")
+    assert _admitted(definition, [0, 0.5, 1])
+    for value in ([1.5, 0.5], [0.5, -0.1, 0.5], [0.5, 1.5]):
+        with pytest.raises(metrics.MetricsError):
+            _admitted(definition, value)
+
+
+def test_empty_interval_rule_is_refused():
+    with pytest.raises(metrics.MetricsError, match="empty"):
+        _recovery_factor(quality_rule="1..0")
+
+
+@pytest.mark.parametrize("evidence", [
+    float("nan"), None, "", "  ", {}, [], 0, 1.5, True, {"from": float("nan")},
+])
+def test_missing_or_nonfinite_evidence_is_refused(evidence):
+    with pytest.raises(metrics.MetricsError):
+        _observation(_recovery_factor(), value=0.5, derivation_evidence=evidence)
+
+
+def test_nonfinite_evidence_cannot_enter_population(registered_observation):
+    observation, eligible = registered_observation
+    observation["derivation_evidence"] = float("nan")
+    assert not eligible()
+
+
+@pytest.mark.parametrize("field", ["unit_or_dimension", "quality_rule", "meaning", "label"])
+@pytest.mark.parametrize("empty", [[], {}, (), " ", float("nan"), True, 0])
+def test_empty_required_definition_field_is_refused(field, empty):
+    with pytest.raises(metrics.MetricsError, match="missing or empty"):
+        _recovery_factor(**{field: empty})
+
+
+@pytest.mark.parametrize("field", ["derivation", "applicability"])
+def test_structured_definition_fields_must_be_nonempty_and_finite(field):
+    assert _recovery_factor(**{field: {"steps": ["sum"]}})[field] == {"steps": ["sum"]}
+    for empty in ([], {}, " "):
+        with pytest.raises(metrics.MetricsError):
+            _recovery_factor(**{field: empty})
+    with pytest.raises(metrics.MetricsError):
+        _recovery_factor(**{field: {"steps": float("nan")}})
+
+
+@pytest.mark.parametrize("value", [
+    True, np.bool_(True), None, float("nan"), float("inf"), Decimal("NaN"), 1j,
+    np.timedelta64(1, "s"), np.datetime64("2020-01-01"), np.ma.masked,
+    "0.5", "2020-01-01", "12:00",
+])
+def test_numeric_measurement_input_domain(value):
+    with pytest.raises(metrics.MetricsError):
+        _observation(_recovery_factor(), value=value)
+
+
+def test_numpy_integers_are_stored_as_python_numbers():
+    observation = _observation(_recovery_factor(), value=np.int32(1))
+    assert type(observation["value"]) is int and observation["value"] == 1
+    assert _observation(_recovery_factor(), value=Decimal("0.5"))["value"] == Decimal("0.5")
+
+
+def test_integer_and_boolean_data_types():
+    count = _recovery_factor(metric_id="wed/gasfield/wells", data_type="integer",
+                             quality_rule="valid when rows exist", unit_or_dimension="count")
+    assert _observation(count, value=np.int32(3))["value"] == 3
+    for value in (3.0, True, 2.5):
+        with pytest.raises(metrics.MetricsError):
+            _observation(count, value=value)
+    flag = _recovery_factor(metric_id="wed/gasfield/flag", data_type="boolean",
+                            quality_rule="any screening", unit_or_dimension="NA")
+    assert _observation(flag, value=False)["value"] is False
+    for value in (1, 0, np.bool_(True), "true"):
+        with pytest.raises(metrics.MetricsError):
+            _observation(flag, value=value)
+
+
+def test_numpy_standard_deviation_is_stored_as_python_number():
+    uncertainty = {"kind": "stddev", "value": np.float32(0.25), "unit": "m"}
+    observation = _observation(_definition(), uncertainty=uncertainty)
+    assert type(observation["uncertainty"]["value"]) is float
