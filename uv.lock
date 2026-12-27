@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.9"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -7,8 +7,6 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
     "python_full_version == '3.10.*'",
     "python_full_version < '3.10'",
-]
-supported-markers = [
 ]
 
 [[package]]
@@ -146,6 +144,7 @@ dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
     { name = "numpy", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "openpyxl" },
+    { name = "packaging" },
     { name = "pandas" },
     { name = "pandoc" },
     { name = "parsel" },
@@ -164,6 +163,8 @@ dependencies = [
     { name = "selenium" },
     { name = "sympy" },
     { name = "tabula-py" },
+    { name = "toml" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "twine" },
     { name = "undetected-chromedriver" },
     { name = "utm" },
@@ -286,6 +287,7 @@ requires-dist = [
     { name = "numba", marker = "extra == 'performance'", specifier = ">=0.58.0" },
     { name = "numpy", specifier = ">=1.24.0,<3.0.0" },
     { name = "openpyxl", specifier = ">=3.1.0,<4.0.0" },
+    { name = "packaging", specifier = ">=23.0" },
     { name = "pandas", specifier = ">=2.1.0,<3.0.0" },
     { name = "pandoc", specifier = ">=2.3,<3.0" },
     { name = "parsel", specifier = ">=1.8.0,<2.0.0" },
@@ -318,6 +320,8 @@ requires-dist = [
     { name = "sphinx-rtd-theme", marker = "extra == 'docs'", specifier = ">=2.0.0" },
     { name = "sympy", specifier = ">=1.13.3,<2.0.0" },
     { name = "tabula-py", specifier = ">=2.8.0,<3.0.0" },
+    { name = "toml", specifier = ">=0.10.2" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0.1" },
     { name = "twine", specifier = ">=4.0.2,<6.0.0" },
     { name = "undetected-chromedriver", specifier = ">=3.5.4,<4.0.0" },
     { name = "utm", specifier = ">=0.7.0,<1.0.0" },

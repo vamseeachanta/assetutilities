@@ -2,16 +2,30 @@
 Modernize Dependencies Module - Consolidate and modernize dependency management
 """
 
-import json
+import ast
+import re
 import shutil
 from pathlib import Path
 from typing import List, Dict, Tuple
 import tempfile
 import logging
 
+import toml
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
+
+try:
+    import tomllib
+except ImportError:  # Python 3.9 and 3.10
+    import tomli as tomllib
+
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger(__name__)
+
+DEFAULT_PYTHON = "3.11"
+
 
 class DependencyModernizer:
     """Modernize dependency management across repositories."""
@@ -20,6 +34,7 @@ class DependencyModernizer:
         self.repo_path = Path(repo_path)
         self.backup = backup
         self.backup_dir = None
+        self.use_default_pin = True
         self.dependencies = set()
         self.dev_dependencies = set()
         self.report = {
@@ -37,21 +52,14 @@ class DependencyModernizer:
             return
         
         self.backup_dir = Path(tempfile.mkdtemp(prefix=f"{self.repo_path.name}_backup_"))
-        files_to_backup = [
-            "pyproject.toml",
-            "setup.py",
-            "requirements.txt",
-            "requirements-dev.txt",
-            "uv.toml",
-            ".python-version"
-        ]
-        
-        for file_name in files_to_backup:
-            file_path = self.repo_path / file_name
-            if file_path.exists():
-                shutil.copy2(file_path, self.backup_dir / file_name)
-                logger.debug(f"  📁 Backed up {file_name}")
-    
+        files = self.find_requirements_files()
+        files.extend(self.repo_path / name for name in ("pyproject.toml", "uv.toml", ".python-version"))
+        for path in files:
+            if path.exists():
+                target = self.backup_dir / path.relative_to(self.repo_path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
+
     def find_requirements_files(self) -> List[Path]:
         """Find all requirements files in the repository."""
         patterns = [
@@ -77,46 +85,30 @@ class DependencyModernizer:
         deps = set()
         dev_deps = set()
         
-        if file_path.name == "setup.py":
-            # Parse setup.py for install_requires
-            try:
-                content = file_path.read_text()
-                # Simple parsing - could be improved with AST
-                if "install_requires" in content:
-                    # Extract dependencies (simplified)
-                    import re
-                    pattern = r'install_requires\s*=\s*\[(.*?)\]'
-                    match = re.search(pattern, content, re.DOTALL)
-                    if match:
-                        deps_str = match.group(1)
-                        for line in deps_str.split('\n'):
-                            line = line.strip().strip(',').strip('"').strip("'")
-                            if line and not line.startswith('#'):
-                                deps.add(line)
-            except Exception as e:
-                self.report["errors"].append(f"Error parsing {file_path}: {e}")
-        else:
-            # Parse requirements.txt style files
-            try:
-                content = file_path.read_text()
-                is_dev = 'dev' in file_path.name.lower() or 'test' in file_path.name.lower()
-                
+        try:
+            content = file_path.read_text(encoding="utf-8")
+            if file_path.name == "setup.py":
+                for node in ast.walk(ast.parse(content)):
+                    if isinstance(node, ast.keyword) and node.arg == "install_requires":
+                        items = ast.literal_eval(node.value)
+                        if not isinstance(items, (list, tuple)):
+                            raise ValueError("install_requires must be a literal list or tuple")
+                        for item in items:
+                            Requirement(item)
+                            deps.add(item)
+            else:
+                target = dev_deps if re.search("dev|test", file_path.name, re.I) else deps
                 for line in content.splitlines():
-                    line = line.strip()
-                    if line and not line.startswith('#') and not line.startswith('-'):
-                        # Remove comments from line
-                        if '#' in line:
-                            line = line.split('#')[0].strip()
-                        
-                        if is_dev:
-                            dev_deps.add(line)
-                        else:
-                            deps.add(line)
-            except Exception as e:
-                self.report["errors"].append(f"Error parsing {file_path}: {e}")
-        
+                    # Keep URL fragments. Refuse pip directives (including -r)
+                    # and other lines that cannot be represented as project dependencies.
+                    line = re.sub(r"(^|\s+)#.*", "", line).strip()
+                    if line:
+                        Requirement(line)
+                        target.add(line)
+        except (OSError, SyntaxError, TypeError, ValueError) as exc:
+            self.report["errors"].append(f"Error parsing {file_path}: {exc}")
         return deps, dev_deps
-    
+
     def collect_all_dependencies(self):
         """Collect all dependencies from various files."""
         req_files = self.find_requirements_files()
@@ -131,212 +123,83 @@ class DependencyModernizer:
         self.report["dependencies_found"] = len(self.dependencies) + len(self.dev_dependencies)
     
     def create_pyproject_toml(self):
-        """Create or update pyproject.toml with unified dependencies."""
-        pyproject_path = self.repo_path / "pyproject.toml"
-        
-        # Check if pyproject.toml exists and parse it
-        existing_config = {}
-        if pyproject_path.exists():
-            try:
-                import tomli
-                existing_config = tomli.loads(pyproject_path.read_text())
-            except ImportError:
-                # Fallback to basic parsing
-                pass
-            except Exception as e:
-                logger.warning(f"  ⚠️  Could not parse existing pyproject.toml: {e}")
-        
-        # Build new configuration
-        config = {
-            "build-system": existing_config.get("build-system", {
-                "requires": ["setuptools>=61.0", "wheel"],
-                "build-backend": "setuptools.build_meta"
-            }),
-            "project": {
-                "name": existing_config.get("project", {}).get("name", self.repo_path.name),
-                "version": existing_config.get("project", {}).get("version", "0.1.0"),
-                "description": existing_config.get("project", {}).get("description", f"Modernized {self.repo_path.name}"),
-                "readme": "README.md",
-                "requires-python": ">=3.9",
-                "license": existing_config.get("project", {}).get("license", {"text": "MIT"}),
-                "dependencies": sorted(list(self.dependencies))
-            },
-            "project.optional-dependencies": {
-                "dev": sorted(list(self.dev_dependencies)) or ["pytest>=7.0", "ruff", "black>=23.0"],
+        """Merge project requirements and verify the complete document before writing."""
+        if self.report["errors"]:
+            raise ValueError(self.report["errors"][0])
+
+        path = self.repo_path / "pyproject.toml"
+        config = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        config.setdefault("build-system", {
+            "requires": ["setuptools>=61.0", "wheel"],
+            "build-backend": "setuptools.build_meta",
+        })
+        project = config.setdefault("project", {
+            "name": self.repo_path.name,
+            "version": "0.1.0",
+            "description": f"Modernized {self.repo_path.name}",
+            "readme": "README.md",
+            "license": {"text": "MIT"},
+            "requires-python": ">=3.9",
+            "optional-dependencies": {
                 "test": ["pytest>=7.0", "pytest-cov>=4.0"],
-                "docs": ["sphinx>=6.0"]
+                "docs": ["sphinx>=6.0"],
             },
-            "tool": {
-                "parallel": {
-                    "enabled": True,
-                    "max_workers": 5,
-                    "use_threading": False,
-                    "use_asyncio": True,
-                    "batch_size": 10
-                },
-                "uv": {
-                    "python": "3.11",
-                    "compile": True
-                }
-            }
-        }
-        
-        # Write pyproject.toml
-        content = self._dict_to_toml(config)
-        pyproject_path.write_text(content)
+        })
+        if {"dependencies", "optional-dependencies"} & set(project.get("dynamic", [])):
+            raise ValueError("Cannot replace dynamic project dependencies")
+
+        constraint = SpecifierSet(project.get("requires-python", ""))
+        version_file = self.repo_path / ".python-version"
+        if version_file.exists():
+            pin = version_file.read_text(encoding="utf-8").strip()
+            if Version(pin) not in constraint:
+                raise ValueError(f".python-version {pin} conflicts with requires-python {constraint}")
+        else:
+            # Leave interpreter selection to uv and the project's requires-python.
+            self.use_default_pin = Version(DEFAULT_PYTHON) in constraint
+
+        extras = project.setdefault("optional-dependencies", {})
+        runtime = project.get("dependencies", [])
+        for items in [runtime, *extras.values()]:
+            if not isinstance(items, list):
+                raise ValueError("Project dependencies must be arrays")
+            for item in items:
+                Requirement(item)
+        self.dependencies.update(runtime)
+        self.dev_dependencies.update(extras.get("dev", []))
+        self.report["dependencies_found"] = len(self.dependencies) + len(self.dev_dependencies)
+        project["dependencies"] = sorted(self.dependencies)
+        if self.dev_dependencies:
+            extras["dev"] = sorted(self.dev_dependencies)
+        elif not path.exists():
+            extras["dev"] = ["pytest>=7.0", "ruff", "black>=23.0"]
+
+        content = toml.dumps(config)
+        if tomllib.loads(content) != config:
+            raise ValueError("Generated TOML did not preserve the project configuration")
+        path.write_text(content, encoding="utf-8")
         self.report["files_created"].append("pyproject.toml")
         logger.info("  ✅ Created/Updated pyproject.toml")
-    
-    def _dict_to_toml(self, data: dict) -> str:
-        """Convert dictionary to TOML format (simplified)."""
-        lines = []
-        
-        # Build-system section
-        if "build-system" in data:
-            lines.append("[build-system]")
-            bs = data["build-system"]
-            lines.append(f'requires = {json.dumps(bs.get("requires", []))}')
-            lines.append(f'build-backend = "{bs.get("build-backend", "setuptools.build_meta")}"')
-            lines.append("")
-        
-        # Project section
-        if "project" in data:
-            lines.append("[project]")
-            proj = data["project"]
-            lines.append(f'name = "{proj.get("name")}"')
-            lines.append(f'version = "{proj.get("version")}"')
-            lines.append(f'description = "{proj.get("description")}"')
-            lines.append(f'readme = "{proj.get("readme", "README.md")}"')
-            lines.append(f'requires-python = "{proj.get("requires-python", ">=3.9")}"')
-            
-            # License
-            if "license" in proj:
-                lines.append(f'license = {{text = "{proj["license"].get("text", "MIT")}"}}')
-            
-            # Dependencies with categories
-            lines.append("\ndependencies = [")
-            
-            # Group dependencies by category
-            deps_by_category = self._categorize_dependencies(proj.get("dependencies", []))
-            for category, deps in deps_by_category.items():
-                if deps:
-                    lines.append(f"    # {category}")
-                    for dep in sorted(deps):
-                        lines.append(f'    "{dep}",')
-                    lines.append("")
-            lines.append("]")
-            lines.append("")
-        
-        # Optional dependencies
-        if "project.optional-dependencies" in data:
-            lines.append("[project.optional-dependencies]")
-            opt_deps = data["project.optional-dependencies"]
-            for key, deps in opt_deps.items():
-                deps_str = ', '.join([f'"{d}"' for d in deps])
-                lines.append(f'{key} = [{deps_str}]')
-            lines.append("")
-        
-        # Tool sections
-        if "tool" in data:
-            tool = data["tool"]
-            
-            # Parallel configuration
-            if "parallel" in tool:
-                lines.append("[tool.parallel]")
-                for key, value in tool["parallel"].items():
-                    if isinstance(value, bool):
-                        lines.append(f"{key} = {str(value).lower()}")
-                    else:
-                        lines.append(f"{key} = {value}")
-                lines.append("")
-            
-            # UV configuration
-            if "uv" in tool:
-                lines.append("[tool.uv]")
-                for key, value in tool["uv"].items():
-                    if isinstance(value, bool):
-                        lines.append(f"{key} = {str(value).lower()}")
-                    elif isinstance(value, str):
-                        lines.append(f'{key} = "{value}"')
-                    else:
-                        lines.append(f"{key} = {value}")
-                lines.append("")
-        
-        return '\n'.join(lines)
-    
-    def _categorize_dependencies(self, deps: List[str]) -> Dict[str, List[str]]:
-        """Categorize dependencies by type."""
-        categories = {
-            "Core data processing": [],
-            "Web and networking": [],
-            "Testing and development": [],
-            "Documentation": [],
-            "Utilities": [],
-            "Other": []
-        }
-        
-        for dep in deps:
-            dep_lower = dep.lower()
-            if any(x in dep_lower for x in ['numpy', 'pandas', 'scipy', 'scikit']):
-                categories["Core data processing"].append(dep)
-            elif any(x in dep_lower for x in ['request', 'urllib', 'http', 'scrapy', 'beautifulsoup', 'selenium']):
-                categories["Web and networking"].append(dep)
-            elif any(x in dep_lower for x in ['pytest', 'mock', 'tox', 'coverage', 'black', 'ruff', 'flake8']):
-                categories["Testing and development"].append(dep)
-            elif any(x in dep_lower for x in ['sphinx', 'mkdocs', 'doc']):
-                categories["Documentation"].append(dep)
-            elif any(x in dep_lower for x in ['click', 'rich', 'tqdm', 'colorama', 'pyyaml', 'toml']):
-                categories["Utilities"].append(dep)
-            else:
-                categories["Other"].append(dep)
-        
-        # Remove empty categories
-        return {k: v for k, v in categories.items() if v}
-    
+
     def create_uv_config(self):
-        """Create uv.toml configuration."""
-        uv_toml_path = self.repo_path / "uv.toml"
-        
-        content = """# UV Configuration - Single Environment Setup
-[project]
-name = "{name}"
-requires-python = ">=3.9"
+        """Keep interpreter constraints in pyproject.toml and .python-version."""
+        path = self.repo_path / "uv.toml"
+        if not path.exists():
+            path.write_text("compile-bytecode = true\n", encoding="utf-8")
+            self.report["files_created"].append("uv.toml")
 
-[tool.uv]
-python = "3.11"
-system = false
-compile = true
-seed = true
-
-[tool.uv.pip]
-index-url = "https://pypi.org/simple"
-pre = false
-no-cache = false
-
-[tool.uv.venv]
-prompt = "{name}"
-system-site-packages = false
-
-# Parallel processing for package installation
-[tool.uv.parallel]
-enabled = true
-jobs = 4
-""".format(name=self.repo_path.name)
-        
-        uv_toml_path.write_text(content)
-        self.report["files_created"].append("uv.toml")
-        logger.info("  ✅ Created uv.toml")
-    
     def create_python_version(self):
-        """Create .python-version file."""
+        """Keep a supplied pin and only install a compatible default."""
         version_file = self.repo_path / ".python-version"
-        version_file.write_text("3.11\n")
-        self.report["files_created"].append(".python-version")
-        logger.info("  ✅ Created .python-version")
-    
+        if self.use_default_pin and not version_file.exists():
+            version_file.write_text(DEFAULT_PYTHON + "\n", encoding="utf-8")
+            self.report["files_created"].append(".python-version")
+
     def create_setup_script(self):
         """Create setup_uv_env.sh script."""
         script_path = self.repo_path / "setup_uv_env.sh"
+        if script_path.exists():
+            return
         
         content = '''#!/bin/bash
 # Setup script for {name} with uv package manager
@@ -378,25 +241,11 @@ echo "Setup complete! Activate the environment with: source .venv/bin/activate"
         logger.info("  ✅ Created setup_uv_env.sh")
     
     def update_requirements_txt(self):
-        """Update requirements.txt to reference pyproject.toml."""
+        """Keep pip install -r requirements.txt effective for runtime dependencies."""
         req_file = self.repo_path / "requirements.txt"
-        
-        content = f"""# {self.repo_path.name} Requirements
-# This file is auto-generated from pyproject.toml
-# Install with: pip install -e .
-# For development: pip install -e ".[dev]"
+        content = "".join(f"{dep}\n" for dep in sorted(self.dependencies))
+        req_file.write_text(content, encoding="utf-8")
 
-# Core dependencies are specified in pyproject.toml
-# This file exists for compatibility with tools that expect requirements.txt
-# Use: pip install -e . to install from pyproject.toml
-
-# To install all dependencies including optional ones:
-# pip install -e ".[dev]"
-"""
-        
-        req_file.write_text(content)
-        logger.info("  ✅ Updated requirements.txt to reference pyproject.toml")
-    
     def cleanup_redundant_files(self):
         """Remove redundant requirements files."""
         patterns_to_remove = [
@@ -423,9 +272,10 @@ echo "Setup complete! Activate the environment with: source .venv/bin/activate"
         required_files = [
             "pyproject.toml",
             "uv.toml",
-            ".python-version",
             "setup_uv_env.sh"
         ]
+        if self.use_default_pin:
+            required_files.append(".python-version")
         
         for file_name in required_files:
             if not (self.repo_path / file_name).exists():
@@ -439,13 +289,14 @@ echo "Setup complete! Activate the environment with: source .venv/bin/activate"
         logger.info(f"\n🔄 Processing: {self.repo_path.name}")
         
         try:
-            # Step 1: Create backup
+            # Collect first so unreadable inputs stop the migration before any writes.
+            self.collect_all_dependencies()
+            if self.report["errors"]:
+                self.report["success"] = False
+                return self.report
             self.create_backup()
             
-            # Step 2: Collect all dependencies
-            self.collect_all_dependencies()
-            
-            # Step 3: Create pyproject.toml
+            # Validate and merge existing configuration before cleanup.
             self.create_pyproject_toml()
             
             # Step 4: Create uv configuration
@@ -464,7 +315,7 @@ echo "Setup complete! Activate the environment with: source .venv/bin/activate"
             self.cleanup_redundant_files()
             
             # Step 9: Validate
-            success = self.validate_installation()
+            success = not self.report["errors"] and self.validate_installation()
             self.report["success"] = success
             
             if success:

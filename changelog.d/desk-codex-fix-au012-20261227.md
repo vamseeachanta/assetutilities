@@ -1,0 +1,3 @@
+- Promote narrow numeric inputs before conversions and seawater calculations. Reject invalid steel strengths and unsupported conversion sequences.
+- Use reference salinity for dynamic viscosity and practical salinity for EOS-80. At 15 °C and 35 g/kg, kinematic viscosity is 1.189112e-6 m²/s, 0.0178 % above ITTC 2011 Table 4. Its uncertainty includes density and dynamic viscosity.
+- Preserve project requirements, extras, interpreter settings and custom setup scripts during dependency migration. Validate inputs and serialized TOML before rewriting, and keep runtime requirements installable with pip.

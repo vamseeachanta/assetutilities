@@ -54,8 +54,8 @@ LABELS = (
     "Distinct strings across groups",
 )
 CHANGES = {
-    "revision": "C",
-    "date": "2026-10-22",
+    "revision": "D",
+    "date": "2026-12-27",
     "changes": [
         {
             "section": "Validation and CI routing",
@@ -63,7 +63,7 @@ CHANGES = {
         },
         {
             "section": "Dependency format limits",
-            "description": "Quoted markers and continuation lines can produce invalid TOML; hash options and alternate package spellings remain literal strings, as shown by characterization probes.",
+            "description": "Quoted markers round-trip through TOML. Unsupported pip options and continuation lines stop generation before any rewrite.",
         },
         {
             "section": "Stylesheet attribution",
@@ -171,13 +171,14 @@ def build(work_dir: Path) -> dict:
 <ul><li>Dependency collection is demonstrated on controlled input copies.
 <ul><li>For the overlap example, <span data-result="headline-total" data-value="$reported">$reported</span> grouped requirement entries are reported from <span data-result="headline-distinct" data-value="$distinct">$distinct</span> distinct strings; overlap between groups is counted in both groups.</li>
 <li>Use the output as a configuration draft requiring review, rather than as evidence of a working installation.</li></ul></li>
-<li>Operational acceptance is bounded by file-presence checks.
+<li>Validation covers requirement syntax, the TOML round trip and output files.
 <ul><li>No package resolution, installation test or throughput limit is established by the computed examples.</li>
 <li>Review the configuration and retain input copies before any cleanup is enabled.</li></ul></li></ul>
 <h3>Revision history</h3><table><thead><tr><th>Revision</th><th>Date</th><th>Change and reason</th></tr></thead>
 <tbody><tr><td>A</td><td>2026-10-21</td><td>Initial dependency collection analysis to explain the count basis and acceptance boundary.</td></tr>
 <tr><td>B</td><td>2026-10-22</td><td>Reject existing case directories to prevent undeclared inputs; retain the chart title during redraws.</td></tr>
-<tr><td>C</td><td>2026-10-22</td><td>Route report checks into CI; document dependency-format failures, anchor all counts, preserve stylesheet attribution and bound browser evidence.</td></tr></tbody></table>
+<tr><td>C</td><td>2026-10-22</td><td>Route report checks into CI; document dependency-format failures, anchor all counts, preserve stylesheet attribution and bound browser evidence.</td></tr>
+<tr><td>D</td><td>2026-12-27</td><td>Update the parser checks and the migration safeguards.</td></tr></tbody></table>
 </section>
 <section id="introduction" data-report-section="2"><h2>2. Introduction</h2>
 <p>Repository maintenance is provided through dependency modernization, command propagation and structure organization. The dependency collection and configuration-generation subworkflow is evaluated here using the documented public class.</p>
@@ -186,11 +187,11 @@ def build(work_dir: Path) -> dict:
 </section>
 <section id="basis" data-report-section="3"><h2>3. Basis and acceptance criteria</h2>
 <p>The count basis is taken from finite-set cardinality and the implementation's distinction between dependency groups. Acceptance of the demonstrated subworkflow is assessed by exact integer counts and equality between the collected strings and parsed configuration output.</p>
-<p>A requirement string is treated as a set member. This is a string-level model: different version constraints for the same distribution remain different members, and dependency compatibility is not solved. The public dependency grammar defines names, version constraints, direct references and environment markers; the implementation is a line filter rather than a complete grammar parser. See <a href="#ref-c">Ref C</a>.</p>
+<p>A requirement string is treated as a set member. This is a string-level model: different version constraints for the same distribution remain different members, and dependency compatibility is not solved. The public dependency grammar defines names, version constraints, direct references and environment markers; each non-comment line must parse as one dependency. See <a href="#ref-c">Ref C</a>.</p>
 <p>No engineering operating limit or empirical performance limit is defined for these counts. An absent limit is recorded as NOT_EVALUATED; a count is not used as an acceptance threshold.</p>
 </section>
 <section id="method" data-report-section="4"><h2>4. Methodology and theory</h2>
-<p>Matched input files are deduplicated by path and parsed into runtime and development sets. Empty lines, comment lines and lines beginning with a hyphen are ignored; trailing hash comments are removed, and development classification is based on the filename containing “dev” or “test”.</p>
+<p>Matched input files are deduplicated by path and parsed into runtime and development sets. The parser skips blank lines and comments, preserves URL fragments and rejects pip directives. Filenames containing “dev” or “test” identify development inputs.</p>
 <p>Let F be the set of matched file paths, Rᵢ the runtime strings read from file i, and Dᵢ the development strings read from file i. The accumulated sets are R = ⋃ Rᵢ and D = ⋃ Dᵢ. The file count is |F|, where vertical bars denote cardinality. Set union and cardinality follow <a href="#ref-b">Ref B</a>, third edition, section 0.3, “Sets”.</p>
 <p>The implementation's reported count is N = |R| + |D|. A distinct-string count is U = |R ∪ D|. Set membership and union follow <a href="#ref-b">Ref B</a>; addition of the group sizes is the implementation's reporting convention, not a package-resolution equation. R, D, F, N and U have no physical units; displayed count units are files or requirement strings.</p>
 <figure><svg viewBox="0 0 900 150" role="img" aria-labelledby="flow-title flow-description" width="100%">
@@ -209,8 +210,8 @@ def build(work_dir: Path) -> dict:
 </section>
 <section id="interface" data-report-section="5"><h2>5. Inputs and outputs</h2>
 <p>A repository-directory path and a backup flag are accepted by the public DependencyModernizer class. Requirement discovery and collection are called explicitly, followed by configuration generation on the controlled directory.</p>
-<p>The collection methods return through object state: runtime and development string sets are accumulated, and a report dictionary records files processed, dependencies found, files created, files removed and errors. Configuration generation writes project metadata and sorted dependencies. Existing metadata is read only when the optional configuration parser is importable; unsupported existing fields are not generally preserved.</p>
-<p>The worked calls disable backup because original input strings are supplied separately and remain intact. The complete modernization wrapper defaults to backups, but its backup list is narrower than its recursive cleanup search. A complete external input copy is required before cleanup is accepted.</p>
+<p>The collection methods return through object state: runtime and development string sets are accumulated, and a report dictionary records files processed, dependencies found, files created, files removed and errors. Configuration generation writes project metadata and sorted dependencies. Generation merges existing project dependencies and extras and checks the serialized configuration before writing. Formatting and comments may change.</p>
+<p>The worked calls disable backup because original input strings are supplied separately and remain intact. The full migration backs up discovered requirements by default, preserving their relative paths.</p>
 </section>
 <section id="example" data-report-section="6"><h2>6. Worked example</h2>
 <p>The public requirements-discovery example is evaluated by calling DependencyModernizer, collect_all_dependencies and create_pyproject_toml. An explicit extension introduces a duplicate runtime line and a requirement appearing in both groups to expose the count semantics.</p>
@@ -229,14 +230,14 @@ $outputs
 <p>The existing devtools test file contains $test_count test definitions, covering construction, requirement discovery, backup behavior and repository discovery. These tests provide unit-level evidence; no installation, solver, field-data or performance benchmark is established by them.</p>
 <p>The report tests include hand-counted anchors for all ten Table A values and both headline counts. Additional consistency checks call the module again, compare every displayed count with its returned state, and rebuild the committed report and change panel. Integer counts are compared exactly, with zero tolerance; no floating-point text is compared.</p>
 <p>Calculation case directories must be new: an existing directory is rejected before writing, preserving prior inputs and generated files. Regression checks cover an undeclared requirements file in a reused directory and the chart's accessible name after initial rendering and both example selections in headless Chrome. Other browser compatibility is not established.</p>
-<p>The generated configuration's runtime and development arrays are compared with the accumulated sets. That comparison establishes string preservation for these inputs; acceptance of a build environment remains NOT_EVALUATED. The presence-only validation method in the complete wrapper does not parse configuration or install packages.</p>
+<p>The generated configuration's runtime and development arrays are compared with the accumulated sets. That comparison establishes string preservation for these inputs; acceptance of a build environment remains NOT_EVALUATED. Generation parses the serialized TOML and checks the resulting values. It does not install packages.</p>
 </section>
 <section id="recommendations" data-report-section="8"><h2>8. Key findings, limits and recommendations</h2>
 <p>String collection is demonstrated for the supplied plain-line inputs, while package resolution and installation remain outside the evidence. Operational use is bounded by parser completeness, metadata preservation and cleanup scope.</p>
-<p>Review requirement includes, editable lines, direct references, hash fragments and conflicting version constraints before modernization. Hyphen-prefixed lines are skipped and hash content is stripped, so a full dependency grammar is not implemented. Use the grammar in <a href="#ref-c">Ref C</a> as the acceptance basis for a future parser test suite.</p>
-<p>The TOML writer interpolates requirement strings without escaping them. A double-quoted environment marker such as <code>argparse;python_version&lt;&quot;2.7&quot;</code>, or a backslash continuation line, produces unparseable <code>pyproject.toml</code>. The <code>compute_case</code> probe raises <code>TOMLDecodeError</code> for both forms; configuration acceptance fails at parsing before any installation can be assessed. These forms are documented limits, not demonstrated working inputs.</p>
-<p>Inline <code>--hash=</code> options remain in the dependency string rather than becoming a separate hash constraint. Distribution names are not normalized: <code>Foo_Bar==1.0</code> and <code>foo-bar==1.0</code> count as 2 distinct strings. Characterization checks confirm both behaviors; string preservation does not establish dependency-grammar validity or distinct distribution identity.</p>
-<p>Preserve a complete input copy, inspect the generated configuration and test installation in an isolated environment before enabling cleanup. The rationale is the observed difference between recursive cleanup and the fixed backup list, together with the current file-presence-only validation described in <a href="#ref-a">Ref A</a>.</p>
+<p>Each input line must fit the dependency grammar in <a href="#ref-c">Ref C</a>. Includes, editable installs, hash options and continuation lines stop migration before rewriting. Check conflicting version constraints separately.</p>
+<p>Quoted environment markers survive serialization. The report tests compare the parsed dependency with the original string and check that unsupported pip options leave the project file unwritten.</p>
+<p>Distribution names retain their input spelling. For example, <code>Foo_Bar==1.0</code> and <code>foo-bar==1.0</code> count as two distinct strings.</p>
+<p>Retain input copies, inspect the generated configuration and test installation in an isolated environment.</p>
 <p>Interpret the reported total as grouped string counts. For an inventory of distinct strings, use the union of the returned sets; for an inventory of installable distributions, perform package resolution separately. No timing result, worker-count recommendation or scalability threshold is inferred from this analysis.</p>
 </section>
 <section id="references" data-report-section="9"><h2>9. References and evidence locators</h2>
@@ -256,8 +257,8 @@ $outputs
 <table id="table-a"><caption>Table A. Computed example counts</caption><thead><tr><th>Example</th><th>Quantity</th><th>Count</th><th>Source</th></tr></thead><tbody>$rows</tbody></table>
 <table><thead><tr><th>Item</th><th>Status</th><th>Basis or next action</th></tr></thead><tbody>
 <tr><td>Requirement strings</td><td>Documented example and labelled extension.</td><td>Ref A; full input strings appear in the worked example.</td></tr>
-<tr><td>TOML string escaping</td><td>Parsing fails for quoted markers and backslash continuations.</td><td>Section 8; the parameterized unescaped-requirement probe expects TOMLDecodeError from compute_case for both forms.</td></tr>
-<tr><td>Hash options and distribution identity</td><td>Options remain literal; alternate spellings count separately.</td><td>Section 8; the hash-options and distribution-aliases probe checks retained --hash= text and 2 spellings, Foo_Bar==1.0 and foo-bar==1.0.</td></tr>
+<tr><td>TOML string escaping</td><td>Quoted markers round-trip.</td><td>Section 8 and the quoted marker test.</td></tr>
+<tr><td>Hash options and distribution identity</td><td>Hash options stop generation. Alternate spellings count separately.</td><td>Section 8 and the pip option and alias tests.</td></tr>
 <tr><td>Performance limit and installation acceptance</td><td>NOT_EVALUATED.</td><td>No benchmark or installation campaign is included.</td></tr>
 <tr><td>Physical model and operating envelope</td><td>Not applicable.</td><td>This is file-processing software.</td></tr>
 <tr><td>Assumed engineering data</td><td>None.</td><td>No missing coefficient or limit has been substituted.</td></tr>
