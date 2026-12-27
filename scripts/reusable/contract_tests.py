@@ -384,7 +384,8 @@ def test_contract(case):
     if hasattr(error, "field"):
         assert error.field == field
     else:
-        assert re.search(r"(?<![\w.])" + re.escape(field) + r"(?![\w.])", str(error)), str(error)
+        # _checks.py puts the rejected argument first; a later mention may be another field.
+        assert re.match(re.escape(field) + r"(?![\w.])", str(error)), str(error)
 
 
 def numeric(data):
