@@ -16,10 +16,12 @@ import yaml
 from loguru import logger
 
 # Reader imports
-from assetutilities.common.data import AttributeDict
+from assetutilities.common.data import AttributeDict, SaveData
 from assetutilities.common.set_logging import set_logging
 from assetutilities.common.update_deep import update_deep_dictionary
 from assetutilities.common.yml_utilities import resolve_placeholders
+
+save_data = SaveData()
 
 
 def applicationTimer(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -420,24 +422,13 @@ class ConfigureApplicationInputs:
         return parse_hybrid_arguments(inputfile, argv)
 
     def save_cfg(self, cfg_base: dict[str, Any]) -> dict[str, Any]:
+        output_dir = cfg_base["Analysis"]["analysis_root_folder"]
+
+        filename = cfg_base["Analysis"]["file_name"]
+        filename_path = os.path.join(output_dir, "results", filename)
         cfg_base = self.standardize_yml_data(cfg_base)
-        analysis = cfg_base["Analysis"]
-        output_dir = Path(analysis["analysis_root_folder"]) / "results"
-        config = (cfg_base.get("default") or {}).get("config") or {}
-        overwrite = (config.get("overwrite") or {}).get("output") is True
-        stem = filename = analysis["file_name"]
-        suffix = 0
-        # Claim the filename atomically, including for simultaneous runs.
-        while True:
-            try:
-                stream = (output_dir / f"{filename}.yml").open("w" if overwrite else "x")
-                break
-            except FileExistsError:
-                suffix += 1
-                filename = f"{stem}_{suffix}"
-        with stream:
-            analysis["file_name"] = filename
-            yaml.dump(cfg_base, stream, default_flow_style=False, sort_keys=False)
+
+        save_data.saveDataYaml(cfg_base, filename_path, default_flow_style=False)
         return cfg_base
 
     def standardize_yml_data(self, data: Any) -> Any:

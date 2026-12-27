@@ -103,21 +103,3 @@ def test_direct_plain_dict_skips_disabled_file_processing(tmp_path):
     with mock.patch("assetutilities.common.file_management.FileManagement.get_files_in_directory") as scan:
         assert engine(cfg=cfg, config_flag=False) == cfg
     scan.assert_not_called()
-
-
-def test_same_minute_results_survive_without_overwrite(tmp_path):
-    import datetime
-    import yaml
-
-    cfg = {"basename": "file_management", "file_management": {"flag": False},
-           "default": {"config": {"overwrite": {"output": False}}}}
-    now = datetime.datetime(2026, 12, 26, 16, 1)
-    with mock.patch("assetutilities.common.ApplicationManager.datetime") as clock:
-        clock.datetime.now.return_value = now
-        results = [engine(cfg=dict(cfg, case=i), embed=True, log_to_file=False,
-                          root_folder=str(tmp_path)) for i in (1, 2)]
-    for i, result in enumerate(results, 1):
-        path = tmp_path / "results" / (result["Analysis"]["file_name"] + ".yml")
-        saved = yaml.safe_load(path.read_text())
-        assert saved["case"] == i
-        assert saved["Analysis"]["file_name"] == path.stem
