@@ -7,6 +7,8 @@ module-based structure following best practices.
 """
 
 import shutil
+import tokenize
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from typing import List, Dict, Optional
 import logging
@@ -107,6 +109,11 @@ class ProjectOrganizer:
     }
     
     def __init__(self, project_path: Path, dry_run: bool = False, force: bool = False):
+        if isinstance(project_path, str) and not project_path.strip():
+            raise ValueError("project_path must not be blank")
+        for name, value in (("dry_run", dry_run), ("force", force)):
+            if not isinstance(value, bool):
+                raise ValueError(f"{name} must be a boolean")
         self.project_path = Path(project_path).resolve()
         self.dry_run = dry_run
         self.force = force
@@ -130,20 +137,21 @@ class ProjectOrganizer:
                     data = tomli.load(f)
                     if "project" in data and "name" in data["project"]:
                         return data["project"]["name"].replace("-", "_")
-            except:
+            except Exception:
                 # Try parsing without tomli
                 try:
                     content = pyproject_path.read_text()
                     match = re.search(r'name\s*=\s*"([^"]+)"', content)
                     if match:
                         return match.group(1).replace("-", "_")
-                except:
+                except (OSError, UnicodeError):
                     pass
         
         # Try setup.py
         setup_path = self.project_path / "setup.py"
         if setup_path.exists():
-            content = setup_path.read_text()
+            with tokenize.open(setup_path) as source:
+                content = source.read()
             match = re.search(r'name\s*=\s*["\']([^"\']+)["\']', content)
             if match:
                 return match.group(1).replace("-", "_")
@@ -209,18 +217,21 @@ class ProjectOrganizer:
                 
                 dir_path = base_path / name
                 
+                if dir_path.exists() or dir_path.is_symlink():
+                    if not dir_path.is_dir():
+                        raise NotADirectoryError(f"Expected a directory: {dir_path}")
+                else:
+                    if not self.dry_run:
+                        dir_path.mkdir(parents=True, exist_ok=True)
+                    structures_created.append(str(dir_path.relative_to(self.project_path)))
+
+                    # Create __init__.py for Python packages
+                    if isinstance(info, dict) and name not in ["docs", "scripts", ".agent-os", "tests"]:
+                        init_file = dir_path / "__init__.py"
+                        if not init_file.exists() and not self.dry_run:
+                            init_file.write_text(f'"""{info.get("description", name)} module."""\n')
+
                 if isinstance(info, dict):
-                    if not dir_path.exists():
-                        if not self.dry_run:
-                            dir_path.mkdir(parents=True, exist_ok=True)
-                        structures_created.append(str(dir_path.relative_to(self.project_path)))
-                        
-                        # Create __init__.py for Python packages
-                        if name not in ["docs", "scripts", ".agent-os", "tests"]:
-                            init_file = dir_path / "__init__.py"
-                            if not init_file.exists() and not self.dry_run:
-                                init_file.write_text(f'"""{info.get("description", name)} module."""\n')
-                    
                     # Recursively create subdirectories
                     if "subdirs" in info:
                         create_structure(dir_path, info["subdirs"], depth + 1)
@@ -269,7 +280,7 @@ class ProjectOrganizer:
                 if file_stem in ['example', 'demo', 'sample']:
                     return 'docs'
                 
-            except:
+            except (OSError, UnicodeError):
                 pass
         
         # Default categorization by extension
@@ -334,6 +345,18 @@ class ProjectOrganizer:
             
             self.move_file_to_module(file_path, category)
     
+    def _write_document(self, path: Path, content: str) -> bool:
+        """Stage UTF-8 output on the same filesystem before replacing a document."""
+        if not self.force and (path.exists() or path.is_symlink()):
+            self.report["warnings"].append(f"Target exists, skipping: {path}")
+            return False
+        if not self.dry_run:
+            with TemporaryDirectory(dir=path.parent) as directory:
+                staged = Path(directory) / path.name
+                staged.write_text(content, encoding="utf-8")
+                staged.replace(path)
+        return True
+
     def create_module_index(self):
         """Create an index file documenting the module structure."""
         index_path = self.project_path / "MODULE_STRUCTURE.md"
@@ -417,8 +440,8 @@ class ProjectOrganizer:
             ""
         ]
         
-        if not self.dry_run:
-            index_path.write_text('\n'.join(content))
+        if not self._write_document(index_path, '\n'.join(content)):
+            return
         
         self.report["directories_created"].append("MODULE_STRUCTURE.md")
         logger.info("  📚 Created MODULE_STRUCTURE.md")
@@ -518,8 +541,8 @@ If user asks to create a file in root, respond:
 *This is a MANDATORY requirement with HIGHEST PRIORITY*
 '''.replace("{package}", self.package_name)
         
-        if not self.dry_run:
-            rules_path.write_text(content)
+        if not self._write_document(rules_path, content):
+            return
         
         logger.info("  📝 Created structure enforcement rules")
     
@@ -562,7 +585,10 @@ If user asks to create a file in root, respond:
                 report_lines.append(f"  • {error}")
             report_lines.append("")
         
-        report_lines.append("✅ Structure organization complete!")
+        if self.report["errors"]:
+            report_lines.append("❌ Structure organization failed")
+        else:
+            report_lines.append("✅ Structure organization complete!")
         
         return '\n'.join(report_lines)
     
@@ -593,7 +619,7 @@ If user asks to create a file in root, respond:
             report = self.generate_report()
             logger.info(report)
             
-            self.report["success"] = True
+            self.report["success"] = not self.report["errors"]
             
         except Exception as e:
             logger.error(f"  ❌ Error: {e}")
