@@ -123,3 +123,52 @@ def test_relative_path_needs_no_basename():
     before = result_hash({"kind": "files", "outputs": [output]})
     output["basename"] = "a.csv"
     assert result_hash({"kind": "files", "outputs": [output]}) == before
+
+
+def test_masked_entry_is_refused_not_hashed_as_fill():
+    # tobytes writes the fill value in place of a masked entry, so the missing
+    # 1.4 would otherwise hash like a measured 0.0 and pass reproducibility.
+    missing = np.ma.array([0.8, 1.4], mask=[0, 1], fill_value=0.0)
+    measured = np.ma.array([0.8, 0.0], mask=[0, 0], fill_value=0.0)
+    with pytest.raises(ValueError, match="masked"):
+        result_hash({"kind": "in_memory", "value": missing})
+    with pytest.raises(ValueError, match="masked"):
+        result_hash({"kind": "in_memory", "value": np.ma.masked})
+    # A masked array with no masked entry hashes exactly like its data.
+    plain = result_hash({"kind": "in_memory", "value": np.array([0.8, 0.0])})
+    assert result_hash({"kind": "in_memory", "value": measured}) == plain
+
+
+@pytest.mark.parametrize(
+    "value",
+    [np.int32(7), np.arange(3, dtype=np.int32), np.array([np.nan]), np.array([20], "m8[ns]")],
+)
+def test_numpy_values_hash_by_bytes_and_dtype(value):
+    first = result_hash({"kind": "in_memory", "value": value})
+    assert first == result_hash({"kind": "in_memory", "value": value.copy()})
+
+
+def test_duration_unit_is_part_of_the_hash():
+    ns = result_hash({"kind": "in_memory", "value": np.array([20], "m8[ns]")})
+    ps = result_hash({"kind": "in_memory", "value": np.array([20_000], "m8[ps]")})
+    assert ns != ps
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"relative_path": "run/a.csv", "sha256": None},
+        {"relative_path": "run/a.csv", "sha256": ""},
+        {"relative_path": "run/a.csv", "sha256": "   "},
+        {"relative_path": "run/a.csv", "sha256": False},
+        {"relative_path": "run/a.csv", "sha256": float("nan")},
+        {"relative_path": "run/a.csv"},
+        {"relative_path": "", "sha256": "a" * 64},
+        {"relative_path": None, "sha256": "a" * 64},
+        {"sha256": "a" * 64},
+        "run/a.csv",
+    ],
+)
+def test_missing_file_evidence_is_refused(record):
+    with pytest.raises(ValueError):
+        result_hash({"kind": "files", "outputs": [record]})

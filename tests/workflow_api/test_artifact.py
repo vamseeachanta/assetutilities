@@ -341,13 +341,30 @@ def test_invalid_license_is_excluded(license_id):
     assert projection["class"] == artifact.CLASS_EXCLUDED
 
 
-@pytest.mark.parametrize("path", ["C:/local/LICENSE", ["/local/LICENSE"], {"refs": ["../LICENSE"]}])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "C:/local/LICENSE",
+        ["/local/LICENSE"],
+        {"refs": ["../LICENSE"]},
+        # A path may hide in a mapping key, and URI schemes are case-insensitive.
+        {"C:/local/LICENSE": "MIT"},
+        {"nested": {"/home/example/LICENSE": "MIT"}},
+        "FILE:///C:/local/LICENSE",
+        " File:/local/LICENSE",
+    ],
+)
 def test_evidence_paths_are_checked_recursively(path):
     evidence = dict(_public_license(), evidence_path=path)
     record = artifact.structured_artifact({}, license_evidence_ref=evidence)
     projection = artifact.project_reference_residency(record, "curated_native_output")
     assert projection["class"] == artifact.CLASS_EXCLUDED
     assert projection["reason"] == "path_leak"
+
+
+def test_mixed_case_file_scheme_locator_is_unsafe():
+    with pytest.raises(artifact.StorageLocatorError, match="unsafe"):
+        artifact.validate_storage_locator("FILE:objects/ab/x", "ab" + "0" * 62)
 
 
 @pytest.mark.parametrize("change", [{"size_bytes": 0}, {"storage_locator": None}])

@@ -153,8 +153,13 @@ def _resolve_name(ureg: pint.UnitRegistry, field: str, token: str) -> str:
     return name
 
 
-def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> pint.Unit:
-    """Parse a unit expression made only of names, * / ( ) and small exponents."""
+def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> tuple[pint.Unit, bool]:
+    """Parse a unit expression made only of names, * / ( ) and small exponents.
+
+    Returns the unit and whether it was written as a compound of more than one
+    unit name. A compound that cancels to a temperature, such as ``(K/m)*m``,
+    is a temperature interval, never an absolute temperature.
+    """
     if not isinstance(text, str) or not text.strip():
         raise ToolInputError(field, "must be a unit string")
     if len(text) > MAX_UNIT_LENGTH:
@@ -187,7 +192,7 @@ def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> pint.Unit:
         unit = ureg.parse_units(" ".join(parts))
         # Force lazy resolution here so invalid compounds retain their field.
         _ = unit.dimensionality
-        return unit
+        return unit, len(names) > 1
     except Exception as error:  # pint raises tokenizer, syntax and type errors here
         raise ToolInputError(field, f"cannot be read as a unit: {error}") from error
 
@@ -256,8 +261,8 @@ def mcp_tool(payload: dict) -> dict:
         raise ToolInputError("value", f"must be a finite number, got {value!r}")
 
     ureg = get_registry()
-    source = _parse_unit(ureg, "from_unit", payload["from_unit"])
-    target = _parse_unit(ureg, "to_unit", payload["to_unit"])
+    source, source_compound = _parse_unit(ureg, "from_unit", payload["from_unit"])
+    target, target_compound = _parse_unit(ureg, "to_unit", payload["to_unit"])
     if source.dimensionality != target.dimensionality:
         raise ToolInputError(
             "to_unit",
@@ -267,8 +272,14 @@ def mcp_tool(payload: dict) -> dict:
     if _angle_power(ureg, source) != _angle_power(ureg, target):
         raise ToolInputError("to_unit", f"'{source}' and '{target}' have different angle powers")
     quantity = ureg.Quantity(value, source)
-    absolute_temperature = source.dimensionality == {"[temperature]": 1} and not any(
-        name.startswith("delta_") for unit in (source, target) for name in unit._units
+    # A compound such as (K/m)*m cancels to plain kelvin in Pint, but it is an
+    # interval: it must never be read as an absolute temperature (au017).
+    absolute_temperature = (
+        source.dimensionality == {"[temperature]": 1}
+        and not (source_compound or target_compound)
+        and not any(
+            name.startswith("delta_") for unit in (source, target) for name in unit._units
+        )
     )
     multiplicative = quantity._is_multiplicative and ureg.Quantity(1.0, target)._is_multiplicative
     if not (multiplicative or absolute_temperature):

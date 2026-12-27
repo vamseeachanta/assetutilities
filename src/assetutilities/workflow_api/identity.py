@@ -125,15 +125,33 @@ class OutputMismatchError(IdentityError):
 # (letters / % / common symbols) with nothing else. Dates ("2026-07-11") and
 # plain identifiers do not match, so they are not falsely rejected.
 _NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
-_UNIT_FACTOR = r"[A-Za-z%µμ°Ω]+(?:(?:\^|\*\*)[+-]?\d+|[23²³])?"
+_SUPERSCRIPT_POWER = r"[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+"
+_UNIT_FACTOR = (
+    rf"[A-Za-z%µμ°Ω]+(?:(?:\^|\*\*)[+-]?\d+|{_SUPERSCRIPT_POWER}|[23])?"
+)
+_PRODUCT = r"\s*[/·⋅*]\s*"
 _UNITS_BEARING_RE = re.compile(
     rf"^\s*(?!{_NUMBER}\s*$){_NUMBER}(?:\s+1\s*/\s*|\s*(?:/\s*)?)"
-    rf"{_UNIT_FACTOR}(?:\s*[/·*]\s*{_UNIT_FACTOR})*\s*$"
+    rf"{_UNIT_FACTOR}(?:{_PRODUCT}{_UNIT_FACTOR})*\s*$"
 )
+# NIST SP 330 section 5.2 also writes a product with a space and a quotient
+# with a negative power: "9.81 m s^-2", "7850 kg m⁻³". A space-separated
+# string counts as a quantity only when a factor carries a power, so free
+# text such as "3 days ago" stays a plain string.
+_SPACED_QUANTITY_RE = re.compile(
+    rf"^\s*{_NUMBER}\s*{_UNIT_FACTOR}(?:(?:{_PRODUCT}|\s+){_UNIT_FACTOR})*\s*$"
+)
+_POWER_MARK_RE = re.compile(r"\^|\*\*|[⁰¹²³⁴⁵⁶⁷⁸⁹]")
+
+
+def _is_units_bearing(text: str) -> bool:
+    if _UNITS_BEARING_RE.match(text):
+        return True
+    return bool(_SPACED_QUANTITY_RE.match(text) and _POWER_MARK_RE.search(text))
 
 
 def _reject_if_units_bearing(text: str) -> None:
-    if _UNITS_BEARING_RE.match(text):
+    if _is_units_bearing(text):
         raise IdentityError(
             f"bare units-bearing numeric {text!r} rejected; represent a physical "
             "quantity as an explicit {'value': ..., 'unit': ...} pair"

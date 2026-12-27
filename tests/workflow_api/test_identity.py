@@ -437,10 +437,29 @@ def test_invalid_verification_evidence_cannot_mint_id(change):
         _derive(**change)
 
 
-@pytest.mark.parametrize("quantity", ["7850 kg/m3", "9.81 m/s^2", "9.81 m/s**2", "50 1/s"])
+@pytest.mark.parametrize(
+    "quantity",
+    [
+        "7850 kg/m3",
+        "9.81 m/s^2",
+        "9.81 m/s**2",
+        "50 1/s",
+        # NIST SP 330 section 5.2: a space for a product, a negative power for a quotient.
+        "9.81 m s^-2",
+        "9.81 m s**-2",
+        "9.81 m s⁻²",
+        "7850 kg m⁻³",
+        "9.81 m⋅s⁻²",
+    ],
+)
 def test_bare_compound_quantity_is_rejected(quantity):
     with pytest.raises(identity.IdentityError, match="units-bearing"):
         _derive(execution_parameters={"limit": quantity})
+
+
+@pytest.mark.parametrize("text", ["3 days ago", "2 of 3", "2026-07-11", "v2 run"])
+def test_free_text_with_numbers_stays_a_string(text):
+    assert identity.canonicalize(text) == f'"{text}"'
 
 
 def test_explicit_reciprocal_unit_is_valid():

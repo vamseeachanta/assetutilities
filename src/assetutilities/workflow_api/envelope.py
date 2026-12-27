@@ -107,16 +107,47 @@ def input_hash(cfg: dict) -> str:
 
 
 def _array_result(value):
-    """Encode the complete array in logical order, independent of print options."""
+    """Encode a complete NumPy array or scalar in logical order.
+
+    Accepted: any array or NumPy scalar whose dtype holds no Python objects.
+    Bytes, shape and dtype (with its unit, for datetime64 and timedelta64) are
+    all hashed, so nothing is lost. Refused: object arrays, any other
+    non-JSON type and masked arrays with masked entries, because ``tobytes``
+    writes the fill value in place of a masked entry, which would make a
+    missing measurement hash like a real one.
+    """
     # Use the array interface so plain JSON workflows need no NumPy import.
     dtype = getattr(value, "dtype", None)
     if hasattr(value, "__array_interface__") and dtype is not None and not dtype.hasobject:
+        if hasattr(value, "mask"):
+            import numpy as np
+
+            if np.ma.is_masked(value):
+                raise ValueError("result array has masked entries; fill or drop them first")
+            value = np.ma.getdata(value)
         return {
             "__ndarray__": hashlib.sha256(value.tobytes(order="C")).hexdigest(),
             "shape": value.shape,
             "dtype": dtype.descr,
         }
     raise TypeError(f"unsupported result type: {type(value).__name__}")
+
+
+def _nonblank_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _file_entry(record) -> tuple[str, str]:
+    """Return ``(path, sha256)`` for one output record, refusing missing evidence."""
+    if not isinstance(record, dict):
+        raise ValueError(f"file output must be a mapping, got {type(record).__name__}")
+    path = record["relative_path"] if "relative_path" in record else record.get("basename")
+    if not _nonblank_text(path):
+        raise ValueError(f"file output needs a nonblank relative_path or basename, got {path!r}")
+    digest = record.get("sha256")
+    if not _nonblank_text(digest):
+        raise ValueError(f"file output {path!r} needs a nonblank sha256 digest, got {digest!r}")
+    return path, digest
 
 
 def result_hash(payload: dict) -> str:
@@ -126,16 +157,16 @@ def result_hash(payload: dict) -> str:
     ``sorted((relative_path, sha256))`` over the per-file content digests already
     computed by ``extract_result``. Legacy records without ``relative_path``
     use ``basename``. The temporary root is excluded, while a directory-only
-    move or a changed output byte changes the hash. For any other ``kind`` the
-    payload itself is hashed.
+    move or a changed output byte changes the hash. A file record whose path
+    or ``sha256`` is missing, not text or blank raises ``ValueError``: missing
+    content evidence must never hash to a value a rerun can match. For any
+    other ``kind`` the payload itself is hashed; see :func:`_array_result`
+    for the NumPy values accepted.
     """
     if payload.get("kind") == "files":
         canon = {
             "kind": "files",
-            "files": sorted(
-                (f["relative_path"] if "relative_path" in f else f["basename"], f["sha256"])
-                for f in payload.get("outputs", [])
-            ),
+            "files": sorted(_file_entry(f) for f in payload.get("outputs", [])),
         }
     else:
         canon = payload

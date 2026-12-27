@@ -193,6 +193,23 @@ def test_temperature_difference_survives_cancellation():
     assert convert(10, "(degC)", "K")["result"]["value"] == pytest.approx(283.15)
 
 
+def test_kelvin_interval_survives_cancellation():
+    # (K/m)*m is a 10 K interval: 10 K is 18 Rankine or Fahrenheit degrees
+    # (10 x 9/5), never the absolute -263.15 degC or -441.67 degF.
+    assert convert(10, "(K/m)*m", "K")["result"]["value"] == pytest.approx(10)
+    assert convert(10, "(K/m)*m", "degR")["result"]["value"] == pytest.approx(18)
+    assert convert(10, "(K/m)*m", "delta_degF")["result"]["value"] == pytest.approx(18)
+    assert convert(-10, "K*m/m", "delta_degC")["result"]["value"] == pytest.approx(-10)
+    for target in ("degC", "degF"):
+        assert refused_field({"value": 10, "from_unit": "(K/m)*m", "to_unit": target}) == (
+            "from_unit"
+        )
+    # An absolute Celsius value cannot become an interval either.
+    assert refused_field({"value": 10, "from_unit": "degC", "to_unit": "(K/m)*m"}) == "from_unit"
+    # A plain kelvin stays absolute: 10 K is -263.15 degC.
+    assert convert(10, "K", "degC")["result"]["value"] == pytest.approx(-263.15)
+
+
 def test_plane_and_solid_angles_have_different_powers():
     # NIST SP 330, section 5. Convert each angular factor independently.
     assert refused_field({"value": 1, "from_unit": "degree", "to_unit": "sr"}) == "to_unit"

@@ -167,8 +167,11 @@ def storage_locator_for(content_digest: Any) -> str:
 
 
 def _is_unsafe_locator(locator: str) -> bool:
-    if locator.startswith(("/", "~", "file:")) or PureWindowsPath(locator).drive:
-        return True  # absolute path or home reference
+    # URI schemes are case-insensitive (RFC 3986 section 3.1): FILE: is file:.
+    if locator.startswith(("/", "~")) or locator[:5].casefold() == "file:":
+        return True  # absolute path, home reference or file URI
+    if PureWindowsPath(locator).drive:
+        return True  # drive path such as C:/local
     if "\\" in locator:
         return True  # UNC (\\server\share) or a windows/backslash path
     if ".." in locator.split("/"):
@@ -343,7 +346,8 @@ def _role_kind(role: Any) -> Any:
 
 def _evidence_leaks_path(value: Any) -> bool:
     if isinstance(value, dict):
-        return any(_evidence_leaks_path(v) for v in value.values())
+        # A key such as {"C:/local/LICENSE": "MIT"} leaks a path as much as a value.
+        return any(_evidence_leaks_path(k) or _evidence_leaks_path(v) for k, v in value.items())
     if isinstance(value, (list, tuple)):
         return any(_evidence_leaks_path(v) for v in value)
     return isinstance(value, str) and _is_unsafe_locator(value.strip())
