@@ -329,3 +329,11 @@ class TestBrittonFatigueLifeMultiplier:
     def test_raises_on_negative_stiffness(self):
         with pytest.raises(ValueError):
             britton_fatigue_life_multiplier(100.0, -10.0, 3.74)
+
+
+def test_miner_sum_at_failure_is_exact_in_every_order():
+    from itertools import permutations
+
+    # Palmgren-Miner with a common life of 100000 cycles, 69000 + 1000 + 30000.
+    for cycles in permutations((69000, 1000, 30000)):
+        assert accumulate_fatigue_damage([(n, 100000) for n in cycles]) == 1.0

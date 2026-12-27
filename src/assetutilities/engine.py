@@ -66,12 +66,24 @@ def engine(
             raise ValueError(f"no configuration found in {inputfile}")
         cfg = AttributeDict(cfg)
 
-    if "basename" in cfg:
+    overrides = overrides or {}
+    if "basename" in overrides:
+        basename = overrides["basename"]
+    elif "basename" in cfg:
         basename = cfg["basename"]
-    elif "meta" in cfg:
+    elif "basename" in (overrides.get("meta") or {}):
+        basename = overrides["meta"]["basename"]
+    elif "basename" in (cfg.get("meta") or {}):
         basename = cfg["meta"]["basename"]
     else:
         raise ValueError("basename not found in cfg")
+
+    runner_class = runner_registry.get(basename) if isinstance(basename, str) else None
+    if runner_class is None:
+        known = ", ".join(runner_registry.names())
+        raise ValueError(
+            f"Analysis for basename: {basename} not found. ... FAIL (known: {known})"
+        )
 
     if embed:
         # ---- EMBEDDABLE RUN PATH (the crux #3282 uses) ----
@@ -93,7 +105,7 @@ def engine(
             cfg,
             library_name,
             basename,
-            overrides or {},
+            overrides,
             inputfile if loaded_from_file else None,
             root_folder=root_folder,
         )
@@ -106,12 +118,6 @@ def engine(
 
     logger.info(f"{basename}, application ... START")
 
-    runner_class = runner_registry.get(basename)
-    if runner_class is None:
-        known = ", ".join(runner_registry.names())
-        raise Exception(
-            f"Analysis for basename: {basename} not found. ... FAIL (known: {known})"
-        )
     cfg_base = runner_class().run(cfg_base)
     if not isinstance(cfg_base, Mapping):
         raise TypeError(

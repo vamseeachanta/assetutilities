@@ -211,3 +211,11 @@ def test_kim_at_the_buckling_limit_returns_zero():
     pressure = weight / math.pi**2 / area
     assert _kim(internal_pressure_psi=pressure, pipe_cross_section_in2=area,
                 riser_weight_lbf=weight) == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("value, low, high", [(1.2, 0, NAN), (-3, NAN, 1)])
+def test_range_requires_finite_bounds(value, low, high):
+    from assetutilities.calculations._checks import require_in_range
+
+    with pytest.raises(ValueError, match="^utilization"):
+        require_in_range("utilization", value, low, high)

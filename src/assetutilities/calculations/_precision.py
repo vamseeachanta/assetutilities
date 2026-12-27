@@ -31,8 +31,10 @@ def damage_sum(fractions: list[float]) -> float:
     downgrade a failure at unity based on already divided fractions.
     """
     total = math.fsum(fractions)
-    if total == 1.0 and sum(map(decimal_fraction, fractions)) > 1:
-        return math.nextafter(1.0, math.inf)
+    if total in (math.nextafter(1.0, 0.0), 1.0):
+        exact = sum(map(decimal_fraction, fractions))
+        if exact >= 1:
+            return at_limit(exact)
     return total
 
 

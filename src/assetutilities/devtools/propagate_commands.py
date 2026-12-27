@@ -45,6 +45,8 @@ class CommandPropagator:
                         if py_file.name != "__init__.py":
                             command_name = self._extract_command_name(py_file)
                             if command_name:
+                                if command_name in commands:
+                                    raise ValueError(f"Duplicate command {command_name}")
                                 commands[command_name] = {
                                     "file": py_file,
                                     "location": location,
@@ -55,6 +57,8 @@ class CommandPropagator:
                     # Single Python file
                     command_name = self._extract_command_name(cmd_path)
                     if command_name:
+                        if command_name in commands:
+                            raise ValueError(f"Duplicate command {command_name}")
                         commands[command_name] = {
                             "file": cmd_path,
                             "location": str(cmd_path.parent.relative_to(self.source_repo)),
@@ -80,13 +84,13 @@ class CommandPropagator:
             import re
             
             # Pattern 1: /command-name in docstring
-            pattern1 = r'"""\s*/([a-z-]+)'
+            pattern1 = r'"""\s*/([a-z0-9-]+)'
             match = re.search(pattern1, content)
             if match:
                 return f"/{match.group(1)}"
             
             # Pattern 2: Command name in first line comment
-            pattern2 = r'^#\s*/([a-z-]+)'
+            pattern2 = r'^#\s*/([a-z0-9-]+)'
             match = re.search(pattern2, content, re.MULTILINE)
             if match:
                 return f"/{match.group(1)}"
@@ -254,16 +258,14 @@ if __name__ == "__main__":
         
         # Load existing registry if exists
         existing_registry = {}
-        if registry_file.exists() and not self.force:
-            try:
-                with open(registry_file, 'r') as f:
-                    existing_registry = json.load(f)
-            except:
-                pass
+        if registry_file.exists():
+            with open(registry_file, 'r') as f:
+                existing_registry = json.load(f)
         
         # Build new registry
         registry = {
             "version": "1.0.0",
+            **existing_registry,
             "last_updated": datetime.now().isoformat(),
             "source": str(self.source_repo),
             "commands": existing_registry.get("commands", {})
@@ -274,6 +276,7 @@ if __name__ == "__main__":
             if cmd_name in self.commands_found:
                 cmd_info = self.commands_found[cmd_name]
                 registry["commands"][cmd_name] = {
+                    **registry["commands"].get(cmd_name, {}),
                     "description": cmd_info["description"],
                     "source": f".agent-os/commands/{cmd_name.lstrip('/').replace('-', '_')}.py",
                     "type": cmd_info["type"],
