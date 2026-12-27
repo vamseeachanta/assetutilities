@@ -178,3 +178,27 @@ def test_api_failure_stops_before_trash_without_disclosing_data(gmail, capsys):
     assert "403" in err
     assert "sensitive detail" not in out + err
     assert "synthetic-token" not in out + err
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"days": 1, "apply": "false"},
+        {"days": True, "apply": True},
+        {"days": 1, "spam_days": float("nan"), "apply": True},
+        {"days": 1.5, "apply": True},
+        {"days": 1, "spam_days": True, "apply": True},
+    ],
+)
+def test_invalid_cleanup_options_make_no_requests(gmail, options):
+    gmail.getresponse.side_effect = [
+        response({"labels": []}),
+        page("old", "spam"),
+        message(2 * DAY),
+        response({"id": "old"}),
+        message(2 * DAY, "SPAM"),
+        response({"id": "spam"}),
+    ]
+    with pytest.raises(ValueError):
+        email_cleanup.cleanup(email_cleanup.Gmail(gmail, "test"), **options)
+    gmail.request.assert_not_called()
