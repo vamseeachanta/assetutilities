@@ -49,6 +49,11 @@ _PREFIX = "Decimal multiple; no separate source. "
 
 #: Custom unit -> (definition as coded in registry.py, published source).
 CUSTOM_UNITS: dict[str, tuple[str, str]] = {
+    "delta_kelvin": (
+        "kelvin",
+        "Kelvin interval scale, NIST SI Units – Temperature. "
+        "https://www.nist.gov/pml/owm/si-units-temperature",
+    ),
     "barrel_of_oil_equivalent": (
         "5.8e6 BTU",
         "26 U.S.C. 45K(d)(5): Btu content of 5.8 million. "

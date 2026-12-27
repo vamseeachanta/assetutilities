@@ -24,6 +24,9 @@ def _define_custom_units(ureg: pint.UnitRegistry) -> None:
     ``GAS_HEAT_CONTENT_BTU_PER_CF``, not volumes.
     """
 
+    # Pint uses kelvin for both points and differences. Keep the latter signed.
+    ureg.define("delta_kelvin = kelvin = delta_K")
+
     # BOE: 26 U.S.C. 45K(d)(5), a Btu content of 5.8 million.
     # https://www.law.cornell.edu/uscode/text/26/45K
     ureg.define("barrel_of_oil_equivalent = 5.8e6 * BTU = BOE")

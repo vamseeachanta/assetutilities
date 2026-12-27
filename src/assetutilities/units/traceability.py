@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -59,7 +61,7 @@ class CalculationAuditLog:
 
     def to_json(self) -> str:
         """Serialize the full audit log to a JSON string."""
-        return json.dumps(self.to_dict(), indent=2)
+        return json.dumps(self.to_dict(), indent=2, allow_nan=False)
 
     @property
     def input_names(self) -> list[str]:
@@ -89,21 +91,27 @@ class CalculationAuditLog:
 
     def to_csv(self) -> str:
         """Export inputs and outputs as a CSV string."""
-        lines = ["role,name,magnitude,unit"]
-        for name, tq in self._inputs.items():
-            lines.append(f"input,{name},{tq.magnitude},{tq.units}")
-        for name, tq in self._outputs.items():
-            lines.append(f"output,{name},{tq.magnitude},{tq.units}")
-        return "\n".join(lines)
+        stream = io.StringIO(newline="")
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["role", "name", "magnitude", "unit"])
+        for role, entries in (("input", self._inputs), ("output", self._outputs)):
+            for name, tq in entries.items():
+                magnitude = tq.to_dict()["magnitude"]
+                if isinstance(magnitude, list):
+                    magnitude = json.dumps(magnitude, allow_nan=False)
+                writer.writerow([role, name, magnitude, tq.units])
+        return stream.getvalue().removesuffix("\n")
 
     def summary(self) -> str:
         """Return a human-readable summary of the audit log."""
         lines = ["Calculation Audit Log"]
         lines.append(f"  Inputs ({len(self._inputs)}):")
         for name, tq in self._inputs.items():
+            tq.validate()
             lines.append(f"    {name}: {tq.magnitude} {tq.units}")
         lines.append(f"  Outputs ({len(self._outputs)}):")
         for name, tq in self._outputs.items():
+            tq.validate()
             lines.append(f"    {name}: {tq.magnitude} {tq.units}")
         lines.append(f"  Steps ({len(self._steps)}):")
         for step in self._steps:

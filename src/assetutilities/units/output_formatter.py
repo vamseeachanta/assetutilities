@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Optional
 
@@ -109,6 +108,8 @@ class UnitFormatter:
         """
         if target_unit is not None:
             tracked_quantity = tracked_quantity.to(target_unit)
+        else:
+            tracked_quantity.validate()
 
         tmpl = self._resolve_template(tracked_quantity, template, precision)
         magnitude = tracked_quantity.magnitude
@@ -147,6 +148,8 @@ class UnitFormatter:
         """
         if target_unit is not None:
             tracked_quantity = tracked_quantity.to(target_unit)
+        else:
+            tracked_quantity.validate()
 
         lines: list[str] = []
         magnitude = tracked_quantity.magnitude
@@ -191,7 +194,7 @@ class UnitFormatter:
             If *format* is not ``"json"`` or ``"text"``.
         """
         if format == "json":
-            return json.dumps(audit_log.to_dict(), indent=2)
+            return audit_log.to_json()
         elif format == "text":
             return audit_log.summary()
         else:

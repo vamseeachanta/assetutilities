@@ -17,15 +17,53 @@ from assetutilities.constants._numeric import check_magnitude
 from assetutilities.units.registry import get_registry
 
 
+def _is_delta(quantity: pint.Quantity) -> bool:
+    return any(unit.startswith("delta_") for unit in quantity.units._units)
+
+
+def _is_temperature(quantity: Any) -> bool:
+    return isinstance(quantity, pint.Quantity) and quantity.dimensionality == {"[temperature]": 1}
+
+
+def _absolute_temperature(quantity: Any) -> bool:
+    return _is_temperature(quantity) and not _is_delta(quantity)
+
+
 def _check_quantity(name: str, quantity: pint.Quantity) -> None:
     """Validate in the supplied unit so errors identify the actual input."""
     minimum = None
-    if quantity.dimensionality == {"[temperature]": 1} and not any(
-        unit.startswith("delta_") for unit in quantity.units._units
-    ):
+    if _absolute_temperature(quantity):
         zero = quantity._REGISTRY.Quantity(0, "kelvin")
         minimum = zero.to(quantity.units).magnitude
     check_magnitude(name, quantity.magnitude, minimum)
+
+
+def _prepare_magnitude(name: str, value: Any) -> Any:
+    """Check flags before sequence coercion and widen small floats before scaling."""
+    if isinstance(value, (list, tuple)):
+        for index, item in np.ndenumerate(np.asarray(value, dtype=object)):
+            if isinstance(item, (bool, np.bool_)):
+                suffix = "".join(f"[{i}]" for i in index)
+                raise ValueError(f"{name}{suffix} must be a real number, got {item!r}")
+        value = np.asarray(value)
+    if isinstance(value, (np.float16, np.float32)):
+        return float(value)
+    if isinstance(value, np.ndarray) and value.dtype.kind == "f" and value.itemsize < 8:
+        return value.astype(float)
+    return value
+
+
+def _arithmetic_operand(value: Any) -> Any:
+    """Widen fixed-width integers for calculations, keeping original audit data."""
+    if isinstance(value, pint.Quantity):
+        magnitude = _arithmetic_operand(value.magnitude)
+        if magnitude is not value.magnitude:
+            return value._REGISTRY.Quantity(magnitude, value.units)
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.ndarray) and value.dtype.kind in "iu":
+        return value.astype(float)
+    return value
 
 
 @dataclass
@@ -78,8 +116,8 @@ class TrackedQuantity:
         registry: Any = None,
     ) -> None:
         ureg = registry or get_registry()
-        self._quantity = ureg.Quantity(value, unit)
-        _check_quantity("value", self._quantity)
+        self._quantity = ureg.Quantity(_prepare_magnitude("value", value), unit)
+        self.validate()
         self._provenance: list[ProvenanceEntry] = [
             ProvenanceEntry(
                 timestamp=datetime.now(timezone.utc),
@@ -138,8 +176,7 @@ class TrackedQuantity:
             actual = str(self._quantity.dimensionality)
             if actual != expected:
                 raise ValueError(
-                    f"Dimension mismatch: quantity has {actual}, "
-                    f"expected {expected}"
+                    f"Dimension mismatch: quantity has {actual}, expected {expected}"
                 )
         else:
             # Treat as a unit string
@@ -152,11 +189,27 @@ class TrackedQuantity:
                     f"expected {expected_dim} (unit '{expected}')"
                 )
 
+    def validate(self) -> None:
+        """Recheck the current magnitude, including edits to exposed arrays."""
+        _check_quantity("value", self._quantity)
+
+    def _target_unit(self, unit: str) -> str:
+        """Use the interval scale when converting a temperature difference."""
+        if _is_delta(self._quantity):
+            registry = self._quantity._REGISTRY
+            target = str(registry.Unit(unit))
+            if target == "kelvin" and "delta_kelvin" not in registry:
+                return "delta_degC"
+            if target in ("kelvin", "degree_Celsius", "degree_Fahrenheit"):
+                return "delta_" + target
+        return unit
+
     def to(self, unit: str) -> TrackedQuantity:
         """Convert to a different unit and record the conversion."""
-        _check_quantity("value", self._quantity)
+        self.validate()
         from_unit = str(self._quantity.units)
-        converted = self._quantity.to(unit)
+        converted = self._quantity.to(self._target_unit(unit))
+        _check_quantity("value", converted)
 
         result = TrackedQuantity.__new__(TrackedQuantity)
         result._quantity = converted
@@ -173,6 +226,8 @@ class TrackedQuantity:
         return result
 
     def __float__(self) -> float:
+        if self._quantity.dimensionless:
+            return float(self._quantity)
         return float(self._quantity.magnitude)
 
     def __repr__(self) -> str:
@@ -192,6 +247,7 @@ class TrackedQuantity:
         right_prov: list[ProvenanceEntry],
     ) -> TrackedQuantity:
         """Build a TrackedQuantity from a raw pint Quantity after arithmetic."""
+        _check_quantity("result", quantity)
         result = TrackedQuantity.__new__(TrackedQuantity)
         result._quantity = quantity
         result._provenance = list(left_prov) + list(right_prov)
@@ -213,13 +269,16 @@ class TrackedQuantity:
 
     def _other_qty(self, other: Any, name: str = "other") -> Any:
         # The exposed array can be edited after construction.
-        _check_quantity("value", self._quantity)
+        self.validate()
         if isinstance(other, TrackedQuantity):
             other = other._quantity
         if isinstance(other, pint.Quantity):
             _check_quantity(name, other)
         elif self._is_operand(other):
+            other = _prepare_magnitude(name, other)
             check_magnitude(name, other)
+        else:
+            raise TypeError(f"Unsupported {name} operand: {type(other).__name__}")
         return other
 
     @staticmethod
@@ -247,14 +306,31 @@ class TrackedQuantity:
         )
 
     def _arithmetic_op(
-        self, other: Any, operation: str, op_func: Any
+        self, other: Any, operation: str, op_func: Any, reflected: bool = False
     ) -> TrackedQuantity:
         """Execute an arithmetic operation with engineering-friendly error handling."""
         try:
             name = "exponent" if operation == "power" else "other"
-            result_qty = op_func(self._quantity, self._other_qty(other, name))
+            left = _arithmetic_operand(self._quantity)
+            right = _arithmetic_operand(self._other_qty(other, name))
+            if reflected:
+                left, right = right, left
+            # Array division by zero produces inf or nan. Validate every result
+            # below, independently of the caller's NumPy warning settings.
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                result_qty = op_func(left, right)
+            if (
+                operation == "subtract"
+                and _absolute_temperature(left)
+                and _absolute_temperature(right)
+                and not _is_delta(result_qty)
+            ):
+                registry = result_qty._REGISTRY
+                result_qty = result_qty.to(
+                    "delta_kelvin" if "delta_kelvin" in registry else "delta_degC"
+                )
         except pint.errors.DimensionalityError as e:
-            raise self._mismatch(other, operation, e) from e
+            raise self._mismatch(other, operation, e, reflected) from e
         return self._from_pint(
             result_qty, operation, self._provenance, self._other_prov(other)
         )
@@ -263,37 +339,19 @@ class TrackedQuantity:
         """Execute ``other <op> self`` for a number, array or pint quantity."""
         if not self._is_operand(other):
             return NotImplemented
-        try:
-            result_qty = op_func(self._other_qty(other), self._quantity)
-        except pint.errors.DimensionalityError as e:
-            raise self._mismatch(other, operation, e, reflected=True) from e
-        return self._from_pint(result_qty, operation, self._provenance, [])
+        return self._arithmetic_op(other, operation, op_func, reflected=True)
 
     def __add__(self, other: Any) -> TrackedQuantity:
-        return self._arithmetic_op(
-            other, "add", lambda a, b: a + b
-        )
+        return self._arithmetic_op(other, "add", operator.add)
 
     def __sub__(self, other: Any) -> TrackedQuantity:
-        return self._arithmetic_op(
-            other, "subtract", lambda a, b: a - b
-        )
+        return self._arithmetic_op(other, "subtract", operator.sub)
 
     def __mul__(self, other: Any) -> TrackedQuantity:
-        return self._from_pint(
-            self._quantity * self._other_qty(other),
-            "multiply",
-            self._provenance,
-            self._other_prov(other),
-        )
+        return self._arithmetic_op(other, "multiply", operator.mul)
 
     def __truediv__(self, other: Any) -> TrackedQuantity:
-        return self._from_pint(
-            self._quantity / self._other_qty(other),
-            "divide",
-            self._provenance,
-            self._other_prov(other),
-        )
+        return self._arithmetic_op(other, "divide", operator.truediv)
 
     def __radd__(self, other: Any) -> TrackedQuantity:
         return self._reflected_op(other, "add", operator.add)
@@ -311,12 +369,16 @@ class TrackedQuantity:
         return self._arithmetic_op(exponent, "power", operator.pow)
 
     def __neg__(self) -> TrackedQuantity:
-        _check_quantity("value", self._quantity)
-        return self._from_pint(-self._quantity, "negate", self._provenance, [])
+        self.validate()
+        return self._from_pint(
+            -_arithmetic_operand(self._quantity), "negate", self._provenance, []
+        )
 
     def __abs__(self) -> TrackedQuantity:
-        _check_quantity("value", self._quantity)
-        return self._from_pint(abs(self._quantity), "absolute", self._provenance, [])
+        self.validate()
+        return self._from_pint(
+            abs(_arithmetic_operand(self._quantity)), "absolute", self._provenance, []
+        )
 
     # --- Comparison ---
 
@@ -324,12 +386,25 @@ class TrackedQuantity:
         """Compare the value with its unit. Different dimensions are not equal."""
         if not self._is_operand(other):
             return NotImplemented
-        return self._quantity == self._other_qty(other)
+        operand = self._other_qty(other)
+        if _is_temperature(self._quantity) and _is_temperature(operand):
+            if _is_delta(self._quantity) != _is_delta(operand):
+                return False
+            # Offset conversions can differ by a few floating-point steps at freezing.
+            equal = np.isclose(
+                self._quantity.to("K").magnitude,
+                operand.to("K").magnitude,
+                rtol=0,
+                atol=1e-12,
+            )
+            return bool(equal) if np.ndim(equal) == 0 else equal
+        return self._quantity == operand
 
     def __ne__(self, other: Any) -> Any:
-        if not self._is_operand(other):
+        equal = self.__eq__(other)
+        if equal is NotImplemented:
             return NotImplemented
-        return self._quantity != self._other_qty(other)
+        return ~equal if isinstance(equal, np.ndarray) else not equal
 
     # Unit conversion rounds, so equal values in different units cannot promise
     # equal hashes. ``hash()`` raises TypeError instead.
@@ -364,9 +439,12 @@ class TrackedQuantity:
     # --- Serialization ---
 
     def to_dict(self) -> dict[str, Any]:
+        self.validate()
         mag = self._quantity.magnitude
         if isinstance(mag, np.ndarray):
             mag_serialized = mag.tolist()
+        elif isinstance(mag, np.generic):
+            mag_serialized = mag.item()
         else:
             mag_serialized = mag
         return {
