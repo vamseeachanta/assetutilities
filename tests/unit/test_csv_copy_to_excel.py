@@ -15,7 +15,6 @@ from assetutilities.modules.excel_utilities import (
     ExcelUtilities,
     ExcelUtilitiesParallel,
 )
-from assetutilities.modules.excel_utilities import excel_utilities_parallel
 from assetutilities.modules.excel_utilities.excel_utilities_parallel import (
     ParallelProcessingConfig,
 )
@@ -109,7 +108,6 @@ def test_sequential_copy_replaces_old_values_and_leaves_other_sheets(tmp_path):
 
 
 def test_sequential_copy_skips_a_workbook_with_a_missing_csv(tmp_path):
-    # The workbook is removed at the missing file; the next file used to fail on it.
     new = _csv(tmp_path, "new", [1])
     _workbook(tmp_path / "t.xlsx", data=[["old"]])
     csvs = [
@@ -129,14 +127,14 @@ def test_sequential_copy_skips_a_workbook_with_a_missing_csv(tmp_path):
 @pytest.mark.parametrize("enabled", [True, False])
 def test_groups_that_share_a_workbook_all_arrive(tmp_path, monkeypatch, enabled):
     # Each thread saves the whole workbook, so without an order the last one wins.
-    real_load = excel_utilities_parallel.load_workbook
+    real_load = openpyxl.load_workbook
 
     def slow_load(*args, **kwargs):
         book = real_load(*args, **kwargs)
         time.sleep(0.05)
         return book
 
-    monkeypatch.setattr(excel_utilities_parallel, "load_workbook", slow_load)
+    monkeypatch.setattr(openpyxl, "load_workbook", slow_load)
     expected, groups = {}, []
     for index in range(6):
         expected[f"s{index}"] = _csv(tmp_path, f"c{index}", [index, index + 1])
@@ -189,8 +187,7 @@ def test_failed_groups_are_reported_and_do_not_stop_the_others(tmp_path):
     assert "Error processing group" in results[2]["message"]
     assert results[3]["message"] == "No target filename specified"
     assert "No input CSV specified" in results[4]["message"]
-    # A workbook that could not be updated is removed, not left with old values.
-    assert not (tmp_path / "stale.xlsx").exists()
+    assert _rows(tmp_path / "stale.xlsx", "data") == [["old"]]
     assert _rows(tmp_path / "ok.xlsx", "data") == good
 
 
@@ -206,3 +203,87 @@ def test_no_groups_returns_the_configuration_unchanged(tmp_path):
 def test_worker_count_is_limited_by_tasks_and_kind(monkeypatch, tasks, kind, expected):
     monkeypatch.setattr("multiprocessing.cpu_count", lambda: 4)
     assert ParallelProcessingConfig.get_optimal_workers(tasks, kind) == expected
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_sequential_failed_second_csv_preserves_report(tmp_path, missing):
+    report = tmp_path / "report.xlsx"
+    _workbook(report, data=[[55]])
+    before = report.read_bytes()
+    _workbook(tmp_path / "template.xlsx", data=[["template"]])
+    _csv(tmp_path, "first", [10])
+    group = {
+        "target": {"template": "template.xlsx", "filename": report.name},
+        "csvs": [_group("first", report.name, "data"), _group("bad", report.name, "other")],
+    }
+    cfg = _cfg(tmp_path, [group])
+    if missing:
+        ExcelUtilities().csv_copy_to_excel(cfg)
+    else:
+        (tmp_path / "bad.csv").touch()
+        with pytest.raises(pd.errors.EmptyDataError):
+            ExcelUtilities().csv_copy_to_excel(cfg)
+    assert report.read_bytes() == before
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("merged", [False, True])
+def test_replacement_clears_old_rows_and_columns(tmp_path, parallel, merged):
+    path = tmp_path / "report.xlsx"
+    book = openpyxl.Workbook()
+    book.active.title = "data"
+    book.active["A1001"] = 90
+    if merged:
+        book.active.merge_cells("A1001:B1001")
+    book.active["CA2"] = 50
+    book.save(path)
+    (tmp_path / "new.csv").write_text("kN\n10\n")
+    csv = _group("new", path.name, "data")
+    if parallel:
+        result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(_cfg(tmp_path, [csv]))
+        assert result["processing_results"][0]["success"]
+    else:
+        group = {"target": {"template": path.name, "filename": "out.xlsx"}, "csvs": [csv]}
+        ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+        path = tmp_path / "out.xlsx"
+    sheet = openpyxl.load_workbook(path)["data"]
+    assert sum(c.value or 0 for c in sheet["A"][1:]) == 10
+    assert sheet["CA2"].value is None
+
+
+def test_merged_heading_survives_import(tmp_path):
+    book = openpyxl.Workbook()
+    book.active.merge_cells("B1:C1")
+    book.active["B1"] = "Heading"
+    book.save(tmp_path / "template.xlsx")
+    (tmp_path / "new.csv").write_text("kN\n10\n")
+    group = {
+        "target": {"template": "template.xlsx", "filename": "out.xlsx"},
+        "csvs": [_group("new", "out.xlsx", "Sheet")],
+    }
+    ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+    sheet = openpyxl.load_workbook(tmp_path / "out.xlsx").active
+    assert [sheet["A1"].value, sheet["A2"].value] == ["kN", 10]
+    assert "B1:C1" in sheet.merged_cells and sheet["B1"].value == "Heading"
+
+
+def test_missing_csv_preserves_successful_group_and_notes(tmp_path):
+    path = tmp_path / "multi.xlsx"
+    _workbook(path, notes=[["keep"]])
+    new = _csv(tmp_path, "new", [10])
+    groups = [_group("new", path.name, "data"), _group("absent", path.name, "other")]
+    cfg = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(_cfg(tmp_path, groups))
+    assert [r["success"] for r in cfg["processing_results"]] == [True, False]
+    assert _rows(path, "data") == new
+    assert _rows(path, "notes") == [["keep"]]
+
+
+def test_failed_excel_write_preserves_original(tmp_path):
+    path = tmp_path / "report.xlsx"
+    _workbook(path, data=[["kN"], [123]])
+    before = path.read_bytes()
+    (tmp_path / "bad.csv").write_text("kN\nabc\x0bdef\n")
+    cfg = _cfg(tmp_path, [_group("bad", path.name, "data")])
+    result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(cfg)
+    assert not result["processing_results"][0]["success"]
+    assert path.read_bytes() == before

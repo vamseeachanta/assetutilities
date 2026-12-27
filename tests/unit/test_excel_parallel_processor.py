@@ -118,3 +118,19 @@ def test_dataframes_are_transformed_with_cpu_bound_workers(monkeypatch, config):
     assert sorted(frame["a"].iloc[0] for frame in result) == [2, 4]
     assert kinds == ["cpu_bound"]
     assert config == before
+
+
+def _as_floats(batch):
+    return [float(item) for item in batch]
+
+
+@pytest.mark.parametrize("processes", [True, False])
+def test_failed_batch_cannot_return_partial_readings(processes):
+    with pytest.raises(ValueError, match="bad"):
+        ParallelExecutor().batch_process(_as_floats, [10, 20, "bad", 40], 2, processes)
+
+
+@pytest.mark.parametrize("size", [-1, 0, True, 1.5])
+def test_invalid_batch_size_is_rejected(size):
+    with pytest.raises(ValueError, match="batch_size"):
+        ParallelExecutor().batch_process(_double_batch, [3, 4], size)

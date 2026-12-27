@@ -1,6 +1,8 @@
 # ABOUTME: Tests for exporting Excel ranges as pictures without Microsoft Excel.
 # ABOUTME: Reads the text and colours handed to the table, so the expected values are exact.
 
+import json
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -8,7 +10,10 @@ matplotlib.use("Agg")
 import matplotlib.axes
 import openpyxl
 import pytest
-from assetutilities.modules.excel_utilities import excel_utilities
+from assetutilities.modules.excel_utilities import (
+    ExcelUtilitiesParallel,
+    excel_utilities,
+)
 from assetutilities.modules.excel_utilities.excel_utilities import ExcelUtilities
 from openpyxl.styles import Font, PatternFill
 
@@ -64,11 +69,11 @@ def test_values_follow_the_cell_number_format(tmp_path, tables):
         (0.15, "0%", "15%"),
         (0.95, "0.00", "0.95"),
         (3.14159, "0.00", "3.14"),
-        (41.9, "0", "41"),
+        (41.9, "0", "42"),
         (2.5, "General", "2.50"),
         ("text", "General", "text"),
         (None, "General", ""),
-        (True, "General", "1.00"),
+        (True, "General", "TRUE"),
     ]
     for row, (value, number_format, _) in enumerate(cells, start=1):
         sheet.cell(row, 1, value).number_format = number_format
@@ -188,7 +193,7 @@ def test_missing_excel_falls_back_unless_excel_is_forced(monkeypatch, excel_only
 
 
 @pytest.mark.parametrize(
-    ("name", "pattern", "expected"),
+    ("name", "pattern", "result"),
     [
         ("case_l015_x", "l015", 0.15),
         ("case_l095_x", "l095", 0.95),
@@ -200,28 +205,78 @@ def test_missing_excel_falls_back_unless_excel_is_forced(monkeypatch, excel_only
         ("a_lwl", "lwl", "LLWL"),
         ("a_cl_b", "_cl_", "Colinear"),
         ("a_ncl_b", "_ncl_", "Non-colinear"),
-        ("other", "l015", ""),
     ],
 )
-def test_search_formulas_read_the_label_from_the_inputs_sheet(name, pattern, expected):
+def test_search_formulas_read_the_label_from_the_inputs_sheet(name, pattern, result):
     book, _ = _book("inputs")
     book["inputs"]["A3"] = name
-    formula = f'=IF(ISNUMBER(SEARCH("{pattern}",inputs!A3)),"x","")'
-    assert ExcelUtilities()._evaluate_simple_formula(formula, book) == expected
+    formula = f'=IF(ISNUMBER(SEARCH("{pattern}",inputs!A3)),{json.dumps(result)},"")'
+    assert ExcelUtilities()._evaluate_simple_formula(formula, book) == result
 
 
-def test_closed_workbook_reference_is_written_as_a_formula(tmp_path):
+def test_search_displays_the_selected_factor(tmp_path, tables):
+    book, sheet = _book()
+    inputs = book.create_sheet("inputs")
+    inputs["A1"], inputs["A2"] = "case_l015", "other"
+    for row in (1, 2):
+        cell = sheet[f"A{row}"]
+        cell.value = f'=IF(ISNUMBER(SEARCH("l015",inputs!A{row})),0.85,0.5)'
+        cell.number_format = "0%"
+    _export(tmp_path, book, ["A1", "A2"])
+    assert tables[0][0] == [["85%"], ["50%"]]
+
+
+@pytest.mark.parametrize(
+    "value,code,expected",
+    [
+        (15, '0"%"', "15%"),
+        (15, r"0\%", "15%"),
+        (0.0032, "0.0000", "0.0032"),
+        (-0.9, "0", "-1"),
+        (-0.5, "0", "-1"),
+        (False, "General", "FALSE"),
+    ],
+)
+def test_image_preserves_readings(tmp_path, tables, value, code, expected):
+    book, sheet = _book()
+    sheet["A1"] = value
+    sheet["A1"].number_format = code
+    _export(tmp_path, book, ["A1", "A1"])
+    assert tables[0][0] == [[expected]]
+
+
+@pytest.mark.parametrize("utility", [ExcelUtilities, ExcelUtilitiesParallel])
+@pytest.mark.parametrize(
+    "name,source,target,value",
+    [
+        ("Loads", "B2", "A3", 42),
+        ("Loads", "B2", "C4", 42),
+        ("EditingTable", None, None, 125),
+    ],
+)
+def test_closed_workbook_reference(tmp_path, utility, name, source, target, value):
+    book, sheet = _book(name)
+    sheet[source or "BH5"] = value
+    book.save(tmp_path / "loads.xlsx")
     cfg = {
         "task": "cross_reference_values_from_closed_workbooks",
         "files": {
+            "source": {
+                "path": str(tmp_path),
+                "workbook": "loads.xlsx",
+                "worksheet": name,
+                "cell_range": source,
+            },
             "target": {
                 "path": f"{tmp_path}/",
                 "workbook": "refs.xlsx",
-                "worksheet": "links",
-            }
+                "worksheet": "Summary",
+                "cell_range": target,
+            },
         },
     }
     for router in ("router", "excel_utility_router"):
-        getattr(ExcelUtilities(), router)(cfg)
-        sheet = openpyxl.load_workbook(tmp_path / "refs.xlsx")["links"]
-        assert sheet["A2"].value.startswith("=VLOOKUP(B3")
+        getattr(utility(), router)(cfg)
+        result = openpyxl.load_workbook(tmp_path / "refs.xlsx", data_only=True)
+        assert result["Summary"][target or "A3"].value == value
+        assert result["Summary"]["A2"].value is None

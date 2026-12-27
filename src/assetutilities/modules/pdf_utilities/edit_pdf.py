@@ -31,17 +31,32 @@ class EditPDF:
         file_path = os.path.join(os.getcwd(), file_name)
         pdf_reader = PyPDF2.PdfReader(file_path)
 
+        count = len(pdf_reader.pages)
         for pages in pages_groups:
-            pdf_writer = PyPDF2.PdfWriter()
-            page_range = range(pages[0], pages[1] + 1)
+            if (
+                not isinstance(pages, (list, tuple))
+                or len(pages) != 2
+                or any(type(n) is not int for n in pages)
+                or not 1 <= pages[0] <= pages[1] <= count
+            ):
+                raise ValueError(f"Invalid page range {pages!r} for {count} pages")
 
-            for page_num, page in enumerate(pdf_reader.pages, 1):
-                if page_num in page_range:
-                    pdf_writer.add_page(page)
+        basename = os.path.basename(file_name)
+        suffix = ""
+        if cfg.get("Analysis", {}).get("embed"):
+            # Distinct source directories share the embedded result folder.
+            names = [os.path.basename(item["io"]).casefold() for item in cfg["files"]]
+            if names.count(basename.casefold()) > 1:
+                suffix = f"_{file_index + 1}"
+
+        for start, end in pages_groups:
+            pdf_writer = PyPDF2.PdfWriter()
+            for index in range(start - 1, end):
+                pdf_writer.add_page(pdf_reader.pages[index])
 
             output = PathResolver.resolve_beside_input(
                 file_name,
-                f"{os.path.basename(file_name)}_page_{pages[0]}-{pages[1]}.pdf",
+                f"{basename}_page_{start}-{end}{suffix}.pdf",
                 cfg,
             )
             with open(output, "wb") as out:

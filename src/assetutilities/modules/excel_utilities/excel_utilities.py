@@ -1,5 +1,6 @@
 import os
-import shutil
+import re
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 import io as io_module
 from PIL import Image
 import matplotlib.pyplot as plt
@@ -7,13 +8,11 @@ import matplotlib.patches as mpatches
 import matplotlib.colors as mcolors
 import numpy as np
 
-import pandas as pd
 from loguru import logger
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter, column_index_from_string
 from openpyxl.utils.cell import coordinate_from_string
 from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
-from xlsxwriter.workbook import Workbook
 
 try:
     import xlwings as xw
@@ -23,8 +22,41 @@ except ImportError:
 
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
+from ._workbooks import copy_reference, import_csv_sheets
 
 rfe = ReadFromExcel()
+
+
+# Only evaluate literal SEARCH patterns and literal IF results. Other formulas
+# need a cached value from Excel.
+_BRANCH = r'(?:"(?:[^"]|"")*"|[+-]?(?:\d+(?:\.\d*)?|\.\d+))'
+_SEARCH_IF = re.compile(
+    r'=IF\(ISNUMBER\(SEARCH\("([^"*?~]+)",\s*(\w+)!(\$?[A-Z]+\$?\d+)\)\),'
+    rf'\s*({_BRANCH}),\s*({_BRANCH})\)', re.IGNORECASE,
+)
+
+
+def _display_value(value, number_format):
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value).upper()
+    if not isinstance(value, (int, float)):
+        return str(value)
+
+    # Quoted and escaped characters are literals, including percent signs.
+    code = (number_format or "").split(";")[0]
+    operators = re.sub(r'"[^"]*"|\\.', "", code)
+    digits = re.search(r'0(?:\.([0#]+))?', operators)
+    if not digits:
+        return f"{value:.2f}"
+    places = len(digits[1] or "")
+    number = Decimal(str(value))
+    if "%" in operators:
+        number *= 100
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        return f"{number:.{places}f}" + ("%" if "%" in code else "")
 
 
 class ExcelUtilities:
@@ -50,15 +82,7 @@ class ExcelUtilities:
         return cfg
 
     def cross_reference_values_from_closed_workbooks_xlsxwriter(self, cfg):
-        workbook = Workbook(
-            cfg["files"]["target"]["path"] + cfg["files"]["target"]["workbook"]
-        )
-        worksheet = workbook.add_worksheet(cfg["files"]["target"]["worksheet"])
-        worksheet.write_formula("A2", "=VLOOKUP(B3,'Sheet2'!$B$2:$R$2199,17,FALSE)")
-        # TODO did not work with abstraction
-        # worksheet.write_formula(cell_range, cell_formula)
-        worksheet.write_formula("A3", "[S01-Dyn-FC180-2.5mHs.xlsx]EditingTable'!BH5")
-        workbook.close()
+        copy_reference(cfg["files"])
 
     def get_data(self, cfg):
         pass
@@ -135,56 +159,18 @@ class ExcelUtilities:
             if not is_file_valid:
                 target_file = os.path.join(analysis_root_folder, target_file)
                 os.makedirs(os.path.dirname(target_file), exist_ok=True)
-            # Copy the template file to the target file
-            shutil.copy(template_file, target_file)
-            logger.debug(f"Template file copied to: {target_file}")
-            csvs = group["csvs"]
-            logger.info(f"For Excel file: {target_file}:")
-            for csv in csvs:
-                inputs_csv = csv["input"]["filename"]
-                is_file_valid, inputs_csv = is_file_valid_func(
-                    inputs_csv, analysis_root_folder
+            imports = []
+            for csv in group["csvs"]:
+                found, path = is_file_valid_func(
+                    csv["input"]["filename"], analysis_root_folder
                 )
-                if not is_file_valid:
-                    logger.debug(f"File {inputs_csv} not found. Skipping {target_file}")
-                    logger.debug(f"Skipping {target_file}  .. FAIL")
-                    if os.path.exists(target_file):
-                        logger.info(f"Removing {target_file} as it is not updated")
-                        os.remove(target_file)
-                    # The workbook is gone, so its other sheets cannot be written.
+                if not found:
+                    logger.warning(f"File {path} not found. Skipping {target_file}")
                     break
-                else:
-                    df = pd.read_csv(inputs_csv)
-                    wb = load_workbook(
-                        target_file, data_only=False
-                    )  # Keep formulas intact
-                    sheet_name = csv["target"]["sheet_name"]
-                    wb_sheetnames = wb.sheetnames
-                    if sheet_name not in wb_sheetnames:
-                        logger.info(
-                            f"Sheet {sheet_name} does not exist in {target_file}."
-                        )
-                        wb.create_sheet(sheet_name)
-                    worksheet = wb[sheet_name]
-                    for row in worksheet["A1:BZ1000"]:
-                        for cell in row:
-                            cell.value = None
-                    wb.save(target_file)
-                    with pd.ExcelWriter(
-                        target_file,
-                        mode="a",
-                        engine="openpyxl",
-                        if_sheet_exists="overlay",
-                    ) as writer:
-                        df.to_excel(
-                            writer,
-                            sheet_name=sheet_name,
-                            index=False,
-                            startrow=0,
-                            startcol=0,
-                        )
-                    logger.info(f"   ... Copying data in {inputs_csv} to {worksheet}")
-    
+                imports.append((path, csv["target"]["sheet_name"]))
+            else:
+                import_csv_sheets(target_file, template_file, imports)
+
     def _export_with_xlwings(self, io, file, io_basename, cfg):
         """Export Excel ranges using xlwings (requires Excel)"""
         app = None
@@ -360,49 +346,17 @@ class ExcelUtilities:
                 # This is a same-sheet reference, return it as-is to be handled later
                 return formula
             
-            # Handle IF(ISNUMBER(SEARCH(...))) formulas
-            if 'IF(ISNUMBER(SEARCH(' in formula:
-                # Parse the search pattern
-                import re
-                # This is a complex formula, try to parse and evaluate
-                if 'inputs!A' in formula:
-                    # Get the referenced cell value
-                    match = re.search(r'inputs!([A-Z]\d+)', formula)
-                    if match and 'inputs' in wb.sheetnames:
-                        cell_ref = match.group(1)
-                        input_val = str(wb['inputs'][cell_ref].value or '')
-                        
-                        # Parse search patterns
-                        search_patterns = re.findall(r'SEARCH\("([^"]+)"', formula)
-                        
-                        # Parse IF results
-                        if_results = re.findall(r'"([^"]+)"', formula)
-                        
-                        # Evaluate based on patterns
-                        for pattern in search_patterns:
-                            if pattern.lower() in input_val.lower():
-                                # Return the corresponding result
-                                if 'l015' in pattern and 'l015' in input_val:
-                                    return 0.15
-                                elif 'l095' in pattern and 'l095' in input_val:
-                                    return 0.95
-                                elif '125km3' in pattern and '125km3' in input_val:
-                                    return "125K m3"
-                                elif '180km3' in pattern and '180km3' in input_val:
-                                    return "180K m3"
-                                elif '_pb' in pattern and '_pb' in input_val:
-                                    return "Port"
-                                elif '_sb' in pattern and '_sb' in input_val:
-                                    return "SB"
-                                elif 'hwl' in pattern.lower() and 'hwl' in input_val.lower():
-                                    return "HHWL"
-                                elif 'lwl' in pattern.lower() and 'lwl' in input_val.lower():
-                                    return "LLWL"
-                                elif '_cl_' in pattern and '_cl_' in input_val:
-                                    return "Colinear"
-                                elif '_ncl_' in input_val:
-                                    return "Non-colinear"
-            
+            match = _SEARCH_IF.fullmatch(formula)
+            if match:
+                pattern, sheet, address, yes, no = match.groups()
+                cell = wb[sheet][address]
+                if cell.value is None or cell.data_type in ("f", "e"):
+                    return None
+                branch = yes if pattern.casefold() in str(cell.value).casefold() else no
+                if branch.startswith('"'):
+                    return branch[1:-1].replace('""', '"')
+                return float(branch)
+
             # If we can't evaluate, return empty string instead of [Formula]
             return ""
         except Exception as e:
@@ -523,41 +477,7 @@ class ExcelUtilities:
                         else:
                             value = cell_formula.value
                 
-                # Format the value based on number format
-                if value is None:
-                    formatted_value = ""
-                elif isinstance(value, str):
-                    # String values pass through as-is
-                    formatted_value = value
-                elif isinstance(value, (int, float)):
-                    # Special handling for percentages that were evaluated from formulas
-                    # If it's 0.15 or 0.95, these are load percentages
-                    if value in [0.15, 0.95]:
-                        if cell_formula.number_format and '%' in cell_formula.number_format:
-                            formatted_value = f"{value:.0%}"  # Show as 15% or 95%
-                        else:
-                            formatted_value = f"{value:.2f}"  # Show as 0.15 or 0.95
-                    # Apply number formatting
-                    elif cell_formula.number_format:
-                        try:
-                            if '%' in cell_formula.number_format:
-                                formatted_value = f"{value:.1%}"
-                            elif '0.00' in cell_formula.number_format:
-                                formatted_value = f"{value:.2f}"
-                            elif '0' in cell_formula.number_format and '.' not in cell_formula.number_format:
-                                formatted_value = str(int(value))
-                            else:
-                                formatted_value = f"{value:.2f}"
-                        except (ValueError, OverflowError):
-                            formatted_value = str(value)
-                    else:
-                        if value == int(value):
-                            formatted_value = str(int(value))
-                        else:
-                            formatted_value = f"{value:.2f}"
-                else:
-                    formatted_value = str(value)
-                
+                formatted_value = _display_value(value, cell_formula.number_format)
                 row_data.append(formatted_value)
                 
                 # Get cell background color (use formula sheet for formatting)

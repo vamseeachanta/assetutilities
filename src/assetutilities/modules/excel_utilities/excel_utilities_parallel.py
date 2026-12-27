@@ -3,7 +3,6 @@ Enhanced Excel Utilities with parallel processing support.
 Utilizes parallel processing architecture for improved performance.
 """
 import os
-import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, List, Tuple
 
@@ -13,13 +12,11 @@ try:
 except ImportError:
     excel2img = None
     EXCEL2IMG_AVAILABLE = False
-import pandas as pd
 from loguru import logger
-from openpyxl import load_workbook
-from xlsxwriter.workbook import Workbook
 
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
+from ._workbooks import copy_reference, import_csv_sheets
 
 rfe = ReadFromExcel()
 
@@ -83,14 +80,8 @@ class ExcelUtilitiesParallel:
         return cfg
     
     def cross_reference_values_from_closed_workbooks_xlsxwriter(self, cfg):
-        workbook = Workbook(
-            cfg["files"]["target"]["path"] + cfg["files"]["target"]["workbook"]
-        )
-        worksheet = workbook.add_worksheet(cfg["files"]["target"]["worksheet"])
-        worksheet.write_formula("A2", "=VLOOKUP(B3,'Sheet2'!$B$2:$R$2199,17,FALSE)")
-        worksheet.write_formula("A3", "[S01-Dyn-FC180-2.5mHs.xlsx]EditingTable'!BH5")
-        workbook.close()
-    
+        copy_reference(cfg["files"])
+
     def get_data(self, cfg):
         pass
     
@@ -195,54 +186,12 @@ class ExcelUtilitiesParallel:
             
             if not is_file_valid:
                 logger.debug(f"File {input_csv} not found. Skipping {target_file}")
-                if os.path.exists(target_file):
-                    logger.info(f"Removing {target_file} as it is not updated")
-                    os.remove(target_file)
                 return False, f"Input file {input_csv} not found"
-            
-            # Read CSV data
-            df = pd.read_csv(input_csv)
-            
-            # Load or create workbook
+
             sheet_name = target_info.get("sheet_name", "Sheet1")
-            
-            if os.path.exists(target_file):
-                # Load existing workbook
-                wb = load_workbook(target_file, data_only=False)
-                wb_sheetnames = wb.sheetnames
-                
-                if sheet_name not in wb_sheetnames:
-                    logger.info(f"Sheet {sheet_name} does not exist in {target_file}. Creating it.")
-                    wb.create_sheet(sheet_name)
-                
-                # Clear existing data in the sheet
-                worksheet = wb[sheet_name]
-                for row in worksheet["A1:BZ1000"]:
-                    for cell in row:
-                        cell.value = None
-                wb.save(target_file)
-            else:
-                # Create new workbook if file doesn't exist
-                logger.info(f"Creating new workbook: {target_file}")
-                wb = Workbook(target_file)
-                ws = wb.add_worksheet(sheet_name)
-                wb.close()
-            
-            # Write CSV data to Excel
-            with pd.ExcelWriter(
-                target_file,
-                mode="a" if os.path.exists(target_file) else "w",
-                engine="openpyxl",
-                if_sheet_exists="overlay" if os.path.exists(target_file) else None,
-            ) as writer:
-                df.to_excel(
-                    writer,
-                    sheet_name=sheet_name,
-                    index=False,
-                    startrow=0,
-                    startcol=0,
-                )
-            
+            template = target_file if os.path.exists(target_file) else None
+            import_csv_sheets(target_file, template, [(input_csv, sheet_name)])
+
             logger.info(f"Successfully copied {input_csv} to {target_file}:{sheet_name}")
             return True, f"Processed {input_csv} -> {target_file}:{sheet_name}"
             
