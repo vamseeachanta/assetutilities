@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 from typing import Any, Optional
 
 # Reader imports
@@ -18,6 +19,34 @@ library_name = "assetutilities"
 
 app_manager = ConfigureApplicationInputs()
 wwyaml = WorkingWithYAML()
+
+
+def _meta(source: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """Return the ``meta`` block of ``source``; anything but a mapping is refused."""
+    meta = source.get("meta")
+    if meta is None:
+        return {}
+    if not isinstance(meta, Mapping):
+        raise ValueError(f"{name} meta must be a mapping, not {type(meta).__name__}")
+    return meta
+
+
+def _selectors(source: Mapping[str, Any], name: str) -> list[Any]:
+    """Return the runner names ``source`` gives; two different names are refused."""
+    found = []
+    if "basename" in source:
+        found.append(source["basename"])
+    meta = _meta(source, name)
+    if "basename" in meta:
+        found.append(meta["basename"])
+    if len(found) == 2 and not (
+        isinstance(found[0], str) and isinstance(found[1], str) and found[0] == found[1]
+    ):
+        raise ValueError(
+            f"{name} names two runners: basename {found[0]!r} and "
+            f"meta.basename {found[1]!r}"
+        )
+    return found
 
 
 def engine(
@@ -41,6 +70,12 @@ def engine(
       result folders. False passes ``cfg`` to the runner as it is.
     - ``overrides``: values that replace those of the input file or ``cfg``. Only
       for the default path, so not with ``embed`` or ``config_flag=False``.
+      A runner named by the overrides (``basename`` or ``meta.basename``) wins
+      over the one of ``cfg``, and the result names it in both places that
+      ``cfg`` used. Accepted runner name: a registered name as ``str``. Two
+      different names in one source, a ``meta`` that is not a mapping, and any
+      other value (None, NaN, bool, number, bytes, empty text) raise ValueError
+      before any folder is created.
 
     Additive params (workspace-hub#3297); defaults are byte-identical to today's
     behavior:
@@ -66,17 +101,20 @@ def engine(
             raise ValueError(f"no configuration found in {inputfile}")
         cfg = AttributeDict(cfg)
 
-    overrides = overrides or {}
-    if "basename" in overrides:
-        basename = overrides["basename"]
-    elif "basename" in cfg:
-        basename = cfg["basename"]
-    elif "basename" in (overrides.get("meta") or {}):
-        basename = overrides["meta"]["basename"]
-    elif "basename" in (cfg.get("meta") or {}):
-        basename = cfg["meta"]["basename"]
+    overrides = deepcopy(overrides) if overrides else {}
+    # Selectors of the overrides win over those of cfg, in either spelling.
+    selected = _selectors(overrides, "overrides")
+    if selected:
+        basename = selected[0]
+        # The merged configuration names the runner that actually runs.
+        overrides["basename"] = basename
+        if "basename" in _meta(cfg, "cfg"):
+            overrides.setdefault("meta", {})["basename"] = basename
     else:
-        raise ValueError("basename not found in cfg")
+        selected = _selectors(cfg, "cfg")
+        if not selected:
+            raise ValueError("basename not found in cfg")
+        basename = selected[0]
 
     runner_class = runner_registry.get(basename) if isinstance(basename, str) else None
     if runner_class is None:

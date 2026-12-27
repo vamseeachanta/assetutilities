@@ -1,7 +1,10 @@
 """Dispatch regressions for all formerly deferred workflow handlers."""
 
+import datetime
+from pathlib import Path
 from unittest import mock
 
+import numpy as np
 import pytest
 
 from assetutilities.engine import engine
@@ -78,22 +81,99 @@ def test_unknown_override_rejected_before_configuration(tmp_path):
     assert not (tmp_path / "results").exists()
 
 
-def test_override_selects_runner_and_defaults(tmp_path):
-    cfg = {"basename": "file_management", "file_management": {"flag": False}}
-    with mock.patch("assetutilities.common.yml_utilities.WorkingWithYAML.router",
-                    side_effect=lambda cfg: cfg) as router:
-        result = engine(cfg=cfg, overrides={"basename": "yaml_utilities"},
+_YAML_ROUTER = "assetutilities.common.yml_utilities.WorkingWithYAML.router"
+
+
+@pytest.mark.parametrize("name", ["yaml_utilities", "yml_utilities"])
+def test_override_runs_with_packaged_defaults(tmp_path, name):
+    """Finding 1: the packaged YAML defaults scan files without a KeyError."""
+    (tmp_path / "a.yml").write_text("x: 1\n", encoding="utf-8")
+    cfg = {"basename": "file_management"}
+    with mock.patch(_YAML_ROUTER, side_effect=lambda cfg: cfg) as router:
+        result = engine(cfg=cfg, overrides={"basename": name},
                         root_folder=str(tmp_path))
     router.assert_called_once()
-    assert result["basename"] == result["Analysis"]["basename"] == "yaml_utilities"
-    assert "files" in result["file_management"]
+    assert result["basename"] == result["Analysis"]["basename"] == name
+    assert result["file_management"]["flag"] is True
+    found = result["file_management"]["input_files"]["yml"]
+    assert [Path(str(f)).name for f in found] == ["a.yml"]
 
 
-def test_yaml_alias_loads_packaged_defaults(tmp_path):
-    cfg = {"basename": "yml_utilities", "file_management": {"flag": False}}
-    result = engine(cfg=cfg, root_folder=str(tmp_path))
-    assert "files" in result["file_management"]
-    assert result["basename"] == result["Analysis"]["basename"]
+@pytest.mark.parametrize("name", ["yaml_utilities", "yml_utilities"])
+def test_yaml_basename_runs_with_packaged_defaults(tmp_path, name):
+    with mock.patch(_YAML_ROUTER, side_effect=lambda cfg: cfg):
+        result = engine(cfg={"basename": name}, root_folder=str(tmp_path))
+    assert result["file_management"]["input_files"] == {"yml": []}
+
+
+@pytest.mark.parametrize("cfg", [
+    {"basename": "file_management", "file_management": {"flag": False}},
+    {"meta": {"basename": "file_management"}, "file_management": {"flag": False}},
+    {"basename": "file_management", "meta": {"basename": "file_management"},
+     "file_management": {"flag": False}},
+])
+def test_nested_override_wins_over_cfg(tmp_path, cfg):
+    """Finding 2: overrides["meta"]["basename"] selects the runner."""
+    with pytest.raises(ValueError, match="bogus"):
+        engine(cfg=cfg, overrides={"meta": {"basename": "bogus"}},
+               root_folder=str(tmp_path))
+    assert not (tmp_path / "results").exists()
+    with mock.patch(_YAML_ROUTER, side_effect=lambda cfg: cfg) as router:
+        result = engine(cfg=cfg, overrides={"meta": {"basename": "yaml_utilities"}},
+                        root_folder=str(tmp_path))
+    router.assert_called_once()
+    assert result["Analysis"]["basename"] == "yaml_utilities"
+    assert result.get("basename", "yaml_utilities") == "yaml_utilities"
+    assert result["meta"]["basename"] == "yaml_utilities"
+
+
+def test_cli_meta_override_selects_runner(tmp_path):
+    """The parser turns --meta basename=bogus into the nested mapping."""
+    from assetutilities.common.cli_parser import parse_hybrid_arguments
+
+    inputfile = tmp_path / "in.yml"
+    inputfile.write_text("basename: file_management\n", encoding="utf-8")
+    _, overrides = parse_hybrid_arguments(
+        argv=[str(inputfile), "--meta", "basename=bogus"]
+    )
+    assert overrides == {"meta": {"basename": "bogus"}}
+    cfg = {"basename": "file_management", "file_management": {"flag": False}}
+    with pytest.raises(ValueError, match="bogus"):
+        engine(cfg=cfg, overrides=overrides, root_folder=str(tmp_path))
+
+
+@pytest.mark.parametrize("overrides, cfg", [
+    ({"basename": "yaml_utilities", "meta": {"basename": "file_management"}}, {}),
+    ({"basename": "yaml_utilities", "meta": {"basename": None}}, {}),
+    ({}, {"basename": "yaml_utilities", "meta": {"basename": "file_management"}}),
+    ({"meta": "basename"}, {}),
+    ({}, {"basename": "yaml_utilities", "meta": ["basename"]}),
+])
+def test_conflicting_or_malformed_selectors_rejected(tmp_path, overrides, cfg):
+    cfg = {"basename": "file_management", **cfg, "file_management": {"flag": False}}
+    with pytest.raises(ValueError):
+        engine(cfg=cfg, overrides=overrides, root_folder=str(tmp_path))
+    assert not (tmp_path / "results").exists()
+
+
+@pytest.mark.parametrize("bad", [
+    None, float("nan"), "", True, 3, 1j, b"yaml_utilities", ["yaml_utilities"],
+    np.int32(1), np.bool_(True), np.timedelta64(1, "s"), np.ma.masked,
+    datetime.datetime(2026, 1, 1), datetime.timedelta(1), "yaml_utilities ",
+])
+def test_bad_nested_override_values_rejected(tmp_path, bad):
+    cfg = {"basename": "file_management", "file_management": {"flag": False}}
+    with pytest.raises(ValueError):
+        engine(cfg=cfg, overrides={"meta": {"basename": bad}},
+               root_folder=str(tmp_path))
+
+
+def test_caller_overrides_not_mutated(tmp_path):
+    overrides = {"meta": {"basename": "yaml_utilities"}}
+    cfg = {"basename": "file_management", "file_management": {"flag": False}}
+    with mock.patch(_YAML_ROUTER, side_effect=lambda cfg: cfg):
+        engine(cfg=cfg, overrides=overrides, root_folder=str(tmp_path))
+    assert overrides == {"meta": {"basename": "yaml_utilities"}}
 
 
 def test_direct_plain_dict_skips_disabled_file_processing(tmp_path):
