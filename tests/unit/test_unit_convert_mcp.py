@@ -1,5 +1,7 @@
 # ABOUTME: unit_convert MCP adapter (#286): fixture cases, refusals, unit sources.
 # ABOUTME: Fixture tests/fixtures/mcp/unit_convert.json feeds the website parity suite.
+import datetime
+import decimal
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -222,3 +224,23 @@ def test_logarithmic_rate_is_refused_by_field(field):
     if field == "to_unit":
         payload["from_unit"] = "1/km"
     assert refused_field(payload) == field
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.timedelta64(20, "ns"),
+        np.timedelta64(1, "D"),
+        np.datetime64("2026-01-01"),
+        np.ma.masked,
+        datetime.timedelta(days=1),
+        datetime.datetime(2026, 1, 1),
+        np.complex128(1),
+        decimal.Decimal("10"),
+        10**400,
+    ],
+    ids=repr,
+)
+def test_durations_dates_and_other_non_reals_are_refused(value):
+    # A NumPy duration registers as an integer: 20 ns must not become 20 m.
+    assert refused_field({"value": value, "from_unit": "m", "to_unit": "ft"}) == "value"

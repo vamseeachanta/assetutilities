@@ -21,7 +21,6 @@ Where pint and oilfield usage differ, this tool does the following:
 from __future__ import annotations
 
 import math
-import numbers
 import re
 from importlib import metadata
 from typing import Any
@@ -29,6 +28,7 @@ from typing import Any
 import numpy as np
 import pint
 
+from ..calculations._checks import require_finite
 from .registry import GAS_HEAT_CONTENT_BTU_PER_CF, get_registry
 
 TOOL_NAME = "unit_convert"
@@ -247,18 +247,17 @@ def mcp_tool(payload: dict) -> dict:
         if key not in payload:
             raise ToolInputError(key, "is required")
     value = payload["value"]
-    # Any real number type is accepted, NumPy integer and float scalars
-    # included; booleans are refused (#399).
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
-        raise ToolInputError(
-            "value", f"must be a real number, got {type(value).__name__} {value!r}"
-        )
+    # Any finite real number is accepted, NumPy integer and float scalars
+    # included. Booleans (#399), NumPy booleans, durations and dates (a
+    # timedelta64 registers as an integer), None, NaN and infinity are refused
+    # by the shared check, which names the field.
     try:
-        value = float(value)
+        value = require_finite("value", value)
     except OverflowError:
-        value = math.inf
-    if not math.isfinite(value):
-        raise ToolInputError("value", f"must be a finite number, got {value!r}")
+        raise ToolInputError("value", "must be a finite number in the float range") from None
+    except ValueError as error:
+        detail = str(error).removeprefix("value ")
+        raise ToolInputError("value", f"{detail} ({type(value).__name__})") from None
 
     ureg = get_registry()
     source, source_compound = _parse_unit(ureg, "from_unit", payload["from_unit"])
