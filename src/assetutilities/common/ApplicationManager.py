@@ -205,6 +205,14 @@ class ConfigureApplicationInputs:
         else:
             cfg = deepcopy(self.ApplicationInputFile_dict)
 
+        # File arguments are text paths or os.PathLike. open() takes an integer
+        # (True and NumPy integers included) as a descriptor and the ``with``
+        # block would then close the host's stdout or read its stdin, so any
+        # other type is refused before it reaches open().
+        if self.customYaml is not None and not isinstance(self.customYaml, (str, os.PathLike)):
+            raise ValueError(
+                f"Update input file must be a path, got {self.customYaml!r}"
+            )
         if self.customYaml is not None:
             try:
                 with open(self.customYaml, encoding="utf-8") as ymlfile:
@@ -250,6 +258,11 @@ class ConfigureApplicationInputs:
             default_yaml_file = run_dict["DefaultInputFile"]
 
         if (self.customYaml is not None) or (self.CustomInputs is not None):
+            if default_yaml_file is not None and not isinstance(
+                default_yaml_file, (str, os.PathLike)
+            ):
+                source = "default_yaml" if self.customYaml is not None else "DefaultInputFile"
+                raise ValueError(f"{source} must be a path, got {default_yaml_file!r}")
             if default_yaml_file is not None:
                 with open(default_yaml_file, encoding="utf-8") as fp:
                     defaults = yaml.safe_load(fp)
