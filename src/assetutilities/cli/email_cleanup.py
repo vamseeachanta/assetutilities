@@ -65,10 +65,12 @@ def cleanup(
     gmail: Gmail, *, days: int = 365, spam_days: int | None = None, apply: bool = False
 ) -> int:
     """Count or trash messages strictly older than their retention period."""
+    if not isinstance(apply, bool):
+        raise ValueError("apply must be a boolean")
     if spam_days is None:
         spam_days = days
-    if days < 1 or spam_days < 1:
-        raise ValueError("Retention periods must be positive")
+    if any(type(period) is not int or period < 1 for period in (days, spam_days)):
+        raise ValueError("Retention periods must be positive integers")
     now = time_ns() // 1_000_000
     cutoff = now - days * DAY_MS
     spam_cutoff = now - spam_days * DAY_MS
