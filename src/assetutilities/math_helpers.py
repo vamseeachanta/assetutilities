@@ -20,6 +20,8 @@ def _check_samples(xs: List[float], ys: List[float]) -> tuple:
 
 
 def _check_interval(x: float, x0: float, x1: float, allow_extrapolation: bool = False) -> None:
+    if not isinstance(allow_extrapolation, bool):
+        raise ValueError("allow_extrapolation must be a boolean")
     if x0 == x1:
         raise ValueError("x0 and x1 must be distinct")
     lo, hi = min(x0, x1), max(x0, x1)

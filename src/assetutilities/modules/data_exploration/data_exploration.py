@@ -6,12 +6,13 @@ import os
 # Third party imports
 import pandas as pd
 from loguru import logger
-from pandas.api.types import is_numeric_dtype, is_string_dtype
+from pandas.api.types import is_complex_dtype, is_numeric_dtype, is_string_dtype
 
 # Reader imports
 from assetutilities.common.data import ReadData
 from assetutilities.common.data_management import DataManagement
 from assetutilities.common.update_deep import update_deep_dictionary
+from assetutilities.common.utilities import is_file_valid_func
 
 read_data = ReadData()
 dm = DataManagement()
@@ -30,6 +31,33 @@ df_statistics_columns = [
     "row_count_per_unique_values",
     "unique_values",
 ]
+
+
+def _report_paths(cfg, df_array, *, basic):
+    """Check the entire batch before any report can replace an input."""
+    labels = [next(iter(item)) for item in df_array]
+    if len(set(labels)) != len(labels):
+        raise ValueError("duplicate group label")
+
+    analysis = cfg["Analysis"]
+    inputs = []
+    for group in cfg.get("data", {}).get("groups", []):
+        found, source = is_file_valid_func(group["file_name"], analysis["analysis_root_folder"])
+        if found:
+            inputs.append(source)
+
+    suffixes = labels if basic else [
+        name + ending for name in df_statistics_columns for ending in ("", "_T")
+    ]
+    paths = {}
+    for suffix in suffixes:
+        filename = os.path.join(
+            analysis["result_folder"], analysis["file_name"] + "_" + suffix + ".csv"
+        )
+        if os.path.exists(filename) and any(os.path.samefile(filename, p) for p in inputs):
+            raise ValueError(f"Report would overwrite an input file: {filename}")
+        paths[suffix] = filename
+    return paths
 
 
 class DataExploration:
@@ -55,7 +83,9 @@ class DataExploration:
     def get_df_array_statistics_summary(self, cfg, df_array=None):
         if df_array is None:
             df_array = dm.get_df_data(cfg)
-
+        else:
+            df_array = list(df_array)
+        paths = _report_paths(cfg, df_array, basic=False)
         df_statistics_summary = {}
 
         for column in df_statistics_columns:
@@ -81,28 +111,24 @@ class DataExploration:
             df_statistics_summary
         )
 
+        if "input_file" in df_statistics_summary_columns:
+            raise ValueError("input_file is reserved for transposed report labels")
+
         for column in df_statistics_columns:
-            filename = os.path.join(
-                cfg["Analysis"]["result_folder"],
-                cfg["Analysis"]["file_name"] + "_" + column + ".csv",
-            )
             df = df_statistics_summary[column]
-            df.to_csv(filename, index=False)
+            df.to_csv(paths[column], index=False)
 
             df_T = df.copy()
             df_T = df_T.T.copy()
             df_T.columns = df_statistics_summary_columns
             df_T["input_file"] = list(df.columns)
-            filename = os.path.join(
-                cfg["Analysis"]["result_folder"],
-                cfg["Analysis"]["file_name"] + "_" + column + "_T.csv",
-            )
-            df_T.to_csv(filename, index=False)
+            df_T.to_csv(paths[column + "_T"], index=False)
 
     def get_df_array_with_basic_statistics(self, cfg):
         df_array = dm.get_df_data(cfg)
         cfg_df_basic_statistics = cfg["type"]["df_basic_statistics"]
 
+        paths = _report_paths(cfg, df_array, basic=True)
         basic_statistic_array = []
         for df_item in df_array:
             label = next(iter(df_item.keys()))
@@ -110,10 +136,7 @@ class DataExploration:
             df_statistics = self.get_df_with_basic_statistics(
                 cfg_df_basic_statistics, df
             )
-            filename = os.path.join(
-                cfg["Analysis"]["result_folder"],
-                cfg["Analysis"]["file_name"] + "_" + label + ".csv",
-            )
+            filename = paths[label]
 
             df_statistics.to_csv(filename, index=False)
 
@@ -124,6 +147,10 @@ class DataExploration:
         }
 
     def get_df_with_basic_statistics(self, cfg_df_basic_statistics, df):
+        if not len(df.columns):
+            return df.copy()
+        if "statistic" in df.columns:
+            raise ValueError("statistic is reserved for basic report labels")
         df = df.copy()
         df_column_data_types = self.get_inferred_df_data_types(df)
         df_columns = list(df.columns)
@@ -139,6 +166,8 @@ class DataExploration:
             data_type = df_column_data_types[column_index]
             if data_type == "datetime":
                 df[column] = pd.to_datetime(df[column])
+            elif df[column].dtype == "float16":
+                df[column] = df[column].astype("float64")
 
             if data_type in ["numeric", "datetime"]:
                 df_col_min = df[column].min()
@@ -185,17 +214,19 @@ class DataExploration:
 
     def get_inferred_df_data_types(self, df):
         df_columns = list(df.columns)
+        if not df.columns.is_unique:
+            raise ValueError("duplicate measurement columns")
         df_column_data_types = []
         for column in df_columns:
             values = df[column].dropna()
+            if is_complex_dtype(values):
+                raise ValueError(f"Unsupported complex measurements in {column}")
             if is_numeric_dtype(df[column]):
                 column_data_type = "numeric"
             elif len(values) == 0:
                 # No rows or no values, so there is nothing to infer from.
                 column_data_type = None
-            elif isinstance(values.iloc[0], datetime.date):
-                column_data_type = "datetime"
-            elif is_string_dtype(values):
+            elif is_string_dtype(values) or all(isinstance(v, datetime.date) for v in values):
                 # All values count: a first value such as "May" also reads as a date.
                 try:
                     pd.to_datetime(values)
@@ -222,6 +253,8 @@ class DataExploration:
             row_count = len(df)
             if data_type == "datetime":
                 df[column] = pd.to_datetime(df[column])
+            elif df[column].dtype == "float16":
+                df[column] = df[column].astype("float64")
 
             if data_type in ["numeric", "datetime"]:
                 df_col_min = df[column].min()

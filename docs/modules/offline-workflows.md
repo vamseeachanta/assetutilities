@@ -84,8 +84,10 @@ delimiter, row/column counts and column names. `csv_utilities.results` holds pat
 Method source: [pandas 2.2.3, read_csv](https://pandas.pydata.org/pandas-docs/version/2.2.3/reference/api/pandas.read_csv.html).
 The fallback policy follows the issue #91 implementation plan (2026-07-06).
 Latin-1 fallback is not an encoding detector; set `encoding` explicitly when known.
-CSV parsing retains pandas' type inference and missing-value interpretation;
-normalization is not a byte-preserving archival conversion.
+Fields stay as text, including leading zeros and literal values such as *NA*.
+The router rejects NUL characters and records whose field count differs from
+the header. An identical rerun reuses both files. If either output differs
+or only one exists, use a fresh results folder or move the previous outputs.
 
 ## Ordered set comparison
 
