@@ -131,6 +131,14 @@ class TestWorkbooks:
             (2, ["Load"]),
             (1, ["Load", "Other"]),
             (1, [""]),
+            (1, ["Load/Limit"]),
+            (2, ["Load", "Limit\\kN"]),
+            (1, ["x" * 32]),
+            (1, ["'Load"]),
+            (1, ["Load'"]),
+            (1, ["hiSTORY"]),
+            (1, ["Load\x00kN"]),
+            (1, "A"),
         ],
     )
     def test_invalid_sheets_preserve_workbook(self, save, tmp_path, count, names):
@@ -142,6 +150,16 @@ class TestWorkbooks:
                 frames[:count], {"FileName": str(path), "SheetNames": names}
             )
         assert sheets(path) == {"Old": {"kN": [55]}}
+
+    def test_invalid_frame_preserves_workbook(self, save, df, tmp_path):
+        path = tmp_path / "loads.xlsx"
+        df.to_excel(path, sheet_name="Old")
+        original = path.read_bytes()
+        with pytest.raises(ValueError, match="DataFrame"):
+            save.DataFrameArray_To_xlsx_openpyxl(
+                [df, None], {"FileName": path, "SheetNames": ["Load", "Limit"]}
+            )
+        assert path.read_bytes() == original
 
     def test_several_frames(self, save, df, tmp_path):
         path = str(tmp_path / "w.xlsx")

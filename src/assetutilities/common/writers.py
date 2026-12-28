@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from typing import Any, Optional
 
@@ -100,11 +101,36 @@ class SaveData:
     def DataFrameArray_To_xlsx_openpyxl(
         self, dfArray: list[pd.DataFrame], data: dict[str, Any]
     ) -> None:
-        names = data["SheetNames"]
-        if not dfArray or len(names) != len(dfArray):
-            raise ValueError("Provide at least one frame and one sheet name per frame")
-        if any(not isinstance(name, str) or not name.strip() for name in names):
-            raise ValueError("Sheet names must be nonempty strings")
+        """Write a nonempty batch of frames to a workbook path.
+
+        Supply lists or tuples of DataFrames and Excel sheet names. Each
+        name must be unique ignoring case and contain 1 to 31 characters.
+        Check all assignments before ExcelWriter can truncate the file.
+        """
+        if not isinstance(data, dict) or not isinstance(
+            data.get("FileName"), (str, os.PathLike)
+        ):
+            raise ValueError("FileName must be a workbook path")
+        names = data.get("SheetNames")
+        if not isinstance(dfArray, (list, tuple)) or not dfArray:
+            raise ValueError("Provide at least one DataFrame")
+        if not all(isinstance(frame, pd.DataFrame) for frame in dfArray):
+            raise ValueError("Every sheet requires a DataFrame")
+        if not isinstance(names, (list, tuple)) or len(names) != len(dfArray):
+            raise ValueError("Provide one sheet name per frame")
+        for name in names:
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or len(name) > 31
+                or name.startswith("'")
+                or name.endswith("'")
+                or name.casefold() == "history"
+                or any(char in name for char in "/\\?*:[]")
+                # XML also forbids some characters allowed by openpyxl.
+                or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", name)
+            ):
+                raise ValueError(f"Invalid Excel sheet name: {name!r}")
         if len({name.casefold() for name in names}) != len(names):
             raise ValueError("Sheet names must be unique")
 

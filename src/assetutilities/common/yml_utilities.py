@@ -4,10 +4,12 @@ from __future__ import annotations
 import importlib.util
 import os
 import pkgutil
+import re
 from collections.abc import Mapping, MutableMapping
 from datetime import datetime, timezone
 from html import escape
 from importlib.metadata import PackageNotFoundError, version
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Optional
 
@@ -21,6 +23,7 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 from loguru import logger
 
 # Reader imports
+from assetutilities.calculations._checks import require_finite
 from assetutilities.common.data import ReadData
 from assetutilities.common.saveData import saveDataYaml
 from assetutilities.common.update_deep import update_deep_dictionary
@@ -187,8 +190,20 @@ class WorkingWithYAML:
     def get_data_from_file_keychain(
         self, cfg: dict[str, Any], file_keychain: dict[str, Any]
     ) -> Any:
-        file_name = file_keychain["file_name"]
-        key_chain = file_keychain["key_chain"]
+        """Follow mapping keys and signed integer indices in a YAML file.
+
+        Use a path and a list or tuple of text or finite real mapping keys.
+        Sequence indices may be Python or NumPy integers or signed decimal
+        integer strings.
+        """
+        if not isinstance(cfg, Mapping) or not isinstance(file_keychain, Mapping):
+            raise ValueError("Expected configuration and keychain mappings")
+        file_name = file_keychain.get("file_name")
+        key_chain = file_keychain.get("key_chain")
+        if not isinstance(file_name, (str, os.PathLike)):
+            raise ValueError("file_name must be a path")
+        if not isinstance(key_chain, (list, tuple)):
+            raise ValueError("key_chain must be a list or tuple")
 
         if not os.path.isfile(file_name):
             file_name = os.path.join(cfg["Analysis"]["analysis_root_folder"], file_name)
@@ -199,12 +214,19 @@ class WorkingWithYAML:
 
         for key in key_chain:
             if isinstance(data, dict):
+                if not isinstance(key, str):
+                    require_finite("key", key)
                 value = data[key]
                 # Scalars have no copy(); only containers need protecting.
                 data = value.copy() if isinstance(value, (dict, list)) else value
             else:
-                if isinstance(key, bool) or not isinstance(key, (int, str)):
-                    raise ValueError("Expected an integer index")
+                if isinstance(key, str):
+                    if not re.fullmatch(r"[+-]?[0-9]+", key):
+                        raise ValueError("Expected an integer index")
+                else:
+                    require_finite("index", key)
+                    if not isinstance(key, Integral):
+                        raise ValueError("Expected an integer index")
                 data = data[int(key)]
 
         return data
@@ -326,19 +348,36 @@ class WorkingWithYAML:
         return self.process_placeholders(cfg) if resolve_placeholders else cfg
 
     def yml_read_stream(self, yaml_file_name: str) -> dict[str, Any]:
-        stream_dict: dict[str, Any] = {}
+        """Merge UTF-8 mapping documents from a path, ignoring only empty documents."""
+        if not isinstance(yaml_file_name, (str, os.PathLike)):
+            raise ValueError("yaml_file_name must be a path")
         try:
-            with open(yaml_file_name, encoding="utf-8") as ymlfile:
-                for doc in yaml.load_all(ymlfile, Loader=UniqueKeyLoader):
-                    if isinstance(doc, dict):
-                        update_deep(stream_dict, doc)
-        except yaml.YAMLError:
-            raise
-        except Exception as e:
-            raise Exception(
+            stream = open(yaml_file_name, encoding="utf-8")
+        except OSError as e:
+            raise OSError(
                 "Stopping Program due to some inefficient data in the YAML file"
             ) from e
 
+        stream_dict: dict[str, Any] = {}
+        with stream:
+            loader = UniqueKeyLoader(stream)
+            try:
+                number = 0
+                while loader.check_node():
+                    number += 1
+                    node = loader.get_node()
+                    # Both an empty document and explicit null construct as
+                    # None. Only the empty document has a zero-width node.
+                    if node.start_mark.index == node.end_mark.index:
+                        continue
+                    doc = loader.construct_document(node)
+                    if not isinstance(doc, Mapping):
+                        raise yaml.constructor.ConstructorError(
+                            None, None, f"document {number} must be a mapping", node.start_mark
+                        )
+                    update_deep(stream_dict, doc)
+            finally:
+                loader.dispose()
         return stream_dict
 
     def update_deep(

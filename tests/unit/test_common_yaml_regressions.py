@@ -3,6 +3,7 @@
 
 import copy
 
+import numpy as np
 import pytest
 import yaml
 from assetutilities.common import yml_utilities as yu
@@ -52,6 +53,25 @@ class TestYmlInput:
         path = write(tmp_path / "bad.yml", "load: 100\n---\n" + override)
         with pytest.raises(yaml.YAMLError):
             getattr(wwy, reader)(path)
+
+    @pytest.mark.parametrize("reader", ["ymlInput", "yml_read_stream"])
+    @pytest.mark.parametrize("override", ["load:200", "- load: 200", "[]", "false", "0", "null", "''"])
+    def test_nonmapping_override_raises(self, wwy, tmp_path, reader, override):
+        path = write(tmp_path / "bad.yml", "load: 100\n---\n" + override)
+        with pytest.raises(yaml.YAMLError, match="document 2.*mapping"):
+            getattr(wwy, reader)(path)
+
+    def test_empty_documents_do_not_hide_invalid_ones(self, wwy, tmp_path):
+        text = "---\n# empty\n---\nload: 100\n---\n---\nload: 200\n"
+        path = write(tmp_path / "stream.yml", text)
+        assert wwy.yml_read_stream(path) == {"load": 200}
+        with pytest.raises(yaml.YAMLError, match="document 1.*mapping"):
+            wwy.yml_read_stream(write(tmp_path / "bad.yml", "load:100\n" + text))
+
+    @pytest.mark.parametrize("path", [np.int32(99999), np.ma.masked, np.nan, None, 2j])
+    def test_stream_refuses_non_paths(self, wwy, path):
+        with pytest.raises(ValueError, match="path"):
+            wwy.yml_read_stream(path)
 
     def test_missing_stream_raises(self, wwy, tmp_path):
         with pytest.raises(Exception, match="inefficient data"):
@@ -197,7 +217,24 @@ class TestDiffFiles:
 
 
 class TestKeychain:
-    @pytest.mark.parametrize("index", [True, 0.8])
+    @pytest.mark.parametrize("key", [True, np.bool_(True), np.timedelta64(1, "ns")])
+    def test_non_numeric_keys_cannot_alias_integer_keys(self, wwy, tmp_path, key):
+        path = write(tmp_path / "load.yml", "1: 250\n")
+        with pytest.raises(ValueError, match="key"):
+            wwy.get_data_from_file_keychain({}, {"file_name": path, "key_chain": [key]})
+
+    def test_numpy_integer_index(self, wwy, tmp_path):
+        path = write(tmp_path / "load.yml", "loads_kN: [100, 250]\n")
+        chain = {"file_name": path, "key_chain": ["loads_kN", np.int32(1)]}
+        assert wwy.get_data_from_file_keychain({}, chain) == 250
+
+    @pytest.mark.parametrize(
+        "index",
+        [
+            True, 0.8, np.bool_(True), np.ma.masked, np.nan, None,
+            np.timedelta64(1, "ns"), np.datetime64("2026-01-01"), 1j, "1.5",
+        ],
+    )
     def test_invalid_index(self, wwy, tmp_path, index):
         path = write(tmp_path / "load.yml", "loads_kN: [100, 250]\n")
         with pytest.raises(ValueError, match="index"):
@@ -309,6 +346,16 @@ class TestUpdateFile:
         with pytest.raises(ValueError, match="duplicate"):
             load(base, update)
 
+    def test_one_merge_key_per_mapping(self, load, tmp_path):
+        anchors = "base: &a {limit: 60}\nalt: &b {limit: 120}\n"
+        valid = anchors + "case: {<<: [*a, *b], '<<': literal}\nother: {<<: *b, limit: 80}\n"
+        path = write(tmp_path / "cases.yml", valid)
+        assert load(path)["case"] == {"limit": 60, "<<": "literal"}
+        assert load(path)["other"] == {"limit": 80}
+        path = write(tmp_path / "cases.yml", anchors + "case: {<<: *a, <<: *b}\n")
+        with pytest.raises(yaml.constructor.ConstructorError, match="duplicate"):
+            load(path)
+
     def test_merge_key_allows_explicit_override(self, load, tmp_path):
         path = write(
             tmp_path / "base.yml", "A: &a {kN: 100}\nB: &b {<<: *a, kN: 60}\nC: {<<: *b}\n"
@@ -347,6 +394,12 @@ class TestUpdateFile:
         base = write(tmp_path / "empty.yml", "# nothing\n")
         assert load(base) == {}
         assert load(base, write(tmp_path / "update.yml", "a: 1\n")) == {"a": 1}
+
+
+def test_duplicate_merge_keys_in_update(tmp_path):
+    text = "base: &a {limit: 60}\nalt: &b {limit: 120}\ncase: {<<: *a, <<: *b}\n"
+    with pytest.raises(ValueError, match="duplicate"):
+        legacy.read_update_file(write(tmp_path / "update.yml", text))
 
 
 class TestLegacyYmlInput:

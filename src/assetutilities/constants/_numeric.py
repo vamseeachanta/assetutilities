@@ -16,7 +16,9 @@ def _refused_type(value) -> bool:
 
 
 def check_magnitude(name, value, minimum=None):
-    """Name the first invalid element, keeping the original type and shape.
+    """Check finite real scalars and numeric arrays or sequences against an optional floor.
+
+    Reject masked entries before NumPy exposes their underlying data.
 
     Booleans and complex numbers are refused (#369): a flag passed in place of
     a magnitude would otherwise convert as 1 or 0. Values that are not numbers
@@ -35,7 +37,15 @@ def check_magnitude(name, value, minimum=None):
     # Keep the scalar conversions usable without importing NumPy.
     import numpy as np
 
+    # Converting to ndarray first would expose the masked backing values.
+    if np.ma.is_masked(value):
+        raise ValueError(f"{name} must not contain masked values")
     values = np.asarray(value)
+    if isinstance(value, (list, tuple)) and values.dtype.kind in "iuf":
+        # A mixed sequence such as [100, True] becomes [100, 1] in NumPy.
+        for index, item in enumerate(value):
+            check_magnitude(f"{name}[{index}]", item, minimum)
+        return
     if values.dtype.kind not in "iufbc":
         # None, strings, bytes, dates and object arrays (#400): name the first
         # element that is not a real number, or the dtype when every element is.

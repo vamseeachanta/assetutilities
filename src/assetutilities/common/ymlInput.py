@@ -9,18 +9,19 @@ from assetutilities.common.update_deep import update_deep_dictionary
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
-    """Check explicit keys before PyYAML expands merge keys and aliases."""
+    """Check explicit and merge keys before PyYAML expands aliases."""
 
     def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:
         node = super().compose_mapping_node(anchor)
         seen = set()
+        merge_key = object()  # Distinct from the literal string '<<'.
         for key_node, _ in node.value:
             if not isinstance(key_node, yaml.ScalarNode):
                 continue  # SafeLoader rejects unhashable keys.
             if key_node.tag == "tag:yaml.org,2002:merge":
-                continue
+                key = merge_key
             # PyYAML treats an unquoted '=' as a string during merge expansion.
-            if key_node.tag == "tag:yaml.org,2002:value":
+            elif key_node.tag == "tag:yaml.org,2002:value":
                 key = key_node.value
             else:
                 key = self.construct_object(key_node)

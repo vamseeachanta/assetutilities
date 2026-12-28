@@ -41,6 +41,18 @@ def test_object_array_refused_by_dtype(array):
         c.ft_to_m(array)
 
 
+@pytest.mark.parametrize("value", [np.ma.masked, np.ma.array([100, 80], mask=[False, True])])
+def test_masked_magnitude_refused(value):
+    with pytest.raises(ValueError, match="^psi.*masked"):
+        c.psi_to_mpa(value)
+
+
+@pytest.mark.parametrize("flag", [True, np.bool_(True)])
+def test_flag_in_numeric_sequence_refused_before_coercion(flag):
+    with pytest.raises(ValueError, match=r"^psi\[1\] must be a real number"):
+        check_magnitude("psi", [100, flag])
+
+
 def test_datetime_array_refused():
     with pytest.raises(ValueError, match=r"^m\[0\] must be a real number"):
         c.m_to_ft(np.array(["2026-01-01"], dtype="datetime64[D]"))
