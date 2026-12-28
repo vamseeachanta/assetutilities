@@ -17,7 +17,7 @@ def create_spec_directory(spec_name):
     specs_dir.mkdir(parents=True, exist_ok=True)
     
     spec_path = specs_dir / spec_folder_name
-    spec_path.mkdir(exist_ok=True)
+    spec_path.mkdir(exist_ok=False)
     
     # Create sub-specs directory
     sub_specs_path = spec_path / "sub-specs"
@@ -164,34 +164,35 @@ This is the tests coverage details for the spec detailed in @{spec_path.name}/sp
 
 def main():
     """Main create-spec command."""
-    if len(sys.argv) < 2:
-        print("Usage: python create-spec.py <spec-name>")
-        print("Example: python create-spec.py user-authentication")
+    if len(sys.argv) < 2 or not sys.argv[1].strip():
+        sys.stdout.write("Usage: python create-spec.py <spec-name>\n")
+        sys.stdout.write("Example: python create-spec.py user-authentication\n")
         return 1
     
     spec_name = sys.argv[1]
     
     try:
-        print(f"Creating specification: {spec_name}")
+        sys.stdout.write(f"Creating specification: {spec_name}\n")
         
         # Create directory structure
         spec_path = create_spec_directory(spec_name)
-        print(f"📁 Created: {spec_path}")
+        sys.stdout.write(f"Created: {spec_path}\n")
         
         # Create files
         create_spec_file(spec_path, spec_name)
         create_tasks_file(spec_path, spec_name)
         create_sub_specs(spec_path)
         
-        print(f"✅ Specification '{spec_name}' created successfully!")
-        print(f"📍 Location: {spec_path}")
-        print(f"📄 Main file: {spec_path}/spec.md")
+        sys.stdout.write(f"Specification '{spec_name}' created successfully!\n")
+        sys.stdout.write(f"Location: {spec_path}\n")
+        sys.stdout.write(f"Main file: {spec_path}/spec.md\n")
         
         return 0
         
     except Exception as e:
-        print(f"❌ Error creating specification: {e}")
+        sys.stderr.write(f"Error creating specification: {e}\n")
         return 1
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

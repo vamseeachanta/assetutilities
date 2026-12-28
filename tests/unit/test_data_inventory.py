@@ -505,3 +505,39 @@ def test_root_metadata_error_is_redacted(tmp_path, monkeypatch, capsys):
     assert captured.out == ""
     assert "input root" in captured.err
     assert str(tmp_path) not in captured.err
+
+
+def test_empty_root_does_not_default_to_cwd(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").write_bytes(b"abc")
+    with pytest.raises(ValueError):
+        inventory("")
+    assert main([""]) == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_junction_is_pruned_and_rejected_as_root(tmp_path, monkeypatch):
+    """Model the Windows lstat tag while exercising real directory traversal."""
+    import stat
+
+    for name, data in [("a", b"abc"), ("b", b"xyz"), ("c", b"1")]:
+        (tmp_path / name).write_bytes(data)
+    junction = tmp_path / "junction"
+    junction.mkdir()
+    (junction / "outside").write_bytes(b"outside")
+    original = Path.lstat
+    tag = 0xA0000003  # Windows IO_REPARSE_TAG_MOUNT_POINT
+    monkeypatch.setattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", tag, raising=False)
+
+    def lstat(path):
+        metadata = original(path)
+        if path == junction:
+            return SimpleNamespace(st_mode=metadata.st_mode, st_reparse_tag=tag)
+        return metadata
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    report = inventory(tmp_path)
+    assert (report["file_count"], report["logical_bytes"]) == (3, 7)
+    assert report["skipped"] == [{"path": "junction", "reason": "junction"}]
+    with pytest.raises(ValueError):
+        inventory(junction)
