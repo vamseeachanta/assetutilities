@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from ._validation import _blank
 from .modernize_deps import (
     modernize_repository,
     find_python_repositories
@@ -31,12 +32,6 @@ def _positive_workers(value):
     if workers < 1:
         raise argparse.ArgumentTypeError("worker count must be positive")
     return workers
-
-
-def _blank(path_text):
-    # Windows resolves a whitespace-only name to the current directory, so a
-    # blank name must be refused before any path is built from it.
-    return not isinstance(path_text, str) or not path_text.strip()
 
 
 def _repository_paths(args, base_dir, discover, *, allow_single=False):
