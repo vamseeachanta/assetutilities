@@ -49,6 +49,30 @@ def test_unknown_selection_aborts_before_writes(tmp_path, run):
     assert not (tmp_path / "good" / COMMANDS).exists()
 
 
+def test_shipped_commands_reach_target_discovery(tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(Path(__file__).resolve().parents[3])
+    monkeypatch.setattr(sys, "argv", [
+        "assetutils-devtools", "propagate-commands", "--target-dir", str(tmp_path),
+        "--dry-run",
+    ])
+    caplog.set_level("INFO", logger=cli.__name__)
+    assert cli.main() == 1
+    assert "No target repositories found" in caplog.text
+    for name in ("/git-sync", "/git-manager", "/git-trunk-flow"):
+        assert name in caplog.text
+
+    (tmp_path / "target" / ".git").mkdir(parents=True)
+    assert cli.main() == 0
+    assert not (tmp_path / "target" / COMMANDS).exists()
+
+
+def test_duplicate_command_reports_conflict_before_writes(tmp_path, run, caplog):
+    (tmp_path / "source" / COMMANDS / "other.py").write_text("# /alpha\n")
+    assert run("propagate-commands", "--repos", "good", "--force") == 1
+    assert "Duplicate command /alpha" in caplog.text
+    assert not (tmp_path / "good" / COMMANDS).exists()
+
+
 def test_command_replacement_requires_force(tmp_path, run):
     commands = tmp_path / "good" / COMMANDS
     commands.mkdir(parents=True)

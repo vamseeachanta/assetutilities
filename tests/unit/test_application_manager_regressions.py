@@ -163,6 +163,29 @@ def test_custom_yaml_overrides_nested_defaults(manager, tmp_path):
     assert cfg["loads"] == {"file": "A.csv", "case": 1, "speed": 10, "units": "kN"}
 
 
+@pytest.mark.parametrize("field", ["run_dict", "cfg_argv_dict"])
+@pytest.mark.parametrize("bad", [
+    False, np.bool_(True), np.ma.masked, np.nan, np.int32(1), np.timedelta64(1, "s"),
+    datetime.timedelta(days=1), datetime.datetime(2026, 1, 1), 1j, "invalid",
+])
+def test_merge_requires_mappings(manager, field, bad):
+    manager.ApplicationInputFile = "not-a-file"
+    manager.ApplicationInputFile_dict = {}
+    manager.get_custom_file({})
+    inputs = {"run_dict": {}, "cfg_argv_dict": {}}
+    inputs[field] = bad
+    with pytest.raises(ValueError, match=field):
+        manager.generateYMLInput(**inputs)
+
+
+def test_merge_requires_override_mapping_even_without_run_values(manager):
+    manager.ApplicationInputFile = "not-a-file"
+    manager.ApplicationInputFile_dict = {}
+    manager.get_custom_file(None)
+    with pytest.raises(ValueError, match="cfg_argv_dict"):
+        manager.generateYMLInput(None, None)
+
+
 def test_repeated_options_preserve_sibling_overrides():
     args = parse_cli_arguments(
         ["--loads", "case.force=150", "--loads", "case.speed=10"]

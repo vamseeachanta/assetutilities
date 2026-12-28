@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""
+"""/git-sync
 Local Slash Commands for Git Operations
 Available in this repository
 """
@@ -27,7 +27,7 @@ class LocalGitCommands:
             return False, str(e)
     
     def git_sync(self):
-        """/git-sync - Sync this repository"""
+        """Sync this repository."""
         print(f"🔄 Syncing {self.repo_name}...")
         
         cmds = [

@@ -158,6 +158,29 @@ def test_nested_alias_survives_saved_yaml_round_trip(tmp_path, from_file):
         assert result["Analysis"]["basename"] == "yml_utilities"
 
 
+@pytest.mark.parametrize("overrides", [
+    {"basename": "file_management"},
+    {"meta": {"basename": "file_management"}},
+], ids=["top-level", "nested"])
+def test_override_survives_inherited_metadata_on_reload(tmp_path, overrides):
+    defaults = tmp_path / "defaults.yml"
+    defaults.write_text(
+        "meta: {basename: yaml_utilities, project: example}\n"
+        "selected: '{{ meta.basename }}'\n", encoding="utf-8",
+    )
+    source = tmp_path / "input.yml"
+    source.write_text(
+        "basename: yaml_utilities\nfile_management: {flag: false}\n"
+        f"default_yaml: {defaults.as_posix()}\n", encoding="utf-8",
+    )
+    first = engine(inputfile=str(source), overrides=overrides)
+    second = engine(inputfile=str(tmp_path / "results" / "input.yml"))
+    for result in (first, second):
+        assert result["basename"] == result["Analysis"]["basename"] == "file_management"
+        assert result["meta"] == {"basename": "file_management", "project": "example"}
+        assert result["selected"] == "file_management"
+
+
 @pytest.mark.parametrize("args", [
     ["--basename", "file_management"],
     ["--meta", "basename=file_management"],

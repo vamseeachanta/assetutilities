@@ -6,7 +6,7 @@ from os import PathLike, fspath
 from typing import Any, Optional
 
 # Reader imports
-from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
+from assetutilities.common.ApplicationManager import ConfigureApplicationInputs, _meta
 
 # Loguru logging shim (issue #28). Drop-in replacement for `logging.info(...)`;
 # the run-log file is still configured by ApplicationManager via set_logging.
@@ -22,24 +22,14 @@ app_manager = ConfigureApplicationInputs()
 wwyaml = WorkingWithYAML()
 
 
-def _meta(source: Mapping[str, Any], name: str) -> Mapping[str, Any]:
-    """Read optional mapping metadata from a named configuration mapping."""
-    meta = source.get("meta", {})
-    if not isinstance(meta, Mapping):
-        raise ValueError(f"{name} meta must be a mapping, not {type(meta).__name__}")
-    return meta
-
-
 def _selectors(
     source: Mapping[str, Any], name: str
 ) -> tuple[str, type[EngineRunner]] | None:
     """Resolve a named mapping's optional, matching registered runner names."""
-    if not isinstance(source, Mapping):
-        raise ValueError(f"{name} must be a mapping")
+    meta = _meta(source, name)
     found = []
     if "basename" in source:
         found.append(source["basename"])
-    meta = _meta(source, name)
     if "basename" in meta:
         found.append(meta["basename"])
     if len(found) == 2 and not (
@@ -82,7 +72,8 @@ def engine(
     occur. Omit ``meta`` or give a mapping, including an empty one. Null is
     invalid. Both sources are validated before setup. An override wins over
     a valid input name and may supply a missing one. The selected spelling
-    survives the merge with packaged defaults.
+    replaces any inherited selector from packaged defaults or ``default_yaml``
+    before placeholders are resolved and the configuration is saved.
 
     Paths are nonempty text or text path objects. ``root_folder`` redirects
     outputs and is required for embedded runs. The three switches accept
@@ -139,17 +130,12 @@ def engine(
         fm = FileManagement()
         cfg_base = fm.router(cfg_base)
     elif config_flag:
-        # Merge the selected spelling last, even when a nested alias shares
-        # a defaults file whose top-level basename uses the canonical name.
-        overrides = {**overrides, "basename": basename}
-        if "basename" in _meta(cfg, "cfg"):
-            overrides["meta"] = {**overrides.get("meta", {}), "basename": basename}
         fm = FileManagement()
         cfg_base = app_manager.configure(
             cfg,
             library_name,
             basename,
-            deepcopy(overrides),
+            deepcopy({**overrides, "basename": basename}),
             inputfile if loaded_from_file else None,
             root_folder=root_folder,
         )
