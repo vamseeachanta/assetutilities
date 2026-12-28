@@ -532,6 +532,62 @@ def test_empty_interval_rule_is_refused():
         _recovery_factor(quality_rule="1..0")
 
 
+@pytest.mark.parametrize("rule,endpoint,outside", [
+    ("0..1", Decimal("1"), Decimal("1.00000000000000006")),
+    ("0..1", Decimal("1"), Decimal("1.0000000000000000001")),
+    ("rule:reject_if_nan_or_negative", Decimal("-0"), Decimal("-1E-400")),
+    ("0.100000000000000001..1", Decimal("0.100000000000000001"), Decimal("0.1")),
+    ("0..9007199254740992", np.uint64(2**53), np.uint64(2**53 + 1)),
+], ids=["above-one", "above-one-tiny", "below-zero", "decimal-bound", "large-integer"])
+def test_quality_rules_compare_exact_values(rule, endpoint, outside):
+    definition = _recovery_factor(quality_rule=rule)
+    assert _admitted(definition, endpoint)
+    observation = _observation(definition, value=endpoint)
+    observation["value"] = int(outside) if isinstance(outside, np.integer) else outside
+    body = {k: v for k, v in observation.items()
+            if k not in ("metric_observation_id", "derivation_evidence")}
+    observation["metric_observation_id"] = identity.canonical_digest("metric_observation_id", body)
+    store = metrics.MetricDefinitionStore()
+    store.register(definition)
+    assert not metrics.population_eligible(
+        terminal_status="succeeded", run_algorithm_id=definition["algorithm_id"],
+        observation=observation, store=store,
+    )
+    with pytest.raises(metrics.MetricsError, match="measurement"):
+        _admitted(definition, outside)
+    with pytest.raises(metrics.MetricsError, match="measurement"):
+        _admitted(_recovery_factor(quality_rule=rule, data_type="vector"), [endpoint, outside])
+
+
+@pytest.mark.parametrize("rule", [
+    "1.0000000000000000001..1", "0..1 ", " 0..1", "0 .. 1", "1e-3..1", ".5..1", "[0, 1]",
+])
+def test_invalid_interval_cannot_become_a_descriptive_rule(rule):
+    with pytest.raises(metrics.MetricsError, match="quality_rule"):
+        _recovery_factor(quality_rule=rule)
+
+
+@pytest.mark.parametrize("field", ["value", "uncertainty"])
+def test_numeric_fields_fail_closed_on_invalid_scalars(registered_observation, field):
+    observation, eligible = registered_observation
+    for bad in (
+        True, np.bool_(True), np.ma.masked, None, np.float32("nan"), Decimal("sNaN"),
+        np.timedelta64(1, "ns"), np.datetime64("NaT"), 1j, "1.0x", 10**400,
+    ):
+        value = bad if field == "value" else {"kind": "stddev", "value": bad, "unit": "m"}
+        observation[field] = value
+        assert not eligible()
+        with pytest.raises(metrics.MetricsError):
+            _observation(_definition(), **{field: value})
+
+
+def test_run_id_must_be_nonblank_text():
+    for invalid in (None, True, np.bool_(False), np.ma.masked, np.nan, np.timedelta64(1, "ns"),
+                    np.datetime64("NaT"), 1j, "  "):
+        with pytest.raises(metrics.MetricsError, match="run_id"):
+            _observation(_definition(), run_id=invalid)
+
+
 @pytest.mark.parametrize("evidence", [
     float("nan"), None, "", "  ", {}, [], 0, 1.5, True, {"from": float("nan")},
 ])
@@ -544,6 +600,40 @@ def test_nonfinite_evidence_cannot_enter_population(registered_observation):
     observation, eligible = registered_observation
     observation["derivation_evidence"] = float("nan")
     assert not eligible()
+
+
+@pytest.mark.parametrize("empty", [
+    {"from": None}, {"x": None}, [None], [""], {"": ""}, [[]], [{}],
+    {"from": [None, None]}, ({"steps": [None, " \u3000", {}]},), [False],
+])
+def test_empty_evidence_cannot_enter_population(registered_observation, empty):
+    observation, eligible = registered_observation
+    observation["derivation_evidence"] = empty
+    assert not eligible()
+    with pytest.raises(metrics.MetricsError, match="derivation_evidence"):
+        _observation(_definition(), derivation_evidence=empty)
+
+
+@pytest.mark.parametrize("field", ["derivation", "applicability", "derivation_evidence"])
+@pytest.mark.parametrize("invalid", [
+    [None], {"from": [None, "", {}, (" ",)]}, {"from": "primary", "other": [True]},
+], ids=["null", "nested-empty", "boolean"])
+def test_structured_fields_require_content_and_validate_every_leaf(field, invalid):
+    def build(record):
+        if field == "derivation_evidence":
+            return _observation(_definition(), derivation_evidence=record)
+        return _definition(**{field: record})
+
+    for record in ({"commit": "abc", "note": None}, [None, {"offset": 0}], (Decimal("0"),)):
+        assert build(record)[field] == record
+    for bad in (
+        np.bool_(False), np.ma.masked, float("nan"), Decimal("NaN"), np.timedelta64(1, "ns"),
+        np.datetime64("2020-01-01"), 1j, "2 m",
+    ):
+        with pytest.raises(metrics.MetricsError):
+            build({"from": "primary", "other": [bad]})
+    with pytest.raises(metrics.MetricsError):
+        build(invalid)
 
 
 @pytest.mark.parametrize("field", ["unit_or_dimension", "quality_rule", "meaning", "label"])
