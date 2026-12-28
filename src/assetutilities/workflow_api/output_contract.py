@@ -7,8 +7,8 @@ This module implements the on-main
 ``identity.output_equality`` + ``failure_policy`` blocks. It OWNS the
 ``output_equality_digest`` (which #3428 references while owning the
 ``mismatch -> reject_without_mutation`` POLICY, reused verbatim here via
-:func:`identity.assert_output_equality`). It is stdlib-only (``hashlib``, ``re``
-plus :mod:`identity`), matching :mod:`envelope`, :mod:`identity`, :mod:`artifact`.
+:func:`identity.assert_output_equality`). It uses :mod:`identity` for canonical serialization
+and :mod:`assetutilities.calculations._checks` for numeric validation.
 
 Design invariants (from the approved+remediated #3431 plan):
 
@@ -51,9 +51,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 import hashlib
-import math
+import numbers
 import re
 
+from assetutilities.calculations._checks import require_finite
 from assetutilities.workflow_api import identity
 
 # ---- on-main contract constants -------------------------------------------
@@ -119,7 +120,7 @@ def is_curated_label(label: Any) -> bool:
     An unlabeled or unknown output defaults to EXCLUDED (fail-closed): it is never
     recorded and never contributes to the equality digest.
     """
-    return label in CURATED_LABELS
+    return isinstance(label, str) and label in CURATED_LABELS
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +158,7 @@ def _validate_artifact_refs(artifact_refs: Any) -> list[dict[str, Any]]:
 
 
 def _validate_exclusion_rule(rule: Any) -> dict[str, str]:
-    """A digest exclusion is permitted ONLY via a declared + justified rule."""
+    """Require a dict with nonblank text for both rule_id and justification."""
     if not isinstance(rule, dict):
         raise OutputContractError(
             "digest_contribution 'excluded' requires a declared exclusion_rule dict "
@@ -165,10 +166,10 @@ def _validate_exclusion_rule(rule: Any) -> dict[str, str]:
         )
     rule_id = rule.get("rule_id")
     justification = rule.get("justification")
-    if not rule_id or not isinstance(rule_id, str):
-        raise OutputContractError("exclusion_rule requires a non-empty 'rule_id'")
-    if not justification or not isinstance(justification, str):
-        raise OutputContractError("exclusion_rule requires a non-empty 'justification'")
+    if not isinstance(rule_id, str) or not rule_id.strip():
+        raise OutputContractError("exclusion_rule requires a nonblank 'rule_id'")
+    if not isinstance(justification, str) or not justification.strip():
+        raise OutputContractError("exclusion_rule requires a nonblank 'justification'")
     return {"rule_id": rule_id, "justification": justification}
 
 
@@ -260,18 +261,21 @@ def _resolve_contribution(digest_contribution, exclusion_rule):
 # ---------------------------------------------------------------------------
 
 def _type_ok(spec: str, value: Any) -> bool:
+    """Check a native field type. Numeric fields require finite real scalars
+    in float range, including NumPy scalars. Integers require integral types.
+    """
     if spec == "any":
         return True
     if spec == "null":
         return value is None
     if spec == "boolean":
         return isinstance(value, bool)
-    if spec == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if spec == "number":
-        return (isinstance(value, int) and not isinstance(value, bool)) or (
-            isinstance(value, float) and math.isfinite(value)
-        )
+    if spec in ("integer", "number"):
+        try:
+            require_finite("value", value)
+        except (ValueError, OverflowError):
+            return False
+        return spec == "number" or isinstance(value, numbers.Integral)
     if spec == "string":
         return isinstance(value, str)
     if spec == "array":
@@ -339,12 +343,16 @@ def output_equality_digest(
     Default (``raw_bytes_sha256``) = ``sha256(identity.canonicalize(sorted list of
     the per-artifact sha256 content_digests of every digest-eligible curated
     output))`` -- a digest-of-sorted-digests, boundary-safe (NOT raw concatenation).
-    Only outputs that are curated AND ``digest_contribution == included`` are counted.
+    Only curated outputs contribute. A missing or null contribution means
+    included. An exclusion needs a nonblank rule ID and justification.
+    Publication separately rejects any uncurated record in its output list.
 
     A semantic canonicalizer is honoured ONLY when fully declared (the five
     :data:`SEMANTIC_EXCEPTION_REQUIRED` fields); its ``semantic_hash`` becomes the
     digest. Undeclared normalization is presentation_only and never alters equality.
-    Returns ``{"algorithm", "version", "digest", "input_digest_count"}``.
+    Raw results include the number of digests. Semantic results instead carry
+    the approval and raw hash, which must match the sorted digest list or,
+    for a single artifact, the artifact's own digest.
     """
     content_digests = []
     for record in outputs:
@@ -471,7 +479,14 @@ _VOL_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?
 _VOL_PID = re.compile(r"\bpid[=: ]\s*\d+", re.IGNORECASE)
 _VOL_HOST = re.compile(r"\bhost[=: ]\s*\S+", re.IGNORECASE)
 _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
-_VOL_UNIX_PATH = re.compile(r"(?<![\w./-])(?:/[\w.\-]+)+/?")
+# A single slash token after a quantity can be a denominator ("2 N /m2",
+# "2 /s"). Keep that alternative intact. Multi-part paths and file URIs
+# remain volatile, including when a number precedes the path.
+_VOL_UNIX_PATH = re.compile(
+    r"(?P<quantity>\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+    r"(?:[ \t]*[A-Za-zµμ°Ω%]+\d*)?[ \t]+/\w+)(?![\w/-]|\.\w)"
+    r"|(?:(?<![\w./-])|(?<=file://))(?:/[\w.\-]+)+/?"
+)
 
 # Markers after which the remainder of a file path is an importable module path.
 _MODULE_ROOT_MARKERS = ("site-packages/", "dist-packages/")
@@ -485,7 +500,7 @@ def _strip_volatile(text: str) -> str:
     text = _VOL_PID.sub("pid=<pid>", text)
     text = _VOL_HOST.sub("host=<host>", text)
     text = _VOL_WIN_PATH.sub("<path>", text)
-    text = _VOL_UNIX_PATH.sub("<path>", text)
+    text = _VOL_UNIX_PATH.sub(lambda m: m["quantity"] or "<path>", text)
     return text
 
 
@@ -517,9 +532,12 @@ def _module_from_file(path: str) -> str:
 
 
 def _normalize_frame(frame: Any) -> str:
-    """Reduce a stack frame to ``module.func`` (drop file path + line number)."""
+    """Use a frame dict with nonblank module or file and optional function text."""
     if not isinstance(frame, dict):
         raise OutputContractError("each frame must be a dict")
+    for key in ("module", "file", "filename", "func", "name"):
+        if key in frame and (not isinstance(frame[key], str) or not frame[key].strip()):
+            raise OutputContractError(f"frame {key} must be nonblank text")
     func = frame.get("func") or frame.get("name") or "<unknown>"
     module = frame.get("module")
     if not module:
@@ -535,11 +553,27 @@ def failure_signature(
 ) -> str:
     """Compute a stable, cross-machine failure signature.
 
-    Strips volatile paths/timestamps/pids/hosts from ``detail`` and normalizes each
+    Phase and code are nonblank text. Detail is empty or nonblank text.
+    Frames are an iterable of dicts with a module or file and optional
+    function name. Each supplied name or path must be nonblank text.
+
+    Preserves unit denominators, including spaced forms like ``2 N /m2`` and
+    ``2 /min``. Strips volatile paths/timestamps/pids/hosts and normalizes each
     stack frame to its module ``qualname`` (``module.func``, dropping file path and
     line number) so the same fault hashes identically on any machine. The result is
     versioned (``fsig-1:<hex>``).
     """
+    for key, value in (("phase", phase), ("code", code)):
+        if not isinstance(value, str) or not value.strip():
+            raise OutputContractError(f"{key} must be nonblank text")
+    if not isinstance(detail, str) or (detail and not detail.strip()):
+        raise OutputContractError("detail must be empty or nonblank text")
+    if isinstance(frames, (str, bytes, dict)):
+        raise OutputContractError("frames must be an iterable of frame dicts")
+    try:
+        frames = iter(frames)
+    except TypeError as exc:
+        raise OutputContractError("frames must be an iterable of frame dicts") from exc
     normalized_frames = [_normalize_frame(f) for f in frames]
     payload = {
         "phase": phase,

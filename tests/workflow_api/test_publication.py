@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import math
 
+import numpy as np
 import pytest
 
 from assetutilities.workflow_api import identity, inputs, artifact, metrics
@@ -265,6 +266,64 @@ def test_projection_rejects_stale_well_count():
     with pytest.raises(projection_mod.ProjectionError, match="equality"):
         _build_projection(**records)
     _build_projection(**records, output_equality_digest=current)
+
+
+@pytest.mark.parametrize("wells", [3, 6])
+@pytest.mark.parametrize("invalid", ["curated_label", "rule_id", "justification"])
+def test_projection_refuses_silent_exclusions(wells, invalid):
+    data = OBJ_BYTES.replace(b"3", str(wells).encode())
+    result = artifact.physical_artifact(
+        data, media_type="application/json", native_format="json",
+        license_evidence_ref=_PUBLIC_EVIDENCE,
+    )
+    digest = result["content_digest"]
+    output = dict(_output_record(), artifact_refs=[{"content_digest": digest}])
+    if invalid == "curated_label":
+        output[invalid] = None
+    else:
+        rule = {"rule_id": "r", "justification": "presentation only"}
+        rule[invalid] = " "
+        output.update(digest_contribution="excluded", exclusion_rule=rule)
+
+    # The three-well input stays fixed. Supply the real bytes of each result
+    # and the same zero-input equality record a silent exclusion would yield.
+    with pytest.raises(projection_mod.ProjectionError, match=invalid):
+        _build_projection(
+            outputs=iter([output]), output_equality_digest=oc.output_equality_digest([]),
+            artifacts=[_artifact_record(), result] if wells != 3 else [result],
+            object_bytes={OBJ_DIGEST: OBJ_BYTES, digest: data},
+        )
+
+
+def test_projection_requires_a_curated_label_on_every_output():
+    included = _output_record()
+    other = _output_record()
+    del other["curated_label"]
+    with pytest.raises(projection_mod.ProjectionError, match="curated_label"):
+        _build_projection(outputs=[included, other])
+    for label in ("scratch", " ", True, np.bool_(True), np.ma.masked, np.nan,
+                  np.int32(1), np.timedelta64(1, "ns"), np.datetime64("NaT"), 1j, {}):
+        other["curated_label"] = label
+        with pytest.raises(projection_mod.ProjectionError, match="curated_label"):
+            _build_projection(outputs=[included, other])
+
+    other.update(curated_label="selected_report", digest_contribution="excluded",
+                 exclusion_rule={"rule_id": "r", "justification": "presentation only"})
+    projection = _build_projection(outputs=[included, other])
+    assert len(projection.outputs) == 2
+    assert projection.output_equality_digest["input_digest_count"] == 1
+
+
+def test_projection_validates_the_raw_digest_count_before_comparing():
+    equality = oc.output_equality_digest([_output_record()])
+    for bad in (True, np.bool_(True), np.timedelta64(1, "ns"), 1.0, np.ma.masked,
+                np.nan, None, np.datetime64("NaT"), 1 + 0j, "1"):
+        with pytest.raises(projection_mod.ProjectionError, match="input_digest_count"):
+            _build_projection(output_equality_digest=dict(equality, input_digest_count=bad))
+    projection = _build_projection(
+        output_equality_digest=dict(equality, input_digest_count=np.int32(1))
+    )
+    assert type(projection.output_equality_digest["input_digest_count"]) is int
 
 
 def test_projection_checks_semantic_raw_hash():

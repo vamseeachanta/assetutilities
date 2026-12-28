@@ -311,8 +311,19 @@ class RunProjection:
 # builder (strict identity + object integrity)
 # ---------------------------------------------------------------------------
 
-def _check_output_equality(outputs, supplied):
-    """Recompute raw equality, including the raw binding of semantic results."""
+def _check_output_equality(outputs: tuple, supplied: dict) -> dict:
+    """Verify curated records and return their recomputed raw or semantic digest.
+
+    The supplied record must match exactly. Raw counts must be finite
+    integral scalars, since e.g. True compares equal to a count of one.
+    """
+    # The digest filters out uncurated records. Publication retains every
+    # record, so none may be filtered out by its label.
+    for output in outputs:
+        if not isinstance(output, dict) or not output_contract.is_curated_label(
+            output.get("curated_label")
+        ):
+            raise ProjectionError("each output requires an allowed curated_label")
     if not isinstance(supplied, dict):
         raise ProjectionError("output equality must be a digest record")
     declaration = None
@@ -327,6 +338,12 @@ def _check_output_equality(outputs, supplied):
             "explicit_approval": supplied.get("explicit_approval"),
         }
     try:
+        if declaration is None:
+            output_contract.assert_payload_conforms(
+                {"fields": {"algorithm": "string", "version": "string",
+                            "digest": "string", "input_digest_count": "integer"}},
+                supplied,
+            )
         expected = output_contract.output_equality_digest(
             outputs, semantic_canonicalizer=declaration
         )
@@ -334,6 +351,7 @@ def _check_output_equality(outputs, supplied):
         raise ProjectionError(f"invalid output equality: {exc}") from exc
     if supplied != expected:
         raise ProjectionError("output equality does not match projected outputs")
+    return expected
 
 
 def build_projection(
@@ -349,7 +367,14 @@ def build_projection(
     metric_store: Any = None,
     evidence: dict[str, Any] | None = None,
 ) -> RunProjection:
-    """Build a strict-identity-bound :class:`RunProjection` from the five records."""
+    """Build a projection for an identity-bearing terminal run.
+
+    Input records must match the identity context. Artifacts must cover
+    exactly the supplied object bytes. Every output must be curated, with
+    references to those artifacts and a matching equality record. Observations
+    require a store and must match this run and their registered definitions.
+    Record iterables may be single-use. Evidence is optional metadata.
+    """
     if terminal_status not in identity.IDENTITY_BEARING_STATUSES:
         raise ProjectionError(
             f"terminal_status {terminal_status!r} is not identity-bearing "
@@ -397,7 +422,7 @@ def build_projection(
     if set(object_bytes) != digests:
         raise ProjectionError("object_bytes contains an object without a projected artifact")
 
-    _check_output_equality(outputs, output_equality_digest)
+    output_equality_digest = _check_output_equality(outputs, output_equality_digest)
 
     # every output artifact_ref must resolve to a projected artifact
     for out in outputs:

@@ -775,3 +775,71 @@ def test_diagnostics_require_individual_digests(digests):
         output_contract.make_failure_normalization(**record)
     with pytest.raises(output_contract.OutputContractError, match="diagnostic"):
         output_contract.assert_status_requirements("reproducible_failure", record)
+
+
+_INVALID_NUMBERS = (
+    True, np.bool_(False), np.ma.masked, None, np.nan, np.timedelta64(1, "ns"),
+    np.datetime64("2026-01-01"), 1j,
+)
+_INVALID_TEXT = (*_INVALID_NUMBERS, np.int32(3))
+
+
+@pytest.mark.parametrize("field", ["rule_id", "justification"])
+def test_exclusion_requires_nonblank_text_at_construction_and_replay(field):
+    for bad in (" ", "\t\n\u3000", "", *_INVALID_TEXT):
+        rule = {"rule_id": "r", "justification": "presentation only"}
+        rule[field] = bad
+        changes = dict(digest_contribution="excluded", exclusion_rule=rule)
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            _curated_output(**changes)
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            output_contract.output_equality_digest([dict(_curated_output(), **changes)])
+
+
+@pytest.mark.parametrize("kind", ["number", "integer"])
+def test_numeric_fields_require_finite_scalars_and_accept_numpy_integers(kind):
+    schema = _schema(fields={"depth_m": kind, "name": "string"})
+    assert output_contract.assert_payload_conforms(schema, {"depth_m": np.int32(3)})
+    with pytest.raises(output_contract.OutputContractError, match="missing required field"):
+        output_contract.assert_payload_conforms(schema, {"name": "A"})
+    for bad in (*_INVALID_NUMBERS, "3m", "2026-01-01", "12:00", np.float32("inf")):
+        with pytest.raises(output_contract.OutputContractError, match="depth_m"):
+            output_contract.assert_payload_conforms(schema, {"depth_m": bad})
+
+
+@pytest.mark.parametrize("left,right", [
+    ("stress = 2 N /m2", "stress = 2 N /mm2"),
+    ("rate = 2 /s", "rate = 2 /min"),
+    ("pressure = 2.5e-3 kN  /m²", "pressure = 2.5e-3 kN  /mm²"),
+])
+def test_failure_signature_keeps_spaced_denominators(left, right):
+    args = dict(phase="solve", code="overload")
+    assert output_contract.failure_signature(**args, detail=left) != (
+        output_contract.failure_signature(**args, detail=right)
+    )
+
+
+def test_failure_signature_normalizes_paths_alongside_units():
+    args = dict(phase="solve", code="overload")
+    left = "stress = 2 N /m2 in file:///tmp/a and /opt/results/a"
+    right = "stress = 2 N /m2 in file:///home/user/b and /var/log/b"
+    assert output_contract.failure_signature(**args, detail=left) == (
+        output_contract.failure_signature(**args, detail=right)
+    )
+
+
+@pytest.mark.parametrize("field", ["phase", "code", "detail", "frames"])
+def test_failure_signature_rejects_invalid_inputs(field):
+    for bad in (" \t", *_INVALID_TEXT):
+        args = dict(phase="solve", code="overload", detail="stress = 2 N /m2")
+        args[field] = bad
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            output_contract.failure_signature(**args)
+
+
+@pytest.mark.parametrize("field", ["module", "func", "file", "filename", "name"])
+def test_failure_signature_refuses_invalid_frame_text(field):
+    for bad in (" \t", *_INVALID_TEXT):
+        frame = {"module": "solver", field: bad}
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            output_contract.failure_signature(phase="solve", code="overload", frames=[frame])
