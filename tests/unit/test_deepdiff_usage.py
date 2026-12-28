@@ -102,6 +102,73 @@ def test_approx_refuses_mapping_in_place_of_sequence():
     assert {"loads": [1.0]} != pytest_approx_float_dict({"loads": 1.0})
     assert {"loads": True} != pytest_approx_float_dict({"loads": 1.0})
 
+    flags = pytest_approx_float_dict({"flags": np.array([1.0, 0.0])})
+    assert {"flags": [True, False]} != flags
+    assert {"flags": [True, 0.0]} != flags
+    assert {"flags": np.array([True, False])} != flags
+
+
+def test_approx_refuses_array_in_place_of_nested_mapping():
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    comparison = pytest_approx_float_dict({"x": {"a": 1.0, "b": 2.0}})
+    actual = {"x": np.array([1.0, 2.0])}
+    assert actual != comparison
+    assert comparison != actual
+
+
+def test_approx_array_checks_each_leaf_before_conversion():
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    expected = {"table": np.array([[1.0, np.nan], [0.0, np.nan]])}
+    actual = {"table": [[np.int32(1), np.nan], [np.int32(0), np.nan]]}
+    assert actual != pytest_approx_float_dict(expected)
+    comparison = pytest_approx_float_dict(expected, nan_ok=True)
+    assert actual == comparison
+    actual["table"][1][0] = np.bool_(False)
+    assert actual != comparison
+    assert comparison != actual
+
+    flags = pytest_approx_float_dict({"flags": np.array([True, False])})
+    assert {"flags": [np.bool_(True), False]} == flags
+    assert {"flags": [True, 0]} != flags
+    mixed = pytest_approx_float_dict({"flags": np.array([True, 0.0], dtype=object)})
+    assert {"flags": [True, np.int32(0)]} == mixed
+    assert {"flags": [1.0, False]} != mixed
+
+
+@pytest.mark.parametrize(
+    "actual",
+    [
+        np.ma.array([1.0], mask=[True]),
+        np.array([np.timedelta64(1, "ns")]),
+        [1 + 0j],
+        [None],
+    ],
+)
+def test_approx_array_refuses_non_real_results(actual):
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    assert {"loads": actual} != pytest_approx_float_dict({"loads": np.array([1.0])})
+
+
+def test_approx_array_refuses_masked_rows_even_with_nan_ok():
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    comparison = pytest_approx_float_dict(np.array([[1.0, np.nan]]), nan_ok=True)
+    assert comparison != [np.ma.array([1.0, np.nan], mask=[False, True])]
+    assert comparison != [[1.0, np.ma.masked]]
+    masked = pytest_approx_float_dict(np.ma.array([1.0], mask=[True]))
+    assert masked != [np.array(None)]
+
+
+def test_approx_array_integer_difference_does_not_wrap():
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    comparison = pytest_approx_float_dict(np.array([1], dtype=np.uint32), abs=1)
+    assert np.array([2], dtype=np.uint32) == comparison
+    assert np.array([3], dtype=np.uint32) != comparison
+
 
 def test_approx_compares_nested_tables():
     from assetutilities.common.pytest_utilities import pytest_approx_float_dict

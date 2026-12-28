@@ -5,6 +5,7 @@ import datetime
 import sys
 import types
 
+import numpy as np
 import pandas as pd
 import pytest
 from assetutilities.common.file_edit_split import FileSplit
@@ -75,6 +76,29 @@ class TestAsciiLines:
         cfg = {"io": path, "filter": {"delimiter": " ", "column": 2, "data_type": "float"}}
         with pytest.raises(ValueError, match="one record"):
             rd.from_ascii_file_get_value(cfg)
+
+    @pytest.mark.parametrize("column", [np.int32(2), np.int64(2)])
+    def test_numpy_integer_column(self, rd, text_file, column):
+        cfg = {
+            "io": text_file,
+            "end_line": 1,
+            "filter": {"delimiter": " ", "column": column, "data_type": "float"},
+        }
+        assert rd.from_ascii_file_get_value(cfg) == 1.0
+
+    @pytest.mark.parametrize(
+        "option",
+        [
+            {"text": None},
+            {"delimiter": None},
+            {"data_type": "floatt"},
+            {"text": "l1 nan"},
+        ],
+    )
+    def test_invalid_scalar_field(self, option):
+        cfg = {"text": "l1 1", "delimiter": " ", "column": 2, "data_type": "float"}
+        with pytest.raises(ValueError):
+            FromString().get_value_by_delimiter({**cfg, **option})
 
     @pytest.mark.parametrize("column", [0, -1, True, 3, 1.5])
     def test_invalid_scalar_column(self, rd, text_file, column):

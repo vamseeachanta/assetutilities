@@ -1,4 +1,4 @@
 - Reject conflicting embedded PDF outputs before writing, copy single filenames intact, and preserve existing files on incomplete downloads.
 - Respect console-only logging and empty logging settings, and record standard logging warnings in the run log.
-- Check nested result keys and repeated values, and use the public pytest comparison API. Approximate comparisons require the same structure (mapping keys, sequence length, array shape), compare nested tables element by element, and refuse invalid tolerances.
-- Reject ambiguous ASCII scalars, invalid columns, missing split markers and uneven rows. Keep unnamed DataFrame columns and return no lines for an end before the first record.
+- Check nested result keys and repeated values using public comparison APIs. Approximate comparisons check array shape and individual values, keep Booleans distinct from numbers even in mixed lists, and reject masked entries and invalid tolerances.
+- Accept one-based Python and NumPy integer columns. Reject ambiguous ASCII scalars, nonfinite float fields, invalid column settings, missing split markers and uneven rows. Keep unnamed DataFrame columns and return no lines for an end before the first record.

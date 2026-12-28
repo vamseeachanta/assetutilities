@@ -5,11 +5,12 @@ imports in a normal install without the ``test`` extra (#254).
 """
 
 from collections.abc import Mapping, Sequence
+from numbers import Number
 
 import deepdiff
 import numpy as np
 
-from assetutilities.calculations._checks import require_non_negative
+from assetutilities.calculations._checks import require_finite, require_non_negative
 
 
 def _pytest():
@@ -45,8 +46,10 @@ def pytest_approx_float_dict(expected, rel=None, abs=None, nan_ok=False):
     ``expected`` may nest mappings, lists, tuples and NumPy arrays to any depth.
     A result matches only when it has the same structure: a mapping with the
     same keys, a sequence of the same length, or an array of the same shape.
-    Tolerances apply to the scalar leaves through ``pytest.approx``; a Boolean
-    leaf matches only a Boolean, and a number only a non-Boolean.
+    Tolerances apply to finite real leaves, including NumPy integers. NaN
+    matches NaN only with ``nan_ok=True``. Masked entries never match.
+    Booleans match only Booleans. Other data such as text and ``None`` use
+    exact equality and cannot stand in for numbers.
 
     ``rel`` and ``abs`` are ``None`` or finite numbers of zero or more.
     ``nan_ok`` is ``True`` or ``False``. Anything else raises ``ValueError``.
@@ -93,9 +96,13 @@ class _ApproxBase:
 
 
 class _ApproxLeaf(_ApproxBase):
-    """A scalar leaf: refuse containers, then use pytest's tolerance."""
+    """Apply numeric tolerances only to real scalar pairs, never to Booleans."""
 
     def __init__(self, expected, rel, abs, nan_ok):
+        # Do tolerance arithmetic with Python integers to avoid NumPy wraparound.
+        # In particular, never unbox a duration as its integer tick count.
+        if isinstance(expected, np.generic) and expected.dtype.kind in "iuf":
+            expected = expected.item()
         self.expected = expected
         self._approx = _pytest().approx(expected, rel=rel, abs=abs, nan_ok=nan_ok)
 
@@ -104,6 +111,18 @@ class _ApproxLeaf(_ApproxBase):
             return False
         if _is_bool(actual) != _is_bool(self.expected):
             return False
+        if _is_bool(self.expected):
+            return bool(actual == self.expected)
+        if isinstance(self.expected, Number) or isinstance(actual, Number):
+            for value in (self.expected, actual):
+                if isinstance(value, (float, np.floating)) and np.isnan(value):
+                    continue  # pytest.approx applies nan_ok
+                try:
+                    require_finite("leaf", value)
+                except ValueError:
+                    return False
+            if isinstance(actual, np.generic):
+                actual = actual.item()
         return bool(actual == self._approx)
 
     def __repr__(self):
@@ -124,38 +143,50 @@ class _ApproxSequence(_ApproxBase):
             return False
         if len(actual) != len(self.expected):
             return False
-        return all(item == expected for item, expected in zip(actual, self.expected))
+        return all(expected == item for expected, item in zip(self.expected, actual))
 
     def __repr__(self):
         return repr(self.expected)
 
 
 class _ApproxArray(_ApproxBase):
-    """A NumPy array: same shape, then pytest's element-wise tolerance."""
+    """Match an array or non-text sequence of the same shape, preserving leaf types."""
 
     def __init__(self, expected, rel, abs, nan_ok):
         self.expected = expected
-        self._approx = _pytest().approx(expected, rel=rel, abs=abs, nan_ok=nan_ok)
+        self.options = dict(rel=rel, abs=abs, nan_ok=nan_ok)
 
     def __eq__(self, actual):
-        if isinstance(actual, Mapping) or not (
-            isinstance(actual, np.ndarray) or _is_sequence(actual)
-        ):
+        if np.ma.is_masked(self.expected) or np.ma.is_masked(actual):
             return False
-        try:
-            shape = np.shape(actual)
-        except ValueError:  # ragged nesting has no shape
+        if isinstance(actual, np.ndarray):
+            if actual.shape != self.expected.shape:
+                return False
+            if actual.ndim == 0:
+                return _ApproxLeaf(self.expected[()], **self.options) == actual[()]
+        elif isinstance(actual, Mapping) or not _is_sequence(actual) or self.expected.ndim == 0:
             return False
-        if shape != self.expected.shape:
+        elif len(actual) == 0:
+            # An empty list has shape (0,), with no evidence of trailing axes.
+            return self.expected.shape == (0,)
+        elif len(actual) != len(self.expected):
             return False
-        return bool(np.asarray(actual) == self._approx)
+
+        # Compare the original items lazily. np.asarray([True, 0.0]) would
+        # erase the Boolean before the scalar comparison can check it.
+        return all(
+            _approx(expected, **self.options) == item
+            for expected, item in zip(self.expected, actual)
+        )
 
     def __repr__(self):
-        return repr(self._approx)
+        return repr(_pytest().approx(self.expected, **self.options))
 
 
 class ApproxNestedMapping(dict):
     """Use dictionary equality for keys and the nested comparison for values."""
+
+    __array_ufunc__ = None  # A NumPy result cannot match a mapping element by element.
 
     def __init__(self, expected, rel=None, abs=None, nan_ok=False):
         super().__init__(
