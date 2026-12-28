@@ -1,6 +1,7 @@
 # ABOUTME: Tests for the counts and the configuration file of DataValidator.
 # ABOUTME: Blank cells are missing data and must not count as wrong types too.
 
+import numpy as np
 import pandas as pd
 import pytest
 from assetutilities.common.validation import DataValidator
@@ -135,3 +136,46 @@ def test_invalid_numeric_configuration_fails_validation(tmp_path, fields):
     result = DataValidator(path).validate_dataframe(pd.DataFrame({"depth": ["bad"]}))
     assert result["valid"] is False
     assert "numeric_fields" in result["issues"][0]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pd.to_datetime(["2026-01-01", "2026-01-02"]),
+        pd.to_timedelta([1, 2], unit="ns"),
+        [1 + 2j, 3 + 0j],
+        pd.Series([np.ma.masked, np.bool_(False)], dtype=object),
+    ],
+)
+def test_non_measurements_cannot_satisfy_required_depth(values):
+    validator = DataValidator()
+    validator.config = {"validation": {"numeric_fields": "depth"}}
+    result = validator.validate_dataframe(
+        pd.DataFrame({"depth": values}), required_fields=["depth"]
+    )
+    assert result["valid"] is False
+    assert result["type_issues"] == ["depth: 2 non-numeric values"]
+    assert result["quality_score"] == 95
+
+
+def test_categorical_numeric_text_and_missing_categories_are_scored():
+    validator = DataValidator()
+    for values, valid, score in [
+        (["42", "42"], True, 100),
+        ([None, np.nan], False, 60),
+        ([np.int32(42), np.int32(42)], True, 100),
+    ]:
+        df = pd.DataFrame({"value": pd.Series(values, dtype="category")})
+        result = validator.validate_dataframe(df, required_fields=["value"])
+        assert result["valid"] is valid
+        assert result["quality_score"] == score
+        assert "type_issues" not in result
+
+
+def test_mixed_objects_count_invalid_measurements_separately_from_blanks():
+    values = [np.int32(42), "1.25", np.timedelta64(1, "ns"), 2j, "bad", None]
+    df = pd.DataFrame({"value": pd.Series(values, dtype=object)})
+    result = DataValidator().validate_dataframe(df, required_fields=["value"])
+    assert result["type_issues"] == ["value: 3 non-numeric values"]
+    assert result["missing_data"] == {"value": 1 / 6}
+    assert result["valid"] is True

@@ -5,6 +5,10 @@ from __future__ import annotations
 from numbers import Integral
 from typing import Any, Optional
 
+import pandas as pd
+
+from assetutilities.calculations._checks import require_finite, require_in_range
+
 
 class FromString:
     def using_regex(self, ref_text: str, string: str) -> Optional[str]:
@@ -39,18 +43,21 @@ class FromString:
         return new_string
 
     def get_value_by_delimiter(self, cfg: dict[str, Any]) -> Any:
+        """Select a one-based integer field in delimited text.
 
+        A space splits on whitespace. Float fields must contain finite
+        numeric text. Other fields are returned as text.
+        """
         delimiter = cfg["delimiter"]
         fields = cfg["text"].split(None if delimiter == " " else delimiter)
         column = cfg["column"]
-        if (
-            isinstance(column, bool)
-            or not isinstance(column, Integral)
-            or not 1 <= column <= len(fields)
-        ):
+        require_in_range("column", column, 1, len(fields))
+        if not isinstance(column, Integral):
             raise ValueError(f"column must be an integer from 1 to {len(fields)}")
         result = fields[int(column) - 1]
-        return float(result) if cfg["data_type"] == "float" else result
+        if cfg["data_type"] == "float":
+            return require_finite("field", pd.to_numeric(result, errors="coerce"))
+        return result
 
     def remove_next_line_values(self, text: str) -> str:
         return text.replace("\n", "")

@@ -1,6 +1,7 @@
 """Regression tests for measurement arithmetic, selection and serialization."""
 
 import json
+from datetime import datetime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -64,8 +65,8 @@ def test_boolean_coordinates_have_no_position():
 @pytest.mark.parametrize("frame", [False, True])
 def test_linear_transforms_refuse_booleans(field, bad, frame):
     cfg = {"data": [10, 20], "scale": 2, "shift": 1, field: bad}
-    expected = "P row" if field == "data" else field
-    with pytest.raises(ValueError, match=expected if frame else "bool"):
+    expected = "P row" if frame and field == "data" else field
+    with pytest.raises(ValueError, match=expected):
         if frame:
             df = pd.DataFrame({"P": cfg.pop("data")})
             Transform().get_transformed_df([{"column": "P", **cfg}], df)
@@ -77,3 +78,118 @@ def test_all_missing_observations_survive_json_export():
     df = pd.DataFrame({"P": [np.nan, np.nan]})
     rows = json.loads(Transform().dataframe_to_json(df, {"index": False}))
     assert rows == [{"P": None}, {"P": None}]
+
+
+@pytest.mark.parametrize(
+    "years,expected",
+    [
+        ([2023, 2023], {"2023": 1, "2023a": 2}),
+        ([2023, 2023.0, "v"], {"2023": 1, "2023.0": 2, "v": 3}),
+        ([2023, "2023", "2023a"], {"2023": 1, "2023aa": 2, "2023a": 3}),
+        ([2023, 2023, "2023a"], {"2023": 1, "2023aa": 2, "2023a": 3}),
+    ],
+)
+def test_transposed_years_get_unique_json_keys(years, expected):
+    transform = Transform()
+    df = pd.DataFrame({"year": years, "v": range(1, len(years) + 1)})
+    cfg = {"transposed_df_column_name": {"column": "year", "drop": True}}
+    transposed = transform.transpose_df(df, cfg)
+    assert transform.dataframe_to_dict(transposed) == [expected]
+    assert json.loads(transform.dataframe_to_json(transposed, {"index": False})) == [
+        expected
+    ]
+    assert transposed.columns.tolist() == years
+
+
+@pytest.mark.parametrize("field", ["scale", "shift"])
+@pytest.mark.parametrize("coefficient", [[True, False], np.array([2, 3]), [1, True]])
+def test_linear_rejects_broadcast_coefficients(field, coefficient):
+    data = np.array([10, 20])
+    cfg = {"data": data, "scale": 2, "shift": 1, field: coefficient}
+    with pytest.raises(ValueError, match=field):
+        TransformData().linear(cfg)
+    assert cfg["data"] is data
+
+
+@pytest.mark.parametrize("field", ["data", "scale", "shift"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        np.nan,
+        np.inf,
+        np.ma.masked,
+        1 + 2j,
+        "1_000",
+        timedelta(days=1),
+        datetime(2026, 1, 1),
+        np.timedelta64(1, "ns"),
+        np.datetime64("2026-01-01"),
+    ],
+)
+def test_linear_requires_finite_real_inputs(field, bad):
+    cfg = {"data": 10, "scale": 2, "shift": 1, field: bad}
+    with pytest.raises(ValueError, match=field):
+        TransformData().linear(cfg)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        np.ma.array([10, 20], mask=[False, True]),
+        np.array([10, 20], dtype="timedelta64[ns]"),
+        pd.Series([np.nan, np.nan]),
+        [np.int32(1), np.ma.masked],
+        np.array([10, 2j], dtype=object),
+    ],
+)
+def test_linear_checks_every_measurement(data):
+    with pytest.raises(ValueError, match="data"):
+        TransformData().linear({"data": data, "scale": 2, "shift": 1})
+
+
+def test_linear_preserves_series_labels_and_array_shape_with_numpy_integers():
+    series = pd.Series([20000, 10, 30000], dtype=np.int32, index=list("abc"), name="P")
+    cfg = {"scale": np.int32(2), "shift": np.int32(1)}
+    result = TransformData().linear({**cfg, "data": series})["data"]
+    assert result.tolist() == [40001, 21, 60001]
+    assert result.name == "P" and result.index.equals(series.index)
+    array = series.to_numpy().reshape(3, 1)
+    scaled = TransformData().linear({**cfg, "data": array})["data"]
+    np.testing.assert_array_equal(scaled, [[40001], [21], [60001]])
+
+
+@pytest.mark.parametrize("column", [np.timedelta64(1, "ns"), np.timedelta64(1, "D")])
+def test_duration_cannot_select_a_column(column):
+    cfg = {"text": "120,20", "delimiter": ",", "column": column, "data_type": "float"}
+    with pytest.raises(ValueError, match="column"):
+        FromString().get_value_by_delimiter(cfg)
+
+
+def test_invalid_coordinates_have_no_position_in_either_axis():
+    bad = [np.timedelta64(1, "ns"), np.complex128(29 + 1j), np.ma.masked, "2_9"]
+    df = pd.DataFrame(
+        {
+            "lat": pd.Series(bad + [29] * len(bad), dtype=object),
+            "lon": pd.Series([-93] * len(bad) + bad, dtype=object),
+        }
+    )
+    result = Transform().gis_deg_to_distance(
+        df, {"Latitude": "lat", "Longitude": "lon", "label": "p"}
+    )
+    assert result[["p_x", "p_y", "p_zone", "p_ut"]].isna().all().all()
+
+
+@pytest.mark.parametrize("text", ["NaN", "inf", "2_9"])
+def test_selected_measurement_must_be_finite_numeric_text(text):
+    cfg = {"text": text, "delimiter": ",", "column": np.int32(1), "data_type": "float"}
+    with pytest.raises(ValueError, match="field"):
+        FromString().get_value_by_delimiter(cfg)
+
+
+def test_existing_index_label_survives_default_json_export():
+    df = pd.DataFrame([[10, 90]], columns=["   ", "   a"])
+    assert json.loads(Transform().dataframe_to_json(df)) == [
+        {"   ": 0, "   aa": 10, "   a": 90}
+    ]
+    assert df.columns.tolist() == ["   ", "   a"]

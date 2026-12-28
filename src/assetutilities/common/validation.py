@@ -20,6 +20,8 @@ import yaml
 from plotly.subplots import make_subplots
 from loguru import logger
 
+from assetutilities.calculations._checks import require_finite
+
 
 def _missing_label(fraction: float) -> str:
     """Increase precision only where one decimal would hide a threshold crossing."""
@@ -197,19 +199,31 @@ class DataValidator:
     def _check_data_types(
         df: pd.DataFrame, numeric_fields: List[str]
     ) -> tuple[List[str], set[str]]:
-        """Count invalid cells and identify columns without a finite measurement."""
+        """Check named numeric columns for finite reals or numeric text.
+
+        Blanks are scored separately. Only strings may be parsed as numbers,
+        since pandas also converts dates and durations to integer time units.
+        """
         issues = []
         unusable = set()
         for field in numeric_fields:
             if field in df.columns:
-                values = df[field]
-                converted = pd.to_numeric(values, errors="coerce")
-                finite = np.isfinite(converted).fillna(False)
-                usable = finite & ~values.map(pd.api.types.is_bool)
-                if not usable.any():
+                values = df[field].dropna()
+                if values.dtype.kind in "iuf":
+                    non_numeric = int((~np.isfinite(values)).sum())
+                else:
+                    # Inspect original scalars, including categorical values.
+                    # Mapping directly on categories can yield a categorical mask.
+                    non_numeric = 0
+                    for value in values:
+                        if isinstance(value, str):
+                            value = pd.to_numeric(value, errors="coerce")
+                        try:
+                            require_finite(field, value)
+                        except (ValueError, OverflowError):
+                            non_numeric += 1
+                if non_numeric == len(values):
                     unusable.add(field)
-                # Blank cells are missing data, which is counted on its own.
-                non_numeric = (~usable & values.notna()).sum()
                 if non_numeric > 0:
                     issues.append(f"{field}: {non_numeric} non-numeric values")
 

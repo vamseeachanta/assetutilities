@@ -4,10 +4,12 @@ from copy import deepcopy
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
+import numpy as np
 import pytest
 from scrapy.http import HtmlResponse
 
 from assetutilities.common.webscraping import scrapper_bs4
+from assetutilities.common.webscraping.form_export import parse_export, request_data
 from assetutilities.common.webscraping.scrapper_scrapy import SpiderScrapy
 
 FORM = b"""<form method="post">
@@ -97,3 +99,93 @@ def test_save_flag_respects_item_override(tmp_path, config, monkeypatch):
     scrapper_bs4.BS4Scraper().input_data(config)
     assert path.read_bytes() == b"depth\n45\n"
     assert (tmp_path / "102.csv").read_bytes() == b"depth\n42\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"well,depth\n101\n",
+        b"well,depth\n101,42\n102\n",
+        b"well,depth\n101,42,extra\n",
+        b"well,depth\n,\n",
+        b"well,depth\n101,\n",
+        b"depth\n NaN \n",
+        b"depth\ninf\n",
+        b" \xef\xbb\xbf<html>\nerror\n",
+        b'well,depth\n"  ",NaN\n,\n',
+        b'well,depth\n101,"42"junk\n',
+    ],
+)
+def test_bad_records_cannot_replace_saved_measurements(tmp_path, body):
+    path = tmp_path / "101.csv"
+    original = b"well,depth\n101,45\n"
+    path.write_bytes(original)
+    frame = parse_export(body, {"label": "101", "output_dir": tmp_path})
+    assert path.read_bytes() == original
+    assert frame is None
+
+
+def test_quoted_records_and_an_empty_column_survive_export(tmp_path):
+    body = b'\xef\xbb\xbfwell,notes,depth,optional\r\n101,"a,b\r\nc",42,\r\n'
+    frame = parse_export(body, {"label": "101", "output_dir": tmp_path})
+    assert frame["depth"].tolist() == [42]
+    assert frame["optional"].isna().all()
+    assert (tmp_path / "101.csv").read_bytes() == body
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        None,
+        {},
+        {"label": "well"},
+        {"label": "", "value": 102},
+        {"label": "typo", "value": 102},
+        {"value": 102},
+        *(
+            {"label": "well", "value": value}
+            for value in (
+                None,
+                "",
+                "  ",
+                "nan",
+                "10x",
+                True,
+                np.bool_(True),
+                np.nan,
+                np.ma.masked,
+                np.timedelta64(1, "ns"),
+                np.datetime64("2026-01-01"),
+                1 + 2j,
+                [102],
+            )
+        ),
+    ],
+)
+def test_incomplete_well_never_reaches_submission(config, monkeypatch, box):
+    posts = fake_session(monkeypatch, b"depth\n42\n")
+    item = {**config["input_settings"], "label": "102", "input_box": box}
+    with pytest.raises(ValueError, match="input_box"):
+        scrapper_bs4.BS4Scraper().get_data(config, item)
+    assert posts == []
+    assert config["form_data"]["first_request"]["well"] == "101"
+
+
+def test_missing_box_cannot_reuse_well_on_export_step(config):
+    with pytest.raises(ValueError, match="input_box"):
+        request_data(config, {"label": "102"}, "second_request")
+
+
+def test_value_only_well_preserves_leading_zeroes_and_accepts_numpy_integers():
+    field = "ASPxFormLayout1$ASPxTextBoxAPI"
+    cfg = {"form_data": {"first_request": {field: "101"}}}
+    for value in ("00102", np.int32(102)):
+        data = request_data(cfg, {"input_box": {"value": value}}, "first_request")
+        assert data == {field: str(value)}
+    assert cfg["form_data"]["first_request"][field] == "101"
+
+
+@pytest.mark.parametrize("body", [None, np.nan, b"well,depth\n101,\x00\n"])
+def test_invalid_response_is_refused_without_creating_a_file(body, tmp_path):
+    assert parse_export(body, {"label": "101", "output_dir": tmp_path}) is None
+    assert not (tmp_path / "101.csv").exists()

@@ -12,30 +12,6 @@ from loguru import logger
 from assetutilities.calculations._checks import require_finite
 
 
-def _measurement(value: Any) -> Any:
-    if isinstance(value, (bool, np.bool_)):
-        raise ValueError("A boolean is not a numeric measurement or coefficient")
-    if isinstance(value, np.integer):
-        return int(value)
-    return value
-
-
-def _linear(data: Any, scale: Any, shift: Any) -> Any:
-    scale, shift = _measurement(scale), _measurement(shift)
-    if isinstance(data, list):
-        return [_measurement(item) * scale + shift for item in data]
-    if isinstance(data, (np.ndarray, pd.Series)):
-        if pd.api.types.is_bool_dtype(data.dtype):
-            raise ValueError("A boolean array is not numeric measurement data")
-        if pd.api.types.is_object_dtype(data.dtype):
-            for item in np.asarray(data).flat:
-                _measurement(item)
-        if pd.api.types.is_integer_dtype(data.dtype):
-            # Widen before multiplying so narrow integer inputs cannot wrap.
-            data = data.astype(float)
-    return _measurement(data) * scale + shift
-
-
 class Transform:
     def numpy_interp(
         self,
@@ -44,6 +20,11 @@ class Transform:
         pass
 
     def gis_deg_to_distance(self, df: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
+        """Project finite degree pairs or numeric text in the UTM domain.
+
+        The configuration names the two columns and the output prefix.
+        A rejected coordinate leaves all four position fields missing.
+        """
         import utm
 
         longitude_column = cfg["Longitude"]
@@ -54,9 +35,13 @@ class Transform:
         ut_array = []
         for df_row in range(0, len(df)):
             try:
-                latitude = float(_measurement(df[latitude_column].iloc[df_row]))
-                longitude = float(_measurement(df[longitude_column].iloc[df_row]))
-                x, y, zone, ut = utm.from_latlon(latitude, longitude)
+                coordinates = []
+                for column in (latitude_column, longitude_column):
+                    value = df[column].iloc[df_row]
+                    if isinstance(value, str):
+                        value = pd.to_numeric(value, errors="coerce")
+                    coordinates.append(require_finite(column, value))
+                x, y, zone, ut = utm.from_latlon(*coordinates)
             except (TypeError, ValueError):
                 # A missing or non-numeric coordinate, or one outside the UTM
                 # range (utm's OutOfRangeError is a ValueError), has no position.
@@ -109,6 +94,11 @@ class Transform:
     def dataframe_to_json(
         self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
     ) -> Union[str, dict[str, Any]]:
+        """Serialize a frame with pandas JSON options, or return "" for None.
+
+        JSON object keys are strings, so numeric and text labels can collide.
+        Disambiguate those labels on a copy, leaving cell values untouched.
+        """
         if cfg is None:
             cfg = {}
         json_string = ""
@@ -119,9 +109,14 @@ class Transform:
                 # On a copy: the caller's frame must not gain an index column
                 # (and a second call must not fail because it already has one).
                 df = df.copy()
-                df.insert(0, column="   ", value=list(df.index))
+                df.insert(
+                    0,
+                    column="   ",
+                    value=list(df.index),
+                    allow_duplicates="   " in df.columns,
+                )
 
-            if not df.columns.is_unique:
+            if not df.columns.is_unique or not df.columns.map(str).is_unique:
                 df = self.df_transform_repeat_columns_to_unique_columns(df)
             json_string = df.to_json(orient=orient, double_precision=15)
         return json_string
@@ -137,8 +132,8 @@ class Transform:
         return df
 
     def transform_list_to_unique_list(self, cfg: dict[str, Any]) -> list[str]:
-        # Reversed copy: the caller's list keeps its order.
-        old_list = cfg["list"][::-1]
+        """Make string keys from column labels using the requested padding style."""
+        old_list = [str(label) for label in reversed(cfg["list"])]
         new_list = old_list.copy()
         transform_character = cfg["transform_character"]
         if transform_character not in (
@@ -322,8 +317,32 @@ class TransformData:
         calculate_function(cfg)
 
     def linear(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        """Scale and shift finite real data using finite real scalar coefficients.
 
-        cfg["data"] = _linear(cfg["data"], cfg["scale"], cfg["shift"])
+        Accept a scalar, flat list, NumPy array or Series. Validate measurements
+        before arithmetic and widen integer arrays to avoid wraparound.
+        """
+        scale = require_finite("scale", cfg["scale"])
+        shift = require_finite("shift", cfg["shift"])
+        data = cfg["data"]
+        if isinstance(data, list):
+            result = [require_finite("data", item) * scale + shift for item in data]
+        elif isinstance(data, (np.ndarray, pd.Series)):
+            if data.dtype.kind in "iuf" and not np.ma.is_masked(data):
+                values = data.astype(float, copy=False)
+                if not np.isfinite(values).all():
+                    raise ValueError("data must contain only finite numbers")
+            else:
+                items = data.flat if isinstance(data, np.ndarray) else data
+                values = np.fromiter(
+                    (require_finite("data", item) for item in items), dtype=float
+                ).reshape(data.shape)
+                if isinstance(data, pd.Series):
+                    values = pd.Series(values, index=data.index, name=data.name)
+            result = values * scale + shift
+        else:
+            result = require_finite("data", data) * scale + shift
+        cfg["data"] = result
         return cfg
 
 
