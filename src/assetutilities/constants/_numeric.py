@@ -5,17 +5,23 @@ from numbers import Complex, Number, Real
 
 
 def _refused_type(value) -> bool:
-    """A boolean, or a complex number that is not real (#369)."""
+    """Reject flags, durations and non-real complex numbers."""
+    # np.timedelta64 is also a NumPy integer. Keep plain scalars NumPy-free.
+    if hasattr(value, "dtype"):
+        import numpy as np
+
+        if isinstance(value, np.timedelta64):
+            return True
     return isinstance(value, bool) or (isinstance(value, Complex) and not isinstance(value, Real))
 
 
 def check_magnitude(name, value, minimum=None):
     """Name the first invalid element, keeping the original type and shape.
 
-    Booleans and complex numbers are refused (#369): a flag passed in place of
-    a magnitude would otherwise convert as 1 or 0. Values that are not numbers
-    (None, strings, dates, object arrays) raise ValueError naming the argument
-    (#400), not the TypeError that ``np.isfinite`` would raise.
+    Accept finite real magnitudes at or above an optional inclusive minimum.
+    Refuse flags, durations, complex numbers and masked entries before coercion.
+    For None, strings, dates and object arrays, name the argument in a
+    ValueError before calling ``np.isfinite`` (#400).
     """
     if isinstance(value, Number):
         if _refused_type(value):
@@ -29,6 +35,11 @@ def check_magnitude(name, value, minimum=None):
     # Keep the scalar conversions usable without importing NumPy.
     import numpy as np
 
+    # asarray discards a mask and exposes the underlying fill values.
+    if np.ma.is_masked(value):
+        index = np.unravel_index(value.mask.argmax(), value.shape)
+        suffix = "".join(f"[{int(i)}]" for i in index)
+        raise ValueError(f"{name}{suffix} must be a real number, got a masked entry")
     values = np.asarray(value)
     if values.dtype.kind not in "iufbc":
         # None, strings, bytes, dates and object arrays (#400): name the first

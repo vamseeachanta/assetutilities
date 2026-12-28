@@ -870,7 +870,7 @@ a {
 </section>
 <section id="introduction" data-report-section="2"><h2>2. Introduction</h2>
 <p>Repository maintenance is provided through dependency modernization, command propagation and structure organization. The dependency collection and configuration-generation subworkflow is evaluated here using the documented public class.</p>
-<p>Requirements discovery, parsing, set accumulation and configuration output are covered in full for plain requirement lines. The complete modernization wrapper also creates configuration and setup files, replaces the root requirements file and removes other requirement files; that wrapper is outside the computed example because input preservation is required.</p>
+<p>Requirements discovery, parsing, set accumulation and configuration output are covered in full for plain requirement lines. The full migration also supplies missing configuration and setup files, writes runtime dependencies to the root requirements file and removes redundant requirements files. The examples stop before cleanup.</p>
 <h3>Not covered</h3><p>Command distribution, generated command execution, structural file moves, concurrency, generated setup-script execution and real package installation are not evaluated. The existing documentation describes these facilities; it does not supply measured performance or installation benchmark results.</p>
 </section>
 <section id="basis" data-report-section="3"><h2>3. Basis and acceptance criteria</h2>
@@ -931,6 +931,9 @@ pytest
 <section id="recommendations" data-report-section="8"><h2>8. Key findings, limits and recommendations</h2>
 <p>String collection is demonstrated for the supplied plain-line inputs, while package resolution and installation remain outside the evidence. Operational use is bounded by parser completeness, metadata preservation and cleanup scope.</p>
 <p>Each input line must fit the dependency grammar in <a href="#ref-c">Ref C</a>. Includes, editable installs, hash options and continuation lines stop migration before rewriting. Check conflicting version constraints separately.</p>
+<p>The migrator checks for a trailing backslash before splitting a continued URL into separate requirements. It refuses the file and leaves the source intact.</p>
+<p>For <code>setup.py</code>, use one top-level <code>setup()</code> or <code>setuptools.setup()</code> call with explicit keywords and a literal list or tuple for <code>install_requires</code>. Conditional or multiple calls, <code>**kwargs</code>, <code>python_requires</code> and <code>extras_require</code> stop migration before any rewrite. Review other package metadata separately.</p>
+<p>Existing <code>[tool.uv]</code> settings prevent creation of a competing <code>uv.toml</code>. An existing standalone file stays in place.</p>
 <p>Quoted environment markers survive serialization. The report tests compare the parsed dependency with the original string and check that unsupported pip options leave the project file unwritten.</p>
 <p>Distribution names retain their input spelling. For example, <code>Foo_Bar==1.0</code> and <code>foo-bar==1.0</code> count as two distinct strings.</p>
 <p>Retain input copies, inspect the generated configuration and test installation in an isolated environment.</p>
@@ -944,7 +947,7 @@ pytest
 <h3>9.2 Repository evidence and rebuild</h3>
 <p id="ref-a">Ref A. Public API and usage: <code>src/assetutilities/devtools/README.md</code>, “Python API Usage”; exports: <code>src/assetutilities/devtools/__init__.py</code>; implementation: <code>src/assetutilities/devtools/modernize_deps.py</code>. Existing inputs and tests: <code>tests/modules/devtools/test_devtools_coverage.py</code>, especially <code>test_find_requirements_files_happy_path</code>.</p>
 <p>Related implementations reviewed for scope: <code>src/assetutilities/devtools/cli.py</code>, <code>src/assetutilities/devtools/propagate_commands.py</code> and <code>src/assetutilities/devtools/organize_structure.py</code>. Presentation basis: <code>docs/sub_utilities/assets/style.css</code>, inlined in full with its upstream attribution retained. No existing house-style report exemplar was found in this repository.</p>
-<p>Calculation-source digest (SHA-256): <code>eed6a9963cde706542ed1e30a37738580833aa1a2f961c6817d69c2978c2023e</code>. The digest covers only the dependency implementation; it identifies the calculation text, not a successful installation.</p>
+<p>Calculation-source digest (SHA-256): <code>c8ad80a8981db3659b5fd09dcd258f1ab25690e9ab4e7558aeac1e3012326140</code>. The digest covers only the dependency implementation; it identifies the calculation text, not a successful installation.</p>
 <p>Rebuild: <code>python scripts/reporting/generate_devtools_report.py --work-dir &lt;scratch&gt;</code>. Checks: <code>python -m pytest tests/modules/devtools tests/ci/test_select_test_targets.py -p no:cacheprovider</code>. Use a compatible pytest release. The Chrome check uses Playwright and the existing browser-automation marker; it skips on a browser launch error while other report checks still run. Rebuild messages name this command when source content or the existing test-definition count changes.</p>
 </section>
 <section id="appendix" data-report-section="10"><h2>10. Appendix</h2>
@@ -977,6 +980,8 @@ pytest
 <label for="comment-text">Comment</label><textarea id="comment-text" rows="4" cols="60"></textarea>
 <p><button id="add-comment" type="button">Add comment</button> <button id="save-comments" type="button">Save comments</button></p>
 <p id="save-status" role="status"></p><ol id="comments"></ol>
+<h3>Continual improvement</h3>
+<p>Compare future parser changes against pip and setuptools using disposable projects with both supported and unsupported declarations.</p>
 </section>
 <script id="example-data" type="application/json">[{"dependencies_found": 2, "dev_count": 1, "development": ["pytest"], "distinct_count": 2, "errors": [], "files_created": ["pyproject.toml"], "files_processed": 2, "generated_development": ["pytest"], "generated_runtime": ["requests==2.28.0"], "name": "Documented discovery example", "runtime": ["requests==2.28.0"], "runtime_count": 1}, {"dependencies_found": 3, "dev_count": 1, "development": ["pytest"], "distinct_count": 2, "errors": [], "files_created": ["pyproject.toml"], "files_processed": 2, "generated_development": ["pytest"], "generated_runtime": ["pytest", "requests==2.28.0"], "name": "Duplicate and group overlap example", "runtime": ["pytest", "requests==2.28.0"], "runtime_count": 2}]</script>
 <script id="changes-data" type="application/json">{

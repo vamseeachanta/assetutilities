@@ -55,3 +55,14 @@ def test_decimal_mass_in_international_pounds():
     from decimal import Decimal
 
     assert c.kg_to_lb(Decimal("5.0")) == pytest.approx(5 / 0.45359237)
+
+
+@pytest.mark.parametrize("bad", [
+    np.timedelta64(2, "ns"),
+    np.timedelta64(2, "D"),
+    np.ma.masked,
+    np.ma.array([[1, 2], [3, 4]], mask=[[False, True], [False, True]]),
+])
+def test_duration_or_masked_magnitude_refused(bad):
+    with pytest.raises(ValueError, match="^ft"):
+        c.ft_to_m(bad)

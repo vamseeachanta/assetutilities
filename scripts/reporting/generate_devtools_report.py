@@ -182,7 +182,7 @@ def build(work_dir: Path) -> dict:
 </section>
 <section id="introduction" data-report-section="2"><h2>2. Introduction</h2>
 <p>Repository maintenance is provided through dependency modernization, command propagation and structure organization. The dependency collection and configuration-generation subworkflow is evaluated here using the documented public class.</p>
-<p>Requirements discovery, parsing, set accumulation and configuration output are covered in full for plain requirement lines. The complete modernization wrapper also creates configuration and setup files, replaces the root requirements file and removes other requirement files; that wrapper is outside the computed example because input preservation is required.</p>
+<p>Requirements discovery, parsing, set accumulation and configuration output are covered in full for plain requirement lines. The full migration also supplies missing configuration and setup files, writes runtime dependencies to the root requirements file and removes redundant requirements files. The examples stop before cleanup.</p>
 <h3>Not covered</h3><p>Command distribution, generated command execution, structural file moves, concurrency, generated setup-script execution and real package installation are not evaluated. The existing documentation describes these facilities; it does not supply measured performance or installation benchmark results.</p>
 </section>
 <section id="basis" data-report-section="3"><h2>3. Basis and acceptance criteria</h2>
@@ -235,6 +235,9 @@ $outputs
 <section id="recommendations" data-report-section="8"><h2>8. Key findings, limits and recommendations</h2>
 <p>String collection is demonstrated for the supplied plain-line inputs, while package resolution and installation remain outside the evidence. Operational use is bounded by parser completeness, metadata preservation and cleanup scope.</p>
 <p>Each input line must fit the dependency grammar in <a href="#ref-c">Ref C</a>. Includes, editable installs, hash options and continuation lines stop migration before rewriting. Check conflicting version constraints separately.</p>
+<p>The migrator checks for a trailing backslash before splitting a continued URL into separate requirements. It refuses the file and leaves the source intact.</p>
+<p>For <code>setup.py</code>, use one top-level <code>setup()</code> or <code>setuptools.setup()</code> call with explicit keywords and a literal list or tuple for <code>install_requires</code>. Conditional or multiple calls, <code>**kwargs</code>, <code>python_requires</code> and <code>extras_require</code> stop migration before any rewrite. Review other package metadata separately.</p>
+<p>Existing <code>[tool.uv]</code> settings prevent creation of a competing <code>uv.toml</code>. An existing standalone file stays in place.</p>
 <p>Quoted environment markers survive serialization. The report tests compare the parsed dependency with the original string and check that unsupported pip options leave the project file unwritten.</p>
 <p>Distribution names retain their input spelling. For example, <code>Foo_Bar==1.0</code> and <code>foo-bar==1.0</code> count as two distinct strings.</p>
 <p>Retain input copies, inspect the generated configuration and test installation in an isolated environment.</p>
@@ -272,6 +275,8 @@ $outputs
 <label for="comment-text">Comment</label><textarea id="comment-text" rows="4" cols="60"></textarea>
 <p><button id="add-comment" type="button">Add comment</button> <button id="save-comments" type="button">Save comments</button></p>
 <p id="save-status" role="status"></p><ol id="comments"></ol>
+<h3>Continual improvement</h3>
+<p>Compare future parser changes against pip and setuptools using disposable projects with both supported and unsupported declarations.</p>
 </section>
 <script id="example-data" type="application/json">$cases_json</script>
 <script id="changes-data" type="application/json">$changes_json</script>

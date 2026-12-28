@@ -33,15 +33,20 @@ assetutils-devtools propagate-commands --target-dir /path/to/repos
 
 ### Command: `modernize-deps`
 
-Modernizes dependency management across Python repositories by consolidating all requirements into `pyproject.toml`.
+Consolidates UTF-8 requirements files into `pyproject.toml` and keeps runtime
+requirements in `requirements.txt` for pip. Use one dependency per line. Includes,
+hash options and lines ending in a backslash stop migration before any rewrite.
 
-**Features:**
-- Consolidates multiple requirements*.txt files
-- Creates UV environment configuration
-- Sets up Python version management
-- Enables parallel processing
-- Creates setup scripts
-- Cleans up redundant files
+If `setup.py` exists, use one top-level `setup()` or `setuptools.setup()` call
+with explicit keywords. The migrator reads a literal list or tuple of
+`install_requires` strings without running the script. It refuses conditional
+or multiple calls, `**kwargs`, `python_requires` and `extras_require`. Move Python
+constraints and extras to `[project]` before migrating. Review other package
+metadata separately. TOML formatting and comments may change.
+
+Existing project dependencies, extras, uv settings, compatible Python pins and
+custom setup scripts survive migration. By default, the migrator backs up
+discovered inputs before removing redundant requirements files.
 
 **Usage:**
 ```bash
@@ -183,10 +188,10 @@ Both commands support parallel processing for improved performance:
 ```
 repository/
 ├── pyproject.toml          # Unified dependencies
-├── uv.toml                 # UV configuration
-├── .python-version         # Python version specification
+├── uv.toml                 # Created only if [tool.uv] is absent
+├── .python-version         # Default pin only if compatible
 ├── setup_uv_env.sh         # Setup script
-└── requirements.txt        # Compatibility reference
+└── requirements.txt        # Runtime dependencies for pip
 ```
 
 ### For `propagate-commands`:
@@ -282,3 +287,8 @@ To contribute to AssetUtilities DevTools:
 ## License
 
 Part of AssetUtilities - MIT License
+
+## Continual improvement
+
+Extend migration support only when tests can show that dependency declarations
+and interpreter constraints survive repeated runs.

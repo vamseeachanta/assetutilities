@@ -4,7 +4,7 @@ import tomllib
 
 import pytest
 
-from assetutilities.devtools.modernize_deps import modernize_repository
+from assetutilities.devtools.modernize_deps import DependencyModernizer, modernize_repository
 
 
 def migrate(root):
@@ -109,8 +109,6 @@ def test_default_pin_never_overrides_a_newer_constraint(tmp_path):
 
 
 def test_backup_covers_nested_inputs_before_cleanup(tmp_path, monkeypatch):
-    from assetutilities.devtools.modernize_deps import DependencyModernizer
-
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     root = tmp_path / "example"
     source = root / "service" / "requirements-prod.txt"
@@ -119,3 +117,86 @@ def test_backup_covers_nested_inputs_before_cleanup(tmp_path, monkeypatch):
     migration = DependencyModernizer(root)
     assert migration.modernize()["success"]
     assert (migration.backup_dir / source.relative_to(root)).read_text() == "numpy\n"
+
+
+@pytest.mark.parametrize("setup", [
+    pytest.param(
+        'install_requires = ["numpy==2.1.0"]\n'
+        'kwargs = {"install_requires": install_requires}\n'
+        'setup(name="demo", version="1", **kwargs)',
+        id="expanded-keywords",
+    ),
+    pytest.param(
+        'import sys\nif sys.platform == "win32":\n'
+        '    setup(install_requires=["pywin32"])\n'
+        'else:\n    setup(install_requires=["uvloop"])',
+        id="platform-branches",
+    ),
+    pytest.param(
+        'setup(install_requires=["numpy"], install_requires=["scipy"])',
+        id="duplicate-keyword",
+    ),
+    pytest.param('if enabled:\n    setup(install_requires=["numpy"])', id="conditional"),
+    pytest.param('configure(install_requires=["numpy"])', id="unrelated-call"),
+    pytest.param(
+        'setup(name="demo", version="1", python_requires=">=3.12", '
+        'install_requires=["numpy"], extras_require={"plot": ["matplotlib"]})',
+        id="python-and-extras",
+    ),
+    pytest.param('setup(python_requires=">=3.12")', id="python-only"),
+    pytest.param('setup(extras_require={"plot": ["matplotlib"]})', id="extras-only"),
+])
+def test_unsupported_setup_stops_before_writes(tmp_path, setup):
+    source = tmp_path / "setup.py"
+    original = "from setuptools import setup\n" + setup + "\n"
+    source.write_text(original)
+    report = modernize_repository(tmp_path, backup=False)
+    assert not report["success"]
+    assert "setup.py" in report["errors"][0]
+    assert list(tmp_path.iterdir()) == [source]
+    assert source.read_text() == original
+
+
+def test_pip_url_continuation_preserves_nested_input(tmp_path):
+    source = tmp_path / "service" / "requirements-prod.txt"
+    source.parent.mkdir()
+    original = b"demo @ https://example.org/archives/\\\nDemo-1.0.tar.gz\n"
+    source.write_bytes(original)
+    report = modernize_repository(tmp_path, backup=False)
+    assert not report["success"]
+    assert "continuation" in report["errors"][0]
+    assert source.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [source.parent]
+
+
+def test_project_uv_settings_remain_effective(tmp_path):
+    path = tmp_path / "pyproject.toml"
+    path.write_text('[project]\nname = "demo"\nversion = "1"\n[tool.uv]\nno-index = true\n')
+    for _ in range(2):
+        migrate(tmp_path)
+        assert not (tmp_path / "uv.toml").exists()
+        assert tomllib.loads(path.read_text())["tool"]["uv"] == {"no-index": True}
+
+
+def test_direct_uv_config_creation_respects_project(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("[tool.uv]\nno-index = true\n")
+    modernizer = DependencyModernizer(tmp_path)
+    modernizer.create_uv_config()
+    assert not (tmp_path / "uv.toml").exists()
+
+
+@pytest.mark.parametrize("value", [None, True, float("nan"), 3j, ""])
+def test_parser_refuses_non_paths(tmp_path, value):
+    modernizer = DependencyModernizer(tmp_path)
+    with pytest.raises(ValueError, match="file_path"):
+        modernizer.parse_requirements_file(value)
+
+
+def test_only_the_setup_call_supplies_runtime_dependencies(tmp_path):
+    (tmp_path / "setup.py").write_text(
+        'import setuptools\n'
+        'other(install_requires=["unrelated"])\n'
+        'setuptools.setup(install_requires=("numpy==2.1.0",))\n'
+    )
+    assert migrate(tmp_path)["dependencies"] == ["numpy==2.1.0"]
+    assert (tmp_path / "requirements.txt").read_text() == "numpy==2.1.0\n"

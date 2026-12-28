@@ -39,6 +39,8 @@ References:
 
 import numbers
 
+from ._numeric import _refused_type
+
 #: Validity range of EOS-80 at the sea surface.
 TEMPERATURE_RANGE_C = (0.0, 40.0)
 SALINITY_RANGE_PPT = (0.0, 42.0)
@@ -47,13 +49,12 @@ REFERENCE_SALINITY_PER_SP = 35.16504 / 35.0
 
 
 def _check_range(temperature_c: float, salinity_ppt: float) -> None:
-    """Raise ValueError naming the argument outside the validity range."""
+    """Require real scalars in 0–40 °C and 0–42 on the caller’s salinity scale."""
     for name, value, (low, high) in (
         ("temperature_c", temperature_c, TEMPERATURE_RANGE_C),
         ("salinity_ppt", salinity_ppt, SALINITY_RANGE_PPT),
     ):
-        # A bool compares as 0 or 1 and None or a string raises TypeError (#370).
-        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        if not isinstance(value, numbers.Real) or _refused_type(value):
             raise ValueError(f"{name} must be a real number, got {value!r}")
         if not low <= value <= high:  # also true for NaN
             raise ValueError(f"{name} must be between {low:g} and {high:g}, got {value}")

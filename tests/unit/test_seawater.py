@@ -78,10 +78,13 @@ class TestSeawaterDynamicViscosity:
 
     def test_physical_range(self):
         # Dynamic viscosity should be in [0.5e-3, 2.5e-3] Pa·s for
-        # typical seawater (0-35°C, 0-40 ppt)
+        # typical seawater. Check that each salinity increases viscosity.
         for t in [0.0, 5.0, 15.0, 25.0]:
+            previous = 0.0
             for s in [0.0, 20.0, 35.0]:
-                mu = seawater_dynamic_viscosity(temperature_c=t, salinity_ppt=35.16504)
+                mu = seawater_dynamic_viscosity(temperature_c=t, salinity_ppt=s)
+                assert mu > previous
+                previous = mu
                 assert 0.5e-3 < mu < 2.5e-3, (
                     f"Viscosity {mu} out of range at T={t}, S={s}"
                 )

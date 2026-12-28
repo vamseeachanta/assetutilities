@@ -15,6 +15,8 @@ from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
+from ._validation import _blank
+
 try:
     import tomllib
 except ImportError:  # Python 3.9 and 3.10
@@ -81,24 +83,51 @@ class DependencyModernizer:
         return list(set(req_files))
     
     def parse_requirements_file(self, file_path: Path) -> Tuple[set, set]:
-        """Parse a requirements file and extract dependencies."""
+        """Read a UTF-8 Path with one requirement per line or a single setup call.
+
+        Only a top-level setup() or setuptools.setup() with explicit keywords
+        and literal install_requires is supported. Never execute project code.
+        """
+        if not isinstance(file_path, Path) or _blank(file_path.name):
+            raise ValueError("file_path must be a nonblank file Path")
         deps = set()
         dev_deps = set()
-        
+
         try:
             content = file_path.read_text(encoding="utf-8")
             if file_path.name == "setup.py":
-                for node in ast.walk(ast.parse(content)):
-                    if isinstance(node, ast.keyword) and node.arg == "install_requires":
-                        items = ast.literal_eval(node.value)
-                        if not isinstance(items, (list, tuple)):
-                            raise ValueError("install_requires must be a literal list or tuple")
-                        for item in items:
-                            Requirement(item)
-                            deps.add(item)
+                tree = ast.parse(content)
+                calls = [
+                    node for node in ast.walk(tree)
+                    if isinstance(node, ast.Call)
+                    and ast.unparse(node.func) in ("setup", "setuptools.setup")
+                ]
+                if len(calls) != 1 or not any(
+                    isinstance(stmt, ast.Expr) and stmt.value is calls[0] for stmt in tree.body
+                ):
+                    raise ValueError("Expected one unconditional top-level setup() call")
+                call = calls[0]
+                keywords = {kw.arg: kw.value for kw in call.keywords}
+                if call.args or None in keywords or len(keywords) != len(call.keywords):
+                    raise ValueError("Use unique, explicit setup() keywords without **kwargs")
+                for key in ("python_requires", "extras_require"):
+                    if key in keywords:
+                        raise ValueError(f"Cannot migrate setup() {key} safely")
+                if "install_requires" in keywords:
+                    items = ast.literal_eval(keywords["install_requires"])
+                    if not isinstance(items, (list, tuple)):
+                        raise ValueError("install_requires must be a literal list or tuple")
+                    for item in items:
+                        Requirement(item)
+                        deps.add(item)
             else:
+                # pip joins continued lines before it strips comments. A URL
+                # and its suffix can each pass Requirement() independently.
+                lines = content.splitlines()
+                if any(line.rstrip().endswith("\\") for line in lines):
+                    raise ValueError("Unsupported pip line continuation")
                 target = dev_deps if re.search("dev|test", file_path.name, re.I) else deps
-                for line in content.splitlines():
+                for line in lines:
                     # Keep URL fragments. Refuse pip directives (including -r)
                     # and other lines that cannot be represented as project dependencies.
                     line = re.sub(r"(^|\s+)#.*", "", line).strip()
@@ -181,9 +210,20 @@ class DependencyModernizer:
         self.report["files_created"].append("pyproject.toml")
         logger.info("  ✅ Created/Updated pyproject.toml")
 
+    @property
+    def _uv_config_path(self) -> Path:
+        """Locate uv settings without shadowing a project's [tool.uv] table."""
+        standalone = self.repo_path / "uv.toml"
+        project = self.repo_path / "pyproject.toml"
+        if not standalone.exists() and project.exists():
+            config = tomllib.loads(project.read_text(encoding="utf-8"))
+            if "uv" in config.get("tool", {}):
+                return project
+        return standalone
+
     def create_uv_config(self):
-        """Keep interpreter constraints in pyproject.toml and .python-version."""
-        path = self.repo_path / "uv.toml"
+        """Supply defaults only when neither uv configuration exists."""
+        path = self._uv_config_path
         if not path.exists():
             path.write_text("compile-bytecode = true\n", encoding="utf-8")
             self.report["files_created"].append("uv.toml")
@@ -269,11 +309,9 @@ echo "Setup complete! Activate the environment with: source .venv/bin/activate"
     
     def validate_installation(self) -> bool:
         """Validate that the modernization was successful."""
-        required_files = [
-            "pyproject.toml",
-            "uv.toml",
-            "setup_uv_env.sh"
-        ]
+        required_files = ["pyproject.toml", "setup_uv_env.sh"]
+        if self._uv_config_path.name == "uv.toml":
+            required_files.append("uv.toml")
         if self.use_default_pin:
             required_files.append(".python-version")
         

@@ -8,6 +8,8 @@ import math
 from numbers import Real
 from typing import Mapping, Optional
 
+from ._numeric import _refused_type
+
 _TABLE_HINT = (
     "Pass a table you own, e.g. get_steel_grade(name, table=my_grades), where "
     "my_grades maps grade names to SteelGrade records built from your project's "
@@ -35,11 +37,12 @@ class SteelGrade:
     reference: str
 
     def __post_init__(self) -> None:
+        """Require finite positive real strengths in Pa, allowing an absent ultimate."""
         for field in ("smys_pa", "smus_pa"):
             value = getattr(self, field)
             if field == "smus_pa" and value is None:
                 continue
-            if (isinstance(value, bool) or not isinstance(value, Real)
+            if (not isinstance(value, Real) or _refused_type(value)
                     or not math.isfinite(value) or value <= 0):
                 raise ValueError(f"{field} must be a finite positive strength in Pa")
 
