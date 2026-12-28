@@ -309,7 +309,11 @@ class TrackedQuantity:
     def _arithmetic_op(
         self, other: Any, operation: str, op_func: Any, reflected: bool = False
     ) -> TrackedQuantity:
-        """Execute an arithmetic operation with engineering-friendly error handling."""
+        """Apply a supported operator to finite, unmasked real scalars or arrays.
+
+        Either operand may carry Pint units. Absolute temperatures must stay
+        at or above zero kelvin, while temperature intervals may be signed.
+        """
         try:
             name = "exponent" if operation == "power" else "other"
             left = _arithmetic_operand(self._quantity)
@@ -319,6 +323,22 @@ class TrackedQuantity:
             # Array division by zero produces inf or nan. Validate every result
             # below, independently of the caller's NumPy warning settings.
             with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                # Pint retains factors such as delta_K / delta_mK even when
+                # they cancel. Apply their scale before they can turn an
+                # absolute reading into an apparent interval.
+                if (
+                    operation in ("multiply", "divide")
+                    and isinstance(left, pint.Quantity)
+                    and isinstance(right, pint.Quantity)
+                ):
+                    if right.dimensionless and _is_delta(right) and _is_temperature(left):
+                        right = right.to("")
+                    elif (
+                        operation == "multiply"
+                        and left.dimensionless and _is_delta(left)
+                        and _is_temperature(right)
+                    ):
+                        left = left.to("")
                 result_qty = op_func(left, right)
             if (
                 operation == "subtract"

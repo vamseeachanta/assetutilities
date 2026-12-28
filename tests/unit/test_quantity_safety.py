@@ -138,6 +138,36 @@ def test_scaled_ratio():
     assert float(TrackedQuantity(1, "m") / TrackedQuantity(100, "cm")) == 1
 
 
+@pytest.mark.parametrize("unit", ["mK", "degR"])
+def test_interval_ratio_preserves_absolute_reading(unit):
+    base = TrackedQuantity(np.int32(290), "K")
+    span = TrackedQuantity(300, "K") - base
+    gain = span / span.to(unit)
+    assert float(gain) == pytest.approx(1)
+    for adjusted in (base * gain, gain * base, base / gain):
+        reading = UnitSystemPolicy("SI").enforce(adjusted, "temperature")
+        assert reading.magnitude == pytest.approx(16.85)
+        assert str(reading.units) == "degree_Celsius"
+        assert reading.magnitude < 20
+
+
+@pytest.mark.parametrize("unit", ["mK", "degR"])
+def test_interval_ratio_preserves_absolute_zero_limit(unit):
+    base = TrackedQuantity(290, "K")
+    span = TrackedQuantity(300, "K") - base
+    adjusted = base * (span / span.to(unit))
+    with pytest.raises(ValueError, match="at least"):
+        -adjusted
+
+
+def test_interval_ratio_scales_arrays_without_changing_temperature_kind():
+    span = TrackedQuantity(np.array([10, 20], dtype=np.int32), "delta_K")
+    gain = span / TrackedQuantity(10_000, "delta_mK")
+    adjusted = TrackedQuantity(290, "K") * gain
+    assert (adjusted == TrackedQuantity([290, 580], "K")).all()
+    assert (gain * -span == TrackedQuantity([-10, -40], "delta_K")).all()
+
+
 def test_text_operand():
     with pytest.raises(TypeError):
         TrackedQuantity(3, "m") * "2"

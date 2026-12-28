@@ -109,13 +109,16 @@ TrackedQuantity(1.0, "m") < TrackedQuantity(1.0, "s")      # raises UnitMismatch
 Subtracting two temperatures produces a signed interval. The shared registry
 preserves intervals when converting between kelvin, millikelvin, Rankine,
 Celsius and Fahrenheit. Subtracting an interval from a reading gives another
-absolute temperature.
+absolute temperature. Multiplying or dividing by a dimensionless ratio of
+intervals preserves the distinction between a reading and an interval.
 
 ```python
 base = TrackedQuantity(290, "K")
 drop = TrackedQuantity(300, "K") - base
 print(drop.to("mK").magnitude)  # 10000.0
 print((base - drop.to("degR")).to("degC").magnitude)  # about 6.85
+gain = drop / drop.to("mK")  # same interval in two units, so the ratio is 1
+print((base * gain).to("degC").magnitude)  # about 16.85, below 20 °C
 ```
 
 ### @unit_checked Decorator
