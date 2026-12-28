@@ -6,6 +6,7 @@ This module provides functionality to organize Python projects into a clean,
 module-based structure following best practices.
 """
 
+import os
 import shutil
 import tokenize
 from tempfile import TemporaryDirectory
@@ -14,6 +15,8 @@ from typing import List, Dict, Optional
 import logging
 from datetime import datetime
 import re
+
+from ._validation import _blank
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(message)s')
@@ -346,16 +349,44 @@ class ProjectOrganizer:
             self.move_file_to_module(file_path, category)
     
     def _write_document(self, path: Path, content: str) -> bool:
-        """Stage UTF-8 output on the same filesystem before replacing a document."""
-        if not self.force and (path.exists() or path.is_symlink()):
-            self.report["warnings"].append(f"Target exists, skipping: {path}")
-            return False
-        if not self.dry_run:
+        """Publish nonblank UTF-8 text to a Path with a nonblank filename.
+
+        Both inputs must be UTF-8 encodable and free of NUL characters.
+        A directory at the destination is an error even in preview.
+        Return False when an existing document is kept without force.
+        """
+        if (not isinstance(path, Path) or _blank(path.name)
+                or b"\0" in str(path).encode("utf-8")):
+            raise ValueError("path must be a Path with a nonblank filename and no NUL")
+        if _blank(content) or "\0" in content:
+            raise ValueError("content must be nonblank text without NUL")
+        data = content.encode("utf-8")
+
+        directory_error = f"Expected a document, found a directory: {path}"
+        occupied = path.exists() or path.is_symlink()
+        if occupied and path.is_dir():
+            raise IsADirectoryError(directory_error)
+
+        skip = occupied and not self.force
+        if not self.dry_run and not skip:
             with TemporaryDirectory(dir=path.parent) as directory:
                 staged = Path(directory) / path.name
-                staged.write_text(content, encoding="utf-8")
-                staged.replace(path)
-        return True
+                staged.write_bytes(data)
+                if self.force:
+                    staged.replace(path)
+                    return True
+
+                # A hard link publishes the complete file only if the name is free.
+                try:
+                    os.link(staged, path)
+                except FileExistsError as exc:
+                    if path.is_dir():
+                        raise IsADirectoryError(directory_error) from exc
+                    skip = True
+
+        if skip:
+            self.report["warnings"].append(f"Target exists, skipping: {path}")
+        return not skip
 
     def create_module_index(self):
         """Create an index file documenting the module structure."""
