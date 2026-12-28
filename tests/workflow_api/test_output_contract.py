@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -784,6 +785,46 @@ _INVALID_NUMBERS = (
 _INVALID_TEXT = (*_INVALID_NUMBERS, np.int32(3))
 
 
+@pytest.mark.parametrize("field", output_contract.FAILURE_NORMALIZATION_REQUIRED)
+@pytest.mark.parametrize("stage", ["construct", "status"])
+def test_failure_record_requires_valid_evidence_at_both_stages(field, stage):
+    record = dict(
+        failure_phase="solve", failure_code="overload", failure_signature="fsig-1:abc",
+        curated_diagnostic_digests=[_digest("log")], replay_evidence="log",
+    )
+    invalid = (
+        *_INVALID_TEXT, " \t\u202f", "", np.array([1, 2]),
+        datetime(2026, 1, 1), timedelta(seconds=1), [], (), {}, [True],
+        {"log": [None, " "]}, {"seed": 7, "log": np.nan},
+    )
+    for value in invalid:
+        bad = {**record, field: value}
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            if stage == "construct":
+                output_contract.make_failure_normalization(**bad)
+            else:
+                output_contract.assert_status_requirements("reproducible_failure", bad)
+    if stage == "status":
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            output_contract.assert_status_requirements(
+                "reproducible_failure", {k: v for k, v in record.items() if k != field}
+            )
+
+
+def test_success_must_omit_even_a_falsy_failure_signature():
+    for value in (None, "", False, np.ma.masked, np.array([1, 2])):
+        with pytest.raises(output_contract.OutputContractError, match="failure_signature"):
+            output_contract.assert_status_requirements("succeeded", {"failure_signature": value})
+
+
+def test_status_requires_terminal_text_and_a_record_dict():
+    for value in (np.array("succeeded"), " ", *_INVALID_TEXT):
+        with pytest.raises(output_contract.OutputContractError, match="status"):
+            output_contract.assert_status_requirements(value, {})
+        with pytest.raises(output_contract.OutputContractError, match="record"):
+            output_contract.assert_status_requirements("succeeded", value)
+
+
 @pytest.mark.parametrize("field", ["rule_id", "justification"])
 def test_exclusion_requires_nonblank_text_at_construction_and_replay(field):
     for bad in (" ", "\t\n\u3000", "", *_INVALID_TEXT):
@@ -819,6 +860,11 @@ def test_numeric_fields_require_finite_scalars_and_accept_numpy_integers(kind):
     ("M = 2 kN·m /s", "M = 2 kN·m /h"),
     ("M = 2 kN⋅m /s", "M = 2 kN⋅m /h"),
     ("flux = 2 W/m² /K", "flux = 2 W/m² /C"),
+    ("M = 2 N.m /s", "M = 2 N.m /h"),
+    ("M = 2 kN*m /s", "M = 2 kN*m /h"),
+    ("D = 2 m²\u202f/s", "D = 2 m²\u202f/h"),
+    ("M = 2\u00a0kN * m /s", "M = 2\u00a0kN * m /h"),
+    ("2\u00a0/s", "2\u00a0/h"),
 ])
 def test_failure_signature_keeps_spaced_denominators(left, right):
     args = dict(phase="solve", code="overload")
@@ -841,6 +887,14 @@ def test_failure_signature_normalizes_paths_immediately_after_units(quantity):
     args = dict(phase="solve", code="overload")
     assert output_contract.failure_signature(**args, detail=f"{quantity} /tmp/a") == (
         output_contract.failure_signature(**args, detail=f"{quantity} /home/user/b")
+    )
+
+
+@pytest.mark.parametrize("detail", ["value = 2e-3 {}", "M = 2 N.m ({})"])
+def test_failure_signature_strips_paths_outside_the_quantity(detail):
+    args = dict(phase="solve", code="overload")
+    assert output_contract.failure_signature(**args, detail=detail.format("/a/b")) == (
+        output_contract.failure_signature(**args, detail=detail.format("/c/d"))
     )
 
 

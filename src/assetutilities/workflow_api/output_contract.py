@@ -55,7 +55,7 @@ import numbers
 import re
 
 from assetutilities.calculations._checks import require_finite
-from assetutilities.workflow_api import identity
+from assetutilities.workflow_api import identity, metrics
 
 # ---- on-main contract constants -------------------------------------------
 DATASET_TABLE = "outputs"
@@ -85,10 +85,9 @@ SEMANTIC_EXCEPTION_REQUIRED = (
 )
 
 # Failure normalization required set (verbatim from failure_policy.normalization_requires).
+_FAILURE_TEXT_FIELDS = ("failure_phase", "failure_code", "failure_signature")
 FAILURE_NORMALIZATION_REQUIRED = (
-    "failure_phase",
-    "failure_code",
-    "failure_signature",
+    *_FAILURE_TEXT_FIELDS,
     "curated_diagnostic_digests",
     "replay_evidence",
 )
@@ -420,7 +419,14 @@ def make_failure_normalization(
     curated_diagnostic_digests: Any,
     replay_evidence: Any,
 ) -> dict:
-    """Build a reproducible-failure normalization record (all five fields required)."""
+    """Build a reproducible-failure record.
+
+    Phase, code and signature require nonblank text. Diagnostics require a
+    nonempty list or tuple of lowercase SHA-256 hex strings. Replay evidence
+    follows the observation evidence rules. Supply nonblank text or a
+    canonical dict, list or tuple containing nonblank text or a finite number.
+    Nulls may accompany content. Booleans are invalid even in a collection.
+    """
     record = {
         "failure_phase": failure_phase,
         "failure_code": failure_code,
@@ -433,40 +439,44 @@ def make_failure_normalization(
 
 
 def _validate_failure_normalization(record: dict[str, Any]) -> None:
-    missing = [k for k in FAILURE_NORMALIZATION_REQUIRED if not record.get(k)]
-    if missing:
+    """Check a run dict against the fields of :func:`make_failure_normalization`."""
+    for field in _FAILURE_TEXT_FIELDS:
+        if not metrics._present(field, record.get(field)):
+            raise OutputContractError(f"{field} must be nonblank text")
+    digests = record.get("curated_diagnostic_digests")
+    if (
+        not isinstance(digests, (list, tuple))
+        or not digests
+        or not all(map(_is_hex_sha256, digests))
+    ):
         raise OutputContractError(
-            f"failure normalization missing required fields: {missing}"
+            "curated_diagnostic_digests requires a nonempty list or tuple of SHA-256 digests"
         )
-    digests = record["curated_diagnostic_digests"]
-    if not isinstance(digests, (list, tuple)) or not all(map(_is_hex_sha256, digests)):
-        raise OutputContractError("curated_diagnostic_digests must contain only SHA-256 digests")
+    try:
+        metrics._validate_evidence(record.get("replay_evidence"))
+    except metrics.MetricsError as exc:
+        raise OutputContractError("replay_evidence requires nonempty, canonical evidence") from exc
 
 
 def assert_status_requirements(status: str, record: dict[str, Any]) -> bool:
     """Enforce that success/failure requirement sets are disjoint via the signature.
 
-    ``failure_signature`` is the XOR discriminator: a ``succeeded`` record MUST NOT
-    carry one; a ``reproducible_failure`` record MUST carry one AND the full
-    normalization set. Raises :class:`OutputContractError` on violation.
+    The status must be terminal text and the record a dict. A ``succeeded``
+    record must omit ``failure_signature``. A ``reproducible_failure`` record
+    must meet all the requirements of :func:`make_failure_normalization`.
     """
     if not isinstance(record, dict):
         raise OutputContractError("run record must be a dict")
-    has_signature = bool(record.get("failure_signature"))
+    if not isinstance(status, str) or not identity.is_terminal_status(status):
+        raise OutputContractError(f"unknown / non-terminal status for surfacing: {status!r}")
     if status == _SUCCEEDED:
-        if has_signature:
+        if "failure_signature" in record:
             raise OutputContractError(
                 "a succeeded run MUST NOT carry a failure_signature (disjointness violated)"
             )
-        return True
-    if status == _REPRODUCIBLE_FAILURE:
-        if not has_signature:
-            raise OutputContractError(
-                "a reproducible_failure run MUST carry a failure_signature (XOR discriminator)"
-            )
+    else:
         _validate_failure_normalization(record)
-        return True
-    raise OutputContractError(f"unknown / non-terminal status for surfacing: {status!r}")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -480,11 +490,11 @@ _VOL_PID = re.compile(r"\bpid[=: ]\s*\d+", re.IGNORECASE)
 _VOL_HOST = re.compile(r"\bhost[=: ]\s*\S+", re.IGNORECASE)
 _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
 _NUMBER_TOKEN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
-_BARE_RATE = re.compile(rf"(?P<value>{_NUMBER_TOKEN})[ \t]*(?P<unit>/[^\W\d_]\w*)")
-# Unicode word characters include superscript digits. Separate factors
-# with whitespace or a multiplication dot, as in "kg m" or "kN·m".
-_UNIT_TOKEN = r"(?![\d_])[\w°%·⋅⁺⁻]+"
-_NUMERATOR = rf"{_UNIT_TOKEN}(?:[ \t]+{_UNIT_TOKEN})*"
+_SPACE = r"[^\S\r\n]"  # Includes nonbreaking spaces, without crossing lines.
+_BARE_RATE = re.compile(rf"(?P<value>{_NUMBER_TOKEN}){_SPACE}*(?P<unit>/[^\W\d_]\w*)")
+# Keep the product as written up to the slash or field boundary. Path
+# removal need not parse the multiplication notation inside a numerator.
+_NUMERATOR = r"(?![\d_])[\w°%][^/,:;=()'\"\r\n]*"
 # A path immediately after a unit can look like another denominator.
 # Reserve common Unix directory roots when another slash follows.
 _DENOMINATOR = r"/(?!(?:home|mnt|opt|tmp|usr|var)/)\w+"
@@ -492,7 +502,7 @@ _DENOMINATOR = r"/(?!(?:home|mnt|opt|tmp|usr|var)/)\w+"
 # alone, keep spaced rates ("2 /s") but treat "exit 2 /tmp/log" as a path.
 _VOL_UNIX_PATH = re.compile(
     rf"(?P<quantity>(?<!\w){_NUMBER_TOKEN}"
-    rf"(?:[ \t]*{_NUMERATOR}(?:[ \t]*{_DENOMINATOR})+|(?:[ \t]+/\w+)+))"
+    rf"(?:{_SPACE}*{_NUMERATOR}(?:{_DENOMINATOR}{_SPACE}*)*|(?:{_SPACE}+/\w+)*))"
     r"(?![\w/-]|\.\w)"
     r"|(?:(?<![\w./-])|(?<=file://))(?:/[\w.\-]+)+/?"
 )
@@ -569,6 +579,8 @@ def failure_signature(
     Bare rates such as ``2 /min`` are split into value and unit for hashing.
 
     Preserves denominators in ``2 m² /s``, ``2 kg m /s`` and ``2 N /m2/s``.
+    Products such as ``N.m`` and ``kN*m`` and nonbreaking spaces retain
+    their original spelling in the signature input.
     Without a numerator, a spaced slash chain such as ``2 /a/b`` is read
     as a number followed by a path. After a unit, ``/home/``, ``/mnt/``,
     ``/opt/``, ``/tmp/``, ``/usr/`` and ``/var/`` still start paths. Use a file
