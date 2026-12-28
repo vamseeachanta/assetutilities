@@ -479,14 +479,21 @@ _VOL_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?
 _VOL_PID = re.compile(r"\bpid[=: ]\s*\d+", re.IGNORECASE)
 _VOL_HOST = re.compile(r"\bhost[=: ]\s*\S+", re.IGNORECASE)
 _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
-# A single slash token after a quantity can be a denominator ("2 N /m2",
-# "2 /s"). Keep that alternative intact. Multi-part paths and file URIs
-# remain volatile, including when a number precedes the path.
 _NUMBER_TOKEN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _BARE_RATE = re.compile(rf"(?P<value>{_NUMBER_TOKEN})[ \t]*(?P<unit>/[^\W\d_]\w*)")
+# Unicode word characters include superscript digits. Separate factors
+# with whitespace or a multiplication dot, as in "kg m" or "kN·m".
+_UNIT_TOKEN = r"(?![\d_])[\w°%·⋅⁺⁻]+"
+_NUMERATOR = rf"{_UNIT_TOKEN}(?:[ \t]+{_UNIT_TOKEN})*"
+# A path immediately after a unit can look like another denominator.
+# Reserve common Unix directory roots when another slash follows.
+_DENOMINATOR = r"/(?!(?:home|mnt|opt|tmp|usr|var)/)\w+"
+# A numerator allows adjacent denominators ("2 N /m2/s"). After a number
+# alone, keep spaced rates ("2 /s") but treat "exit 2 /tmp/log" as a path.
 _VOL_UNIX_PATH = re.compile(
     rf"(?P<quantity>(?<!\w){_NUMBER_TOKEN}"
-    r"(?:[ \t]*[A-Za-zµμ°Ω%]+\d*)?[ \t]+/\w+)(?![\w/-]|\.\w)"
+    rf"(?:[ \t]*{_NUMERATOR}(?:[ \t]*{_DENOMINATOR})+|(?:[ \t]+/\w+)+))"
+    r"(?![\w/-]|\.\w)"
     r"|(?:(?<![\w./-])|(?<=file://))(?:/[\w.\-]+)+/?"
 )
 
@@ -558,12 +565,18 @@ def failure_signature(
     Phase and code are nonblank text. Detail is empty or nonblank text.
     Frames are an iterable of dicts with a module or file and optional
     function name. Each supplied name or path must be nonblank text.
+    Identity validation rejects standalone quantities such as ``2 kN``.
+    Bare rates such as ``2 /min`` are split into value and unit for hashing.
 
-    Preserves unit denominators, including spaced forms like ``2 N /m2`` and
-    ``2 /min``. Strips volatile paths/timestamps/pids/hosts and normalizes each
-    stack frame to its module ``qualname`` (``module.func``, dropping file path and
-    line number) so the same fault hashes identically on any machine. The result is
-    versioned (``fsig-1:<hex>``).
+    Preserves denominators in ``2 m² /s``, ``2 kg m /s`` and ``2 N /m2/s``.
+    Without a numerator, a spaced slash chain such as ``2 /a/b`` is read
+    as a number followed by a path. After a unit, ``/home/``, ``/mnt/``,
+    ``/opt/``, ``/tmp/``, ``/usr/`` and ``/var/`` still start paths. Use a file
+    URI for an ambiguous path.
+
+    Strips volatile paths, timestamps, pids and hosts. Normalizes each stack
+    frame to its module and function, dropping file path and line number.
+    The result is versioned (``fsig-1:<hex>``).
     """
     for key, value in (("phase", phase), ("code", code)):
         if not isinstance(value, str) or not value.strip():

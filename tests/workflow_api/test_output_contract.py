@@ -812,6 +812,13 @@ def test_numeric_fields_require_finite_scalars_and_accept_numpy_integers(kind):
     ("rate = 2 /s", "rate = 2 /min"),
     ("2 /s", "2 /min"),
     ("pressure = 2.5e-3 kN  /m²", "pressure = 2.5e-3 kN  /mm²"),
+    ("D = 2 m² /s", "D = 2 m² /h"),
+    ("rate = 2 N /m2/s", "rate = 2 N /mm2/s"),
+    ("rate = 2 N /m2 /s", "rate = 2 N /m2 /h"),
+    ("q = 2 kg m /s", "q = 2 kg m /h"),
+    ("M = 2 kN·m /s", "M = 2 kN·m /h"),
+    ("M = 2 kN⋅m /s", "M = 2 kN⋅m /h"),
+    ("flux = 2 W/m² /K", "flux = 2 W/m² /C"),
 ])
 def test_failure_signature_keeps_spaced_denominators(left, right):
     args = dict(phase="solve", code="overload")
@@ -826,6 +833,14 @@ def test_failure_signature_normalizes_paths_alongside_units():
     right = "stress = 2 N /m2 in file:///home/user/b and /var/log/b"
     assert output_contract.failure_signature(**args, detail=left) == (
         output_contract.failure_signature(**args, detail=right)
+    )
+
+
+@pytest.mark.parametrize("quantity", ["time = 2 s", "rate = 2 N /m2 /s"])
+def test_failure_signature_normalizes_paths_immediately_after_units(quantity):
+    args = dict(phase="solve", code="overload")
+    assert output_contract.failure_signature(**args, detail=f"{quantity} /tmp/a") == (
+        output_contract.failure_signature(**args, detail=f"{quantity} /home/user/b")
     )
 
 
