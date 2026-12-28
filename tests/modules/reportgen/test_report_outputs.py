@@ -1,5 +1,7 @@
 """Read back synthetic load cases through the public report generator."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -198,6 +200,83 @@ def test_unconfigured_generator_does_not_divert_decorated_results(tmp_path):
     a.flush_report()
     text = (tmp_path / "A.out.md").read_text()
     assert "0.60 PASS" in text and "1.20 FAIL" in text
+
+
+def test_worker_checks_reach_selected_report(tmp_path):
+    from assetutilities.common.reportgen import explain_function
+
+    @explain_function()
+    def check(case, load_kn):
+        utilisation = load_kn / 150
+        status = "PASS" if utilisation <= 1 else "FAIL"
+        return f"{case} {utilisation:.2f} {status}"
+
+    generator = ReportGenerator()
+    generator.initialize_from_config(config(tmp_path, []))
+    generator.dom.switch_to_section("Results")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(check, ["LC1", "LC2"], [np.int32(90), 180]))
+    assert results == ["LC1 0.60 PASS", "LC2 1.20 FAIL"]
+
+    generator.flush_report()
+    text = (tmp_path / "loads.out.md").read_text()
+    for result in results:
+        assert text.count(f"return: {result}") == 1
+
+
+def test_only_contexts_without_a_selection_follow_the_latest_report():
+    from assetutilities.common.reportgen import DocumentDOM
+
+    first = DocumentDOM().select()
+    other = Context()
+    second = other.run(DocumentDOM().select)
+    assert DocumentDOM.current() is first
+    assert Context().run(DocumentDOM.current) is second
+    first.select()
+    assert other.run(DocumentDOM.current) is second
+
+
+def test_reused_worker_follows_reports_without_configured_sections(tmp_path):
+    from assetutilities.common.reportgen import explain_function
+
+    @explain_function()
+    def check(result):
+        return result
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for stub, result in [("A", "0.60 PASS"), ("B", "1.20 FAIL")]:
+            generator = ReportGenerator()
+            data = config(tmp_path, [], stub=stub)
+            del data["sections_L1"]
+            generator.initialize_from_config(data)
+            pool.submit(check, result).result()
+            generator.flush_report()
+            assert f"return: {result}" in (tmp_path / f"{stub}.out.md").read_text()
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        True,
+        np.bool_(False),
+        np.ma.masked,
+        None,
+        np.nan,
+        np.timedelta64(1, "ns"),
+        np.datetime64("2026-01-01"),
+        1j,
+        "\ud800",
+    ],
+)
+def test_invalid_paragraph_cannot_select_another_report(invalid):
+    from assetutilities.common.reportgen import DocumentDOM
+
+    active = DocumentDOM().select()
+    other = DocumentDOM()
+    with pytest.raises(ValueError):
+        other.add_paragraph(invalid)
+    assert DocumentDOM.current() is active
+    assert other.sections == []
 
 
 @pytest.mark.parametrize(
@@ -403,6 +482,8 @@ def test_writer_constructor_failure_keeps_active_report(tmp_path, monkeypatch):
             config(tmp_path, [], writer="BrokenWriter")
         )
     assert DocumentDOM.current() is active
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(DocumentDOM.current).result() is active
 
 
 def test_direct_dom_rejects_unbound_citation_without_selecting(tmp_path):

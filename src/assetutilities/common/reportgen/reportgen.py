@@ -2,7 +2,6 @@
 Report generation functionality for Markdown and Word outputs.
 """
 
-from contextvars import copy_context
 from enum import Enum
 from typing import Any, Dict
 
@@ -102,7 +101,7 @@ class ReportGenerator:
             if not ReportWriter.validate_writer_class(writer_class):
                 raise ValueError(f"Unknown report_writer_class {writer_class!r}")
             # A custom constructor can select a section and then raise.
-            writer = copy_context().run(writer_impl, dom)
+            writer = DocumentDOM._writer_context().run(writer_impl, dom)
 
         self.writer = writer
         self.target_format = target_format

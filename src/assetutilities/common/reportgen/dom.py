@@ -2,7 +2,7 @@
 Document Object Model (DOM) for report generation.
 """
 
-from contextvars import ContextVar
+from contextvars import Context, ContextVar, copy_context
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -37,25 +37,34 @@ class Section:
 class DocumentDOM:
     LATEX_DELIM: str = "$"
 
-    _active = ContextVar("active_report", default=None)
+    _active = ContextVar("active_report")
+    _last_selected: Optional["DocumentDOM"] = None
+    _local_only = ContextVar("local_report_selection_only", default=False)
 
     @classmethod
-    def current(cls):
-        """Return the report last initialized or selected in this context.
+    def _writer_context(cls) -> Context:
+        """Keep selections made by a writer constructor private until it succeeds."""
+        context = copy_context()
+        context.run(cls._local_only.set, True)
+        return context
 
-        Constructing a document does not select it, so an unconfigured
-        generator cannot divert decorated results from the active report.
-        Without an active report, a new document is created and selected.
+    @classmethod
+    def current(cls) -> "DocumentDOM":
+        """Use the local selection, or the last selected report in a new context.
+
+        Leave the fallback unbound so a reused worker follows later selections.
+        Only create a report if no context has selected one yet.
         """
-        document = cls._active.get()
+        document = cls._active.get(cls._last_selected)
         if document is None:
-            document = cls()
-            document.select()
+            return cls().select()
         return document
 
     def select(self) -> "DocumentDOM":
-        """Make this document receive decorated calls in this context."""
+        """Select this document locally and for workers without a selection."""
         self._active.set(self)
+        if not self._local_only.get():
+            DocumentDOM._last_selected = self
         return self
 
     def __init__(self):
@@ -221,13 +230,15 @@ class DocumentDOM:
                 return section
         return self.add_section(name)
 
-    def add_paragraph(self, text: str) -> None:
-        """Add a plain text paragraph to current section"""
-        if not self.current_section:
-            self.add_section("default")
-        self.current_section.paragraphs.append(
-            {"type": "text", "content": _paragraph_text(text)}
-        )
+    def add_paragraph(self, text: Any) -> None:
+        """Append UTF-8 text or a finite real scalar without selecting a report."""
+        content = _paragraph_text(text)
+        content.encode("utf-8")  # Reject malformed text before changing the report.
+        if self.current_section is None:
+            # A worker using the fallback must stay free to follow the next report.
+            self.current_section = Section("default")
+            self.sections.append(self.current_section)
+        self.current_section.paragraphs.append({"type": "text", "content": content})
 
     """
         Adds a sympy expression as a paragraph to the current section
