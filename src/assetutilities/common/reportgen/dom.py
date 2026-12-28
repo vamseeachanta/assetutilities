@@ -2,22 +2,28 @@
 Document Object Model (DOM) for report generation.
 """
 
-import math
 from contextvars import ContextVar
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import sympy as im_sympy
 
+from assetutilities.calculations._checks import require_finite
+
+from .standard import _text
+
 
 def _paragraph_text(value):
-    if isinstance(value, str):
-        return value
-    if (isinstance(value, int) and not isinstance(value, bool)) or (
-        isinstance(value, (float, Decimal)) and math.isfinite(value)
-    ):
-        return str(value).removesuffix(".0")
-    raise ValueError("paragraph content must be text or a finite number")
+    """Keep text verbatim and render finite real scalars without rounding."""
+    if isinstance(value, str) or type(value) is int:
+        return str(value)
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("paragraph content must be finite")
+    else:
+        require_finite("paragraph content", value)
+    # Validate the scalar, but display its original precision.
+    return str(value).removesuffix(".0")
 
 
 class Section:
@@ -94,9 +100,16 @@ class DocumentDOM:
         ]
 
     def initialize_dom_from_config(self, config: Dict[str, Any]) -> None:
-        """Initialize DOM from configuration dictionary"""
+        """Select this document once its report configuration has loaded."""
+        self.load_config(config)
+        self.select()
+
+    def load_config(self, config: Dict[str, Any]) -> None:
+        """Load a report dictionary without changing the active document."""
         from .citations import parse_references, render_citation
 
+        if not isinstance(config, dict):
+            raise ValueError("report config must be a dictionary")
         self.references = parse_references(config)
         self.sections = []
         self.current_section = None
@@ -125,30 +138,41 @@ class DocumentDOM:
             for paragraph in paragraphs:
                 if paragraph.get("type") == "citation":
                     render_citation(paragraph, self.references)
-        self.select()
 
     def _process_sections(self, sections_data: List[Dict[str, Any]]) -> None:
-        """Process all sections from config data"""
+        """Load a sequence of section dictionaries without selecting the report."""
+        if not isinstance(sections_data, (list, tuple)):
+            raise ValueError("sections_L1 must be a list")
         for section_data in sections_data:
-            section = self.add_section(section_data["name"])
+            if not isinstance(section_data, dict):
+                raise ValueError("each section must be a dictionary")
+            section = Section(_text(section_data.get("name"), "section name"))
             section.paragraphs = self._paragraphs(section_data.get("paragraphs", []))
             self._process_subsections(section, section_data.get("sections_L2", []))
+            self.sections.append(section)
+            self.current_section = section
 
     def _process_subsections(
         self, section: Section, subsections_data: List[Dict[str, Any]]
     ) -> None:
-        """Process subsections for a section"""
-        for subsection in subsections_data or []:
+        """Append a list or tuple of named subsection dictionaries to a Section."""
+        if not isinstance(section, Section):
+            raise ValueError("subsections require a parent section")
+        if not isinstance(subsections_data, (list, tuple)):
+            raise ValueError("sections_L2 must be a list")
+        for subsection in subsections_data:
+            if not isinstance(subsection, dict):
+                raise ValueError("each subsection must be a dictionary")
             section.subsections.append(
                 {
-                    "name": subsection["name"],
+                    "name": _text(subsection.get("name"), "subsection name"),
                     "paragraphs": self._paragraphs(subsection.get("paragraphs", [])),
                 }
             )
 
     @staticmethod
     def _paragraphs(entries):
-        """Accept flat entries and legacy groups without iterating keys or characters."""
+        """Read flat or grouped lists/tuples of scalars and typed paragraphs."""
         if not isinstance(entries, (list, tuple)):
             raise ValueError("paragraphs must be a list")
         result = []
@@ -161,12 +185,22 @@ class DocumentDOM:
                     else {"type": "text", "content": item}
                 )
                 kind = para.get("type")
-                if not kind:
-                    raise ValueError("paragraph requires a type")
-                if kind in ("text", "markdown_table", "im_sympy"):
+                if not isinstance(kind, str) or not kind.isidentifier():
+                    raise ValueError("paragraph requires a type identifier")
+                # Legacy image, table and expression entries carry their own
+                # metadata. Normalize every ordinary paragraph before dispatch.
+                if kind != "citation" and (
+                    "content" in para
+                    or kind in ("text", "number", "markdown_table", "im_sympy")
+                ):
                     if "content" not in para:
                         raise ValueError("paragraph requires content")
-                    para["content"] = _paragraph_text(para["content"])
+                    content = para["content"]
+                    if kind == "number" and isinstance(content, str):
+                        raise ValueError("number paragraph requires a numeric scalar")
+                    if kind == "markdown_table" and not isinstance(content, str):
+                        raise ValueError("markdown_table paragraph requires text")
+                    para["content"] = _paragraph_text(content)
                 result.append(para)
         return result
 

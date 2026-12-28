@@ -2,6 +2,7 @@
 Report generation functionality for Markdown and Word outputs.
 """
 
+from contextvars import copy_context
 from enum import Enum
 from typing import Any, Dict
 
@@ -37,80 +38,75 @@ class ReportGenerator:
         self.writer = None
 
     def initialize_from_config(self, config: Dict[str, Any]) -> None:
-        """Initialize generator with config data"""
-        self.writer = None
-        self.dom.initialize_dom_from_config(config)
-        if self.dom.references:
-            self.dom.sections.extend(
+        """Select a report only after its config dictionary and writer succeed.
+
+        Legacy targets are md (also empty text), docx and html, ignoring case.
+        An explicit writer must be registered and match the requested format.
+        Provenance and timestamp options require Python booleans.
+        """
+        dom = DocumentDOM()
+        dom.load_config(config)
+        if dom.references:
+            dom.sections.extend(
                 [
-                    build_references_section(self.dom.references),
+                    build_references_section(dom.references),
                     build_disclosure_section(),
                 ]
             )
-        flag = config.get("provenance", bool(self.dom.references))
+        flag = config.get("provenance", bool(dom.references))
         if not isinstance(flag, bool):
             raise ValueError("provenance must be a boolean")
-        timestamped = self.dom.report_details.get("timestamped_filename", True)
+        timestamped = dom.report_details.get("timestamped_filename", True)
         if not isinstance(timestamped, bool):
             raise ValueError("timestamped_filename must be a boolean")
         if flag:
-            self.dom.sections.append(build_provenance_section(config))
+            dom.sections.append(build_provenance_section(config))
 
-        # Handle target report format
-        format_type = self.dom.report_details["target_report_type"]
-        try:
-            self.target_format = ReportFormat(format_type)
-            logger.info(f"Set target format to: {self.target_format.value}")
-        except ValueError:
-            logger.warning(f"Unsupported format {format_type}, defaulting to markdown")
-            self.target_format = ReportFormat.MARKDOWN
-
-        self.dom.report_details["target_report_type"] = self.target_format.value
-
-        # Check if writer class specified
-        writer_class = self.dom.report_details.get("report_writer_class")
+        format_type = (
+            dom.report_details["target_report_type"] or ReportFormat.MARKDOWN.value
+        )
+        writer_class = dom.report_details.get("report_writer_class")
         if writer_class is not None and not isinstance(writer_class, str):
             raise ValueError("report_writer_class must be text")
         writer_impl = ReportWriterRegistry.get_writer(writer_class or "")
         writer_format = getattr(writer_impl, "report_format", None)
-        if writer_format and writer_format != self.target_format.value:
+        if writer_format and writer_format != format_type:
             # Checked before any writer opens the destination (no fallback).
             raise ValueError(
                 f"{writer_class} writes {writer_format}, "
                 f"not target_report_type {format_type!r}"
             )
+        try:
+            target_format = ReportFormat(format_type)
+        except ValueError as exc:
+            raise ValueError(f"Unsupported target_report_type {format_type!r}") from exc
+        if target_format == ReportFormat.PDF:
+            raise ValueError("PDF output needs reporting_standard: P6")
+        dom.report_details["target_report_type"] = target_format.value
+
+        writer = None
         if writer_class:
             paragraphs = [
                 paragraph
-                for section in [self.dom.first_section, *self.dom.sections]
+                for section in [dom.first_section, *dom.sections]
                 for paragraph in (
                     section.paragraphs
                     + [p for sub in section.subsections for p in sub["paragraphs"]]
                 )
             ]
             if any(p.get("type") == "citation" for p in paragraphs) and (
-                ReportWriterRegistry.get_writer(writer_class)
+                writer_impl
                 not in (DefaultMDWriter, DefaultDOCXWriter, DefaultHTMLWriter)
             ):
                 raise ValueError("citation paragraphs require a default writer")
-            self._initialize_writer(writer_class)
+            if not ReportWriter.validate_writer_class(writer_class):
+                raise ValueError(f"Unknown report_writer_class {writer_class!r}")
+            # A custom constructor can select a section and then raise.
+            writer = copy_context().run(writer_impl, dom)
 
-    def _initialize_writer(self, writer_class: str) -> None:
-        """Initialize the specified writer implementation"""
-        if not ReportWriter.validate_writer_class(writer_class):
-            logger.error(
-                f"Invalid writer class {writer_class}, falling back to direct writing"
-            )
-            return
-
-        try:
-            writer_impl = ReportWriterRegistry.get_writer(writer_class)
-            if writer_impl:
-                self.writer = writer_impl(self.dom)
-                logger.info(f"Initialized {writer_class}")
-        except Exception as e:
-            logger.error(f"Failed to initialize writer: {e}")
-            self.writer = None
+        self.writer = writer
+        self.target_format = target_format
+        self.dom = dom.select()
 
     def flush_report(self) -> None:
         """Generate report in target format"""

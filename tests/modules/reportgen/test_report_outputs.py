@@ -1,6 +1,7 @@
 """Read back synthetic load cases through the public report generator."""
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import numpy as np
 import pytest
@@ -252,3 +253,204 @@ def test_non_text_writer_class_rejected(tmp_path, writer):
         run(config(tmp_path, [["80 kN PASS"]], "md", writer))
     assert not list(tmp_path.iterdir())
 
+
+@pytest.mark.parametrize("reuse", [False, True])
+@pytest.mark.parametrize("error", ["writes", "Unbound", "timestamped_filename"])
+def test_rejected_initialization_keeps_active_report(tmp_path, error, reuse):
+    from assetutilities.common.reportgen import DocumentDOM, explain_function
+
+    @explain_function()
+    def check(result):
+        return result
+
+    active = ReportGenerator()
+    active.initialize_from_config(config(tmp_path, [], stub="A"))
+    active.dom.switch_to_section("Results")
+    check("0.60 PASS")
+
+    rejected = active if reuse else ReportGenerator()
+    data = config(tmp_path, [], stub="B")
+    if error == "writes":
+        data["report_details"]["report_writer_class"] = "SectionDocxWriter"
+    elif error == "Unbound":
+        data["sections_L1"][0]["paragraphs"] = [{"type": "citation", "code_id": "X"}]
+    else:
+        data["report_details"]["timestamped_filename"] = np.bool_(False)
+    with pytest.raises(ValueError, match=error):
+        rejected.initialize_from_config(data)
+
+    check("1.20 FAIL")
+    active.flush_report()
+    text = (tmp_path / "A.out.md").read_text()
+    assert "return: 0.60 PASS" in text and "return: 1.20 FAIL" in text
+    assert DocumentDOM.current() is active.dom
+    assert not (tmp_path / "B.out.md").exists()
+
+
+@pytest.mark.parametrize("fmt", ["word", "docx ", " ", "md\n"])
+@pytest.mark.parametrize("top_level", [False, True])
+def test_unknown_format_keeps_existing_markdown(tmp_path, fmt, top_level):
+    target = tmp_path / "loads.out.md"
+    target.write_bytes(b"135 kN FAIL")
+    data = config(tmp_path, ["80 kN PASS"])
+    data["report_details"].pop("report_writer_class")
+    (data if top_level else data["report_details"])["target_report_type"] = fmt
+    with pytest.raises(ValueError, match="target_report_type"):
+        run(data)
+    assert target.read_bytes() == b"135 kN FAIL"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("writer", ["SectionDocxWriter", None])
+@pytest.mark.parametrize(
+    "value, expected",
+    [(0, "0"), (135, "135"), (np.int32(0), "0"), (Decimal("125.3"), "125.3")],
+)
+def test_word_number_mappings_at_both_levels(tmp_path, writer, value, expected):
+    number = {"type": "number", "content": value}
+    label = {"type": "text", "content": "Remaining capacity (kN)"}
+    data = config(tmp_path, [label, number], "docx", writer)
+    data["sections_L1"][0]["sections_L2"] = [
+        {"name": "Details", "paragraphs": [[number]]}
+    ]
+    run(data)
+    doc = Document(tmp_path / "loads.out.docx")
+    assert [p.text for p in doc.paragraphs][-4:] == [
+        label["content"],
+        expected,
+        "Details",
+        expected,
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        True,
+        np.bool_(False),
+        np.ma.masked,
+        np.ma.array(1, mask=True),
+        None,
+        float("nan"),
+        np.float32("inf"),
+        Decimal("NaN"),
+        Decimal("sNaN"),
+        timedelta(days=1),
+        np.timedelta64(1, "ns"),
+        np.timedelta64("NaT"),
+        date(2026, 1, 1),
+        datetime(2026, 1, 1),
+        np.datetime64("2026-01-01"),
+        1j,
+        np.complex64(1),
+        "135 kN",
+        "nan",
+        "",
+    ],
+)
+def test_number_mapping_rejects_invalid_content(tmp_path, value):
+    with pytest.raises(ValueError, match="paragraph"):
+        run(config(tmp_path, [{"type": "number", "content": value}]))
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"type": "number"},
+        {"type": True, "content": 0},
+        {"type": "number ", "content": 0},
+        {"type": "markdown_table", "content": 0},
+    ],
+)
+def test_malformed_mapping_rejected_before_writing(tmp_path, item):
+    with pytest.raises(ValueError, match="paragraph"):
+        run(config(tmp_path, [item]))
+    assert not list(tmp_path.iterdir())
+
+
+def test_numpy_scalars_in_ordinary_paragraphs(tmp_path):
+    data = config(
+        tmp_path, [np.int32(0), {"type": "text", "content": np.float32(1.25)}]
+    )
+    run(data)
+    assert (tmp_path / "loads.out.md").read_text().splitlines()[-2:] == ["0", "1.25"]
+
+
+@pytest.mark.parametrize("writer", ["SectionDocxWriter ", "UnknownWriter"])
+def test_unregistered_writer_does_not_replace_report(tmp_path, writer):
+    with pytest.raises(ValueError, match="report_writer_class"):
+        run(config(tmp_path, ["80 kN PASS"], "md", writer))
+    assert not list(tmp_path.iterdir())
+
+
+def test_writer_constructor_failure_keeps_active_report(tmp_path, monkeypatch):
+    from assetutilities.common.reportgen import DocumentDOM
+    from assetutilities.common.reportgen.writers import (
+        DefaultMDWriter,
+        ReportWriterRegistry,
+    )
+
+    class BrokenWriter(DefaultMDWriter):
+        def __init__(self, dom):
+            dom.add_section("Writer notes")
+            raise ValueError("writer initialization failed")
+
+    monkeypatch.setitem(ReportWriterRegistry._writers, "BrokenWriter", BrokenWriter)
+    active = DocumentDOM().select()
+    with pytest.raises(ValueError, match="writer initialization failed"):
+        ReportGenerator().initialize_from_config(
+            config(tmp_path, [], writer="BrokenWriter")
+        )
+    assert DocumentDOM.current() is active
+
+
+def test_direct_dom_rejects_unbound_citation_without_selecting(tmp_path):
+    from assetutilities.common.reportgen import DocumentDOM
+
+    active = DocumentDOM().select()
+    data = config(tmp_path, [{"type": "citation", "code_id": "missing"}])
+    with pytest.raises(ValueError, match="Unbound"):
+        DocumentDOM().initialize_dom_from_config(data)
+    assert DocumentDOM.current() is active
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        False,
+        np.bool_(True),
+        np.ma.masked,
+        None,
+        np.nan,
+        np.timedelta64(1, "ns"),
+        np.datetime64("2026-01-01"),
+        1j,
+        "md",
+    ],
+)
+def test_invalid_generator_config_rejected(invalid):
+    with pytest.raises(ValueError, match="config"):
+        ReportGenerator().initialize_from_config(invalid)
+
+
+def test_legacy_pdf_rejected_before_selection(tmp_path):
+    from assetutilities.common.reportgen import DocumentDOM
+
+    active = DocumentDOM().select()
+    with pytest.raises(ValueError, match="reporting_standard: P6"):
+        ReportGenerator().initialize_from_config(config(tmp_path, [], "pdf"))
+    assert DocumentDOM.current() is active
+
+
+@pytest.mark.parametrize("level", ["sections_L1", "sections_L2"])
+@pytest.mark.parametrize(
+    "invalid", [False, None, "", [np.ma.masked], [{"name": np.nan}]]
+)
+def test_invalid_sections_rejected(tmp_path, level, invalid):
+    data = config(tmp_path, [])
+    parent = data if level == "sections_L1" else data["sections_L1"][0]
+    parent[level] = invalid
+    with pytest.raises(ValueError, match="section"):
+        run(data)
+    assert not list(tmp_path.iterdir())
