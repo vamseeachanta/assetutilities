@@ -1,11 +1,14 @@
 """Exercise the caller audit on real Git objects, independent of the working tree."""
 
+import ast
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+
+from scripts.reusable.audit_downstream_callers import findings
 
 SCRIPT = (
     Path(__file__).resolve().parents[2] / "scripts/reusable/audit_downstream_callers.py"
@@ -373,3 +376,110 @@ def test_calls_found_in_comprehensions_annotations_and_unpacking(
 )
 def test_rebound_names_are_not_calls(tmp_path, text):
     assert "| call |" not in one_file(tmp_path, "math.sqrt", text)
+
+
+@pytest.mark.parametrize(
+    "source,public,provider,call_line",
+    [
+        (
+            "from math import sqrt as root\n__all__: list[str] = ['root']\nroot(9)",
+            "app.root",
+            "math.sqrt",
+            3,
+        ),
+        (
+            "from math import sqrt as root\n__all__ = []\n__all__ += ['root']\nroot(9)",
+            "app.root",
+            "math.sqrt",
+            4,
+        ),
+        (
+            "import math\n__all__ = ['math']\nmath.sqrt(9)",
+            "app.math.sqrt",
+            "math.sqrt",
+            3,
+        ),
+        (
+            "import xml.etree.ElementTree\n__all__ = ['xml']\n"
+            "xml.etree.ElementTree.fromstring('<x/>')",
+            "app.xml.etree.ElementTree.fromstring",
+            "xml.etree.ElementTree.fromstring",
+            3,
+        ),
+    ],
+)
+def test_public_import_paths(source, public, provider, call_line):
+    symbols = [public, provider]
+    rows = findings([("src/app.py", ast.parse(source))], "src", symbols)
+    for symbol in symbols:
+        assert [(line, kind) for _, line, name, kind, _ in rows if name == symbol] == [
+            (1, "re-export"),
+            (call_line, "call"),
+        ]
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "sqrt, floor = floor, sqrt",
+        "sqrt, [floor, _] = floor, [sqrt, 0]",
+        "sqrt, *rest, floor = floor, 0, sqrt",
+        "sqrt = _, floor = floor, sqrt",
+    ],
+)
+def test_unpack_uses_original_bindings(assignment):
+    source = f"from math import sqrt, floor\n{assignment}\nanswer = floor(9)"
+    symbols = ["math.sqrt", "math.floor"]
+    rows = findings([("src/app.py", ast.parse(source))], "src", symbols)
+    assert [row for row in rows if row[3] == "call"] == [
+        ("src/app.py", 3, "math.sqrt", "call", "floor")
+    ]
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "root, *rest = math.sqrt, math.floor",
+        "*rest, root = math.floor, math.sqrt",
+        "_, *rest, root = math.floor, math.sqrt",
+        "[(root := math.sqrt) for _ in (1,)]",
+        "next((root := math.sqrt) for _ in (1,))",
+        "{(root := math.sqrt) for _ in (1,)}",
+        "{x: (root := math.sqrt) for x in (1,)}",
+    ],
+)
+def test_public_assignments_keep_both_paths(assignment):
+    source = f"import math\n__all__ = ['root']\n{assignment}\nanswer = root(9)"
+    symbols = ["app.root", "math.sqrt"]
+    rows = findings([("src/app.py", ast.parse(source))], "src", symbols)
+    for symbol in symbols:
+        assert ("src/app.py", 3, symbol, "re-export", "root") in rows
+        assert ("src/app.py", 4, symbol, "call", "root") in rows
+
+
+def test_generator_assignment_stays_in_containing_function():
+    source = (
+        "import math\n__all__ = ['root']\nroot = abs\ndef run():\n"
+        "    next((root := math.sqrt) for _ in (1,))\n"
+        "    return root(9)\n"
+        "root(9)\n"
+    )
+    rows = findings(
+        [("src/app.py", ast.parse(source))], "src", ["app.root", "math.sqrt"]
+    )
+    assert [row for row in rows if row[3] == "call"] == [
+        ("src/app.py", 6, "math.sqrt", "call", "root")
+    ]
+
+
+def test_generator_may_not_have_run_yet():
+    source = (
+        "from math import sqrt as root, floor\n"
+        "g = ((root := floor) for _ in (1,))\n"
+        "root(9)\nnext(g)\nroot(9)\n"
+    )
+    rows = findings(
+        [("src/app.py", ast.parse(source))], "src", ["math.sqrt", "math.floor"]
+    )
+    assert ("src/app.py", 3, "math.sqrt", "call", "root") in rows
+    assert ("src/app.py", 5, "math.floor", "call", "root") in rows
