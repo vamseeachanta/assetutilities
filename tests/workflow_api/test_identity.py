@@ -457,6 +457,17 @@ def test_bare_compound_quantity_is_rejected(quantity):
         _derive(execution_parameters={"limit": quantity})
 
 
+@pytest.mark.parametrize(
+    "unit", ["W/(m²·K)", "W/(m^2*K)", "W / ( m**2 K )", "W/(m²⋅K)", "1/(m²·K)", "W/(m K)"],
+)
+def test_grouped_denominator_requires_an_explicit_quantity(unit):
+    # NIST SP 330 section 5.2 allows grouping the factors of a denominator.
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": f"1 {unit}"})
+    pair = {"value": 1, "unit": unit}
+    assert _derive(execution_parameters={"limit": pair})["run_id"]
+
+
 @pytest.mark.parametrize("text", ["3 days ago", "2 of 3", "2026-07-11", "v2 run"])
 def test_free_text_with_numbers_stays_a_string(text):
     assert identity.canonicalize(text) == f'"{text}"'

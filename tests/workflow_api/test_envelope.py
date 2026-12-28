@@ -3,9 +3,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from io import StringIO
+
 import numpy as np
 import pytest
 
+from assetutilities.workflow_api import ResultLocator, extract_result
 from assetutilities.workflow_api.envelope import (
     ResultEnvelope,
     code_version,
@@ -139,6 +143,33 @@ def test_masked_entry_is_refused_not_hashed_as_fill():
     assert result_hash({"kind": "in_memory", "value": measured}) == plain
 
 
+def test_complete_named_columns_hash_like_their_data():
+    table = np.genfromtxt(
+        StringIO("time,load\n0,1\n1,2\n"), delimiter=",", names=True, usemask=True,
+    )
+    assert result_hash({"kind": "in_memory", "value": table}) == result_hash(
+        {"kind": "in_memory", "value": table.data}
+    )
+
+
+@pytest.mark.parametrize("rows", [",1\n1,2", "0,1\n1,", "0,\n1,"])
+def test_named_columns_refuse_any_missing_measurement(rows):
+    table = np.genfromtxt(
+        StringIO(f"time,load\n{rows}\n"), delimiter=",", names=True, usemask=True,
+    )
+    with pytest.raises(ValueError, match="masked"):
+        result_hash({"kind": "in_memory", "value": table})
+
+
+def test_nested_mask_fields_distinguish_nan_from_missing():
+    data = np.array([(0, (np.nan,))], dtype=[("time", np.int32), ("sensor", [("load", float)])])
+    table = np.ma.array(data, mask=False)
+    assert result_hash({"value": table}) == result_hash({"value": data})
+    table.mask["sensor"]["load"] = True
+    with pytest.raises(ValueError, match="masked"):
+        result_hash({"value": table})
+
+
 @pytest.mark.parametrize(
     "value",
     [np.int32(7), np.arange(3, dtype=np.int32), np.array([np.nan]), np.array([20], "m8[ns]")],
@@ -172,3 +203,43 @@ def test_duration_unit_is_part_of_the_hash():
 def test_missing_file_evidence_is_refused(record):
     with pytest.raises(ValueError):
         result_hash({"kind": "files", "outputs": [record]})
+
+
+def test_declared_file_must_be_emitted_before_verification(tmp_path):
+    locator = ResultLocator(kind="files", outputs=["report.csv"])
+    payload, warnings = extract_result({}, locator, str(tmp_path))
+    assert "no files" in warnings[0]
+    with pytest.raises(ValueError, match="outputs"):
+        result_hash(payload)
+
+    # An actual zero-byte file still supplies content evidence.
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "report.csv").touch()
+    payload, warnings = extract_result({}, locator, str(tmp_path))
+    assert not warnings
+    first = result_hash(payload)
+    assert compute_reproducible(lambda: result_hash(payload), first, True)
+
+
+def test_omitted_file_outputs_cannot_be_hashed():
+    with pytest.raises(ValueError, match="outputs"):
+        result_hash({"kind": "files"})
+
+
+_INVALID_CONTAINERS = [
+    None, False, np.bool_(True), np.ma.masked, np.nan, np.int32(1), 1j,
+    timedelta(days=1), datetime(2026, 1, 1), np.timedelta64(20, "ns"),
+    np.datetime64("2026-01-01"), "report.csv", (),
+]
+
+
+@pytest.mark.parametrize("payload", _INVALID_CONTAINERS, ids=repr)
+def test_result_hash_requires_a_payload_dict(payload):
+    with pytest.raises(ValueError, match="payload"):
+        result_hash(payload)
+
+
+@pytest.mark.parametrize("outputs", [*_INVALID_CONTAINERS, {}], ids=repr)
+def test_file_outputs_require_a_nonempty_sequence_of_records(outputs):
+    with pytest.raises(ValueError, match="outputs"):
+        result_hash({"kind": "files", "outputs": outputs})

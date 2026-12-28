@@ -53,7 +53,9 @@ result:
   `outputs:` (`input_FST*.csv`). The `save_cfg` cfg-dump `<file_name>.yml` is excluded from the
   emitted-file list and the content hash. `outputs:` degrades to an expected-count cross-check.
   Files that a handler writes elsewhere under the embed root are listed too, for example
-  `../combined_doc.dat`.
+  `../combined_doc.dat`. At least one file must be emitted. An empty file has a
+  digest and counts as an output. If no files are emitted, `run_workflow` returns
+  an error envelope with `result_hash` and `reproducible` both unset (`None`).
 - **`kind: in_memory`** — the payload is `cfg[key]`. For workflows that write no file of their
   own: `file_management` and `yaml_utilities`.
 

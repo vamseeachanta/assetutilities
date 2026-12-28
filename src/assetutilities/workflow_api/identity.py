@@ -10,10 +10,10 @@ block. It is stdlib-only (``hashlib``, ``decimal``, ``unicodedata``, ``json``,
 
 Design invariants:
 
-- **Canonical serialization owner = identity.** :func:`canonicalize` implements a
-  compact RFC 8785 (JCS) serializer: UTF-8, object keys sorted by UTF-16 code-unit
-  order, no insignificant whitespace, arrays in declared order. Strings are
-  Unicode-NFC-normalized before hashing; numbers normalize through
+- **Canonical serialization owner = identity.** :func:`canonicalize` uses the
+  UTF-16 key ordering and compact JSON layout of RFC 8785. The repository also
+  normalizes strings to Unicode NFC and rejects keys that then coincide.
+  Numbers normalize through
   :class:`decimal.Decimal` with no float round-trip (``1e3 == 1000``,
   ``5.0 == 5.00 == 5``); ``null``/NA is explicit and never omitted. A physical
   quantity MUST be an explicit ``{"value": ..., "unit": ...}`` pair -- a bare
@@ -134,18 +134,20 @@ _UNITS_BEARING_RE = re.compile(
     rf"^\s*(?!{_NUMBER}\s*$){_NUMBER}(?:\s+1\s*/\s*|\s*(?:/\s*)?)"
     rf"{_UNIT_FACTOR}(?:{_PRODUCT}{_UNIT_FACTOR})*\s*$"
 )
-# NIST SP 330 section 5.2 also writes a product with a space and a quotient
-# with a negative power: "9.81 m s^-2", "7850 kg m⁻³". A space-separated
-# string counts as a quantity only when a factor carries a power, so free
-# text such as "3 days ago" stays a plain string.
-_SPACED_QUANTITY_RE = re.compile(
-    rf"^\s*{_NUMBER}\s*{_UNIT_FACTOR}(?:(?:{_PRODUCT}|\s+){_UNIT_FACTOR})*\s*$"
+# NIST SP 330 section 5.2 permits spaces between factors, negative powers
+# and grouped denominators. The slash in "1 W/(m² K)" is unambiguous.
+# Without it, require a power for spaced products to preserve "3 days ago".
+_UNIT_EXPRESSION = rf"{_UNIT_FACTOR}(?:(?:{_PRODUCT}|\s+){_UNIT_FACTOR})*"
+_GROUPED_DENOMINATOR_RE = re.compile(
+    rf"^\s*{_NUMBER}(?:\s+1|\s*{_UNIT_EXPRESSION})?\s*/\s*\(\s*{_UNIT_EXPRESSION}\s*\)\s*$"
 )
+_SPACED_QUANTITY_RE = re.compile(rf"^\s*{_NUMBER}\s*{_UNIT_EXPRESSION}\s*$")
 _POWER_MARK_RE = re.compile(r"\^|\*\*|[⁰¹²³⁴⁵⁶⁷⁸⁹]")
 
 
 def _is_units_bearing(text: str) -> bool:
-    if _UNITS_BEARING_RE.match(text):
+    """Recognize a bare quantity in a string supplied by the canonicalizer."""
+    if _UNITS_BEARING_RE.match(text) or _GROUPED_DENOMINATOR_RE.match(text):
         return True
     return bool(_SPACED_QUANTITY_RE.match(text) and _POWER_MARK_RE.search(text))
 
@@ -227,7 +229,7 @@ def _utf16_sort_key(key: Any) -> bytes:
 
 
 def canonicalize(value: Any) -> str:
-    """Return the canonical (JCS) serialization of ``value`` as text.
+    """Return the repository's canonical serialization of ``value`` as text.
 
     This is the single canonical-serialization owner for the epic. It is
     total for JSON-shaped values (``dict``/``list``/``str``/``int``/``float``/

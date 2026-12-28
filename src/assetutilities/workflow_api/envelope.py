@@ -112,9 +112,8 @@ def _array_result(value):
     Accepted: any array or NumPy scalar whose dtype holds no Python objects.
     Bytes, shape and dtype (with its unit, for datetime64 and timedelta64) are
     all hashed, so nothing is lost. Refused: object arrays, any other
-    non-JSON type and masked arrays with masked entries, because ``tobytes``
-    writes the fill value in place of a masked entry, which would make a
-    missing measurement hash like a real one.
+    non-JSON type and masked entries in any field, including named columns.
+    Otherwise ``tobytes`` would make missing measurements hash like fill values.
     """
     # Use the array interface so plain JSON workflows need no NumPy import.
     dtype = getattr(value, "dtype", None)
@@ -122,7 +121,11 @@ def _array_result(value):
         if hasattr(value, "mask"):
             import numpy as np
 
-            if np.ma.is_masked(value):
+            mask = np.ma.getmask(value)
+            # Structured masks have a Boolean per field, possibly nested.
+            if mask.dtype.names is not None:
+                mask = np.ma.flatten_mask(mask)
+            if mask.any():
                 raise ValueError("result array has masked entries; fill or drop them first")
             value = np.ma.getdata(value)
         return {
@@ -151,11 +154,12 @@ def _file_entry(record) -> tuple[str, str]:
 
 
 def result_hash(payload: dict) -> str:
-    """Hash a standardized result payload.
+    """Hash a result dict containing JSON values or supported NumPy data.
 
     For ``kind == "files"`` the canonical form is
     ``sorted((relative_path, sha256))`` over the per-file content digests already
-    computed by ``extract_result``. Legacy records without ``relative_path``
+    computed by ``extract_result``. The ``outputs`` list or tuple must contain
+    at least one record. Legacy records without ``relative_path``
     use ``basename``. The temporary root is excluded, while a directory-only
     move or a changed output byte changes the hash. A file record whose path
     or ``sha256`` is missing, not text or blank raises ``ValueError``: missing
@@ -163,10 +167,15 @@ def result_hash(payload: dict) -> str:
     other ``kind`` the payload itself is hashed; see :func:`_array_result`
     for the NumPy values accepted.
     """
+    if not isinstance(payload, dict):
+        raise ValueError("result payload must be a dict")
     if payload.get("kind") == "files":
+        outputs = payload.get("outputs")
+        if not isinstance(outputs, (list, tuple)) or not outputs:
+            raise ValueError("file outputs must contain at least one emitted file")
         canon = {
             "kind": "files",
-            "files": sorted(_file_entry(f) for f in payload.get("outputs", [])),
+            "files": sorted(_file_entry(f) for f in outputs),
         }
     else:
         canon = payload
