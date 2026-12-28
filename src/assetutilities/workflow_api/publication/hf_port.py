@@ -9,13 +9,12 @@ is a single, clearly-marked thin shim.
 
 Design invariants (from the approved+remediated #3433 plan):
 
-- **Immutable revisions, content-addressed objects.** Every :meth:`HfPort.create_commit`
-  yields a NEW, immutable revision (an exact 40-hex git/HF commit sha). Objects inside a
+- **Immutable revisions, content-addressed objects.** :meth:`HfPort.create_commit`
+  returns an immutable revision (an exact 40-hex git/HF commit sha). Objects inside a
   revision are addressed by their content ``digest`` and stored at
   :func:`artifact.storage_locator_for` paths, so a re-fetch by ``(revision, digest)``
-  returns exactly the committed bytes. Two commits of identical content still yield
-  DISTINCT revisions (git semantics), so a corrective re-publish is a new revision R2,
-  never an overwrite of R1.
+  returns exactly the committed bytes. The Hub may return the current revision for
+  unchanged content. Promotion rejects that revision during corrective publication.
 - **Post-upload verification re-fetches + re-hashes EVERY uploaded byte** (objects,
   shards, and the dataset card) through :func:`artifact.verify_integrity` semantics --
   this port only stores/returns bytes; the promotion machine owns the re-hash.
@@ -68,6 +67,17 @@ class HfTransientError(HfError):
 
 class HfUnavailableError(HfError):
     """A permanently-unavailable object -- irreparable for this revision."""
+
+
+def _checked_blob(digest: str, blob: bytes) -> bytes:
+    data = bytes(blob)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != digest:
+        raise HfError(
+            f"refusing to commit object whose bytes hash to {actual} but are "
+            f"addressed as {digest!r} (content-addressing violated)"
+        )
+    return data
 
 
 class HfPort:
@@ -131,16 +141,9 @@ class InMemoryHfPort(HfPort):
 
     # -- commit ------------------------------------------------------------
     def create_commit(self, *, objects: Mapping[str, bytes], card: bytes, message: str = "") -> str:
-        for digest, blob in objects.items():
-            actual = hashlib.sha256(bytes(blob)).hexdigest()
-            if actual != digest:
-                raise HfError(
-                    f"refusing to commit object whose bytes hash to {actual} but are "
-                    f"addressed as {digest!r} (content-addressing violated)"
-                )
+        stored_objects = {d: _checked_blob(d, b) for d, b in objects.items()}
         self.commit_count += 1
         revision = self._mint_revision(objects, card)
-        stored_objects = {d: bytes(b) for d, b in objects.items()}
         self._revisions[revision] = {
             "objects": stored_objects,
             "card": bytes(card),
@@ -323,8 +326,10 @@ class HuggingFaceHubHfPort(HfPort):
     def __init__(self, *, repo_id: str, private: bool = True) -> None:
         if not repo_id or not isinstance(repo_id, str):
             raise HfError("HuggingFaceHubHfPort requires a non-empty dataset repo_id")
+        if not isinstance(private, bool):
+            raise HfError("private must be a boolean")
         self._repo_id = repo_id
-        self._private = bool(private)
+        self._private = private
 
     def __repr__(self) -> str:
         # No token is ever held on this object, so none can leak here.
@@ -352,7 +357,7 @@ class HuggingFaceHubHfPort(HfPort):
         operations = [
             CommitOperationAdd(
                 path_in_repo=artifact.storage_locator_for(digest),
-                path_or_fileobj=bytes(blob),
+                path_or_fileobj=_checked_blob(digest, blob),
             )
             for digest, blob in objects.items()
         ]
@@ -366,12 +371,19 @@ class HuggingFaceHubHfPort(HfPort):
                 exist_ok=True,
                 private=self._private,
             )
+            # exist_ok leaves an existing dataset's visibility unchanged.
+            if self._private:
+                repo = api.repo_info(repo_id=self._repo_id, repo_type="dataset")
+                if getattr(repo, "private", None) is not True:
+                    raise HfError("dataset is not confirmed private")
             info = api.create_commit(
                 repo_id=self._repo_id,
                 repo_type="dataset",
                 operations=operations,
                 commit_message=message or f"publish projection ({len(objects)} objects)",
             )
+        except HfError:
+            raise
         except Exception as exc:  # noqa: BLE001 -- re-raised via the port taxonomy
             raise _classify(exc) from exc
         # Capture the exact oid the hub reports -- never a locally minted value.
@@ -387,6 +399,7 @@ class HuggingFaceHubHfPort(HfPort):
             local_path = hf_hub_download(
                 repo_id=self._repo_id,
                 filename=path,
+                force_download=True,
                 revision=revision,  # pinned EXACTLY -- no silent moving-ref resolution
                 repo_type="dataset",
             )
