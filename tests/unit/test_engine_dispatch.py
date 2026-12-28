@@ -7,6 +7,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
+from assetutilities.common.cli_parser import parse_hybrid_arguments
 from assetutilities.engine import engine
 
 
@@ -129,8 +130,6 @@ def test_nested_override_wins_over_cfg(tmp_path, cfg):
 
 def test_cli_meta_override_selects_runner(tmp_path):
     """The parser turns --meta basename=bogus into the nested mapping."""
-    from assetutilities.common.cli_parser import parse_hybrid_arguments
-
     inputfile = tmp_path / "in.yml"
     inputfile.write_text("basename: file_management\n", encoding="utf-8")
     _, overrides = parse_hybrid_arguments(
@@ -140,6 +139,103 @@ def test_cli_meta_override_selects_runner(tmp_path):
     cfg = {"basename": "file_management", "file_management": {"flag": False}}
     with pytest.raises(ValueError, match="bogus"):
         engine(cfg=cfg, overrides=overrides, root_folder=str(tmp_path))
+
+
+@pytest.mark.parametrize("from_file", [True, False])
+def test_nested_alias_survives_saved_yaml_round_trip(tmp_path, from_file):
+    if from_file:
+        source = tmp_path / "in.yml"
+        source.write_text("meta: {basename: yml_utilities}\n", encoding="utf-8")
+        first = engine(inputfile=str(source))
+    else:
+        first = engine(cfg={"meta": {"basename": "yml_utilities"}},
+                       root_folder=str(tmp_path))
+
+    saved = tmp_path / "results" / (first["Analysis"]["file_name"] + ".yml")
+    second = engine(inputfile=str(saved), root_folder=str(tmp_path))
+    for result in (first, second):
+        assert result["basename"] == result["meta"]["basename"] == "yml_utilities"
+        assert result["Analysis"]["basename"] == "yml_utilities"
+
+
+@pytest.mark.parametrize("args", [
+    ["--basename", "file_management"],
+    ["--meta", "basename=file_management"],
+])
+def test_override_cannot_hide_conflicting_input_selectors(tmp_path, args):
+    source = tmp_path / "in.yml"
+    source.write_text("basename: file_management\nmeta: {basename: yaml_utilities}\n",
+                      encoding="utf-8")
+    inputfile, overrides = parse_hybrid_arguments(argv=[str(source), *args])
+    with pytest.raises(ValueError, match="cfg names two runners"):
+        engine(inputfile=inputfile, overrides=overrides)
+    assert not (tmp_path / "results").exists()
+    assert not (tmp_path / "logs").exists()
+
+
+@pytest.mark.parametrize("key", ["basename", "meta.basename"])
+@pytest.mark.parametrize("bad", [
+    None, float("nan"), "", "bogus", True, np.bool_(False), np.int32(1),
+    np.timedelta64(1, "s"), np.datetime64("2026-01-01"), np.ma.masked,
+    datetime.datetime(2026, 1, 1), datetime.timedelta(1), 1j,
+])
+def test_override_cannot_hide_invalid_input_selector(tmp_path, key, bad):
+    cfg = {"basename": bad} if key == "basename" else {"meta": {"basename": bad}}
+    with pytest.raises(ValueError, match="basename"):
+        engine(cfg=cfg, overrides={"basename": "file_management"},
+               root_folder=str(tmp_path))
+    assert not (tmp_path / "results").exists()
+
+
+def test_cli_null_meta_cannot_replace_input_mapping(tmp_path):
+    source = tmp_path / "in.yml"
+    source.write_text("meta: {basename: file_management}\n", encoding="utf-8")
+    inputfile, overrides = parse_hybrid_arguments(
+        argv=[str(source), "{'basename': 'yaml_utilities', 'meta': None}"]
+    )
+    with pytest.raises(ValueError, match="overrides meta must be a mapping"):
+        engine(inputfile=inputfile, overrides=overrides)
+    assert not (tmp_path / "results").exists()
+
+
+@pytest.mark.parametrize("options", [{}, {"config_flag": False}, {"embed": True}])
+def test_explicit_null_metadata_is_invalid_on_every_path(tmp_path, options):
+    results = tmp_path / "results"
+    results.mkdir()
+    cfg = {"basename": "file_management", "meta": None,
+           "file_management": {"flag": False},
+           "Analysis": {"analysis_root_folder": str(tmp_path), "file_name": "case"}}
+    with pytest.raises(ValueError, match="cfg meta must be a mapping"):
+        engine(cfg=cfg, root_folder=str(tmp_path), **options)
+    assert not list(results.iterdir())
+
+
+@pytest.mark.parametrize("field, value", [
+    ("cfg", np.int32(42)),
+    ("overrides", False),
+    ("overrides", np.ma.masked),
+    ("inputfile", np.timedelta64(1234567, "s")),
+    ("root_folder", float("nan")),
+    ("embed", "false"),
+    ("config_flag", np.bool_(True)),
+    ("log_to_file", None),
+])
+def test_invalid_engine_argument_rejected_before_setup(tmp_path, field, value):
+    options = {"root_folder": str(tmp_path)}
+    if field != "inputfile":
+        options["cfg"] = {"basename": "file_management"}
+    options[field] = value
+    with pytest.raises(ValueError, match=field):
+        engine(**options)
+    assert not (tmp_path / "results").exists()
+
+
+def test_yaml_document_must_be_a_mapping(tmp_path):
+    source = tmp_path / "in.yml"
+    source.write_text("- [basename, file_management]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="cfg must be a mapping"):
+        engine(inputfile=str(source))
+    assert not (tmp_path / "results").exists()
 
 
 @pytest.mark.parametrize("overrides, cfg", [
