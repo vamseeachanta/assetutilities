@@ -29,9 +29,9 @@ def run_command_in_directory(directory, command, args):
         # Build the command
         cmd = [sys.executable, "./slash_commands.py", command] + args
         
-        print(f"📍 Running in: {directory}")
-        print(f"🔧 Command: {' '.join(cmd)}")
-        print("")
+        sys.stdout.write(f"Running in: {directory}\n")
+        sys.stdout.write(f"Command: {' '.join(cmd)}\n")
+        sys.stdout.write("\n")
         
         # Run the command
         result = subprocess.run(cmd, capture_output=False, text=True)
@@ -44,17 +44,17 @@ def run_command_in_directory(directory, command, args):
 def main():
     """Main entry point."""
     if len(sys.argv) < 2:
-        print("Universal Slash Command Runner for AssetUtilities")
-        print("=" * 50)
-        print("\nUsage:")
-        print("  python run_slash_command.py <command> [options]")
-        print("\nAvailable commands:")
-        print("  /modernize-deps      - Modernize dependency management")
-        print("  /propagate-commands  - Distribute commands to other repos")
-        print("\nExamples:")
-        print("  python run_slash_command.py /modernize-deps --target-dir .")
-        print("  python run_slash_command.py /propagate-commands --dry-run")
-        print(f"\nAssetUtilities location: {ASSETUTILITIES_PATH}")
+        sys.stdout.write("Universal Slash Command Runner for AssetUtilities\n")
+        sys.stdout.write("=" * 50 + "\n")
+        sys.stdout.write("\nUsage:\n")
+        sys.stdout.write("  python run_slash_command.py <command> [options]\n")
+        sys.stdout.write("\nAvailable commands:\n")
+        sys.stdout.write("  /modernize-deps      - Modernize dependency management\n")
+        sys.stdout.write("  /propagate-commands  - Distribute commands to other repos\n")
+        sys.stdout.write("\nExamples:\n")
+        sys.stdout.write("  python run_slash_command.py /modernize-deps --target-dir .\n")
+        sys.stdout.write("  python run_slash_command.py /propagate-commands --dry-run\n")
+        sys.stdout.write(f"\nAssetUtilities location: {ASSETUTILITIES_PATH}\n")
         return 1
     
     # Get command and arguments
@@ -64,32 +64,45 @@ def main():
     # Check if AssetUtilities exists
     assetutils_path = Path(ASSETUTILITIES_PATH)
     if not assetutils_path.exists():
-        print(f"❌ AssetUtilities not found at: {ASSETUTILITIES_PATH}")
-        print("   Please update ASSETUTILITIES_PATH in this script")
+        sys.stderr.write(f"AssetUtilities not found at: {ASSETUTILITIES_PATH}\n")
+        sys.stderr.write("   Please update ASSETUTILITIES_PATH in this script\n")
         return 1
     
     # Check if slash_commands.py exists
     slash_cmd_path = assetutils_path / "slash_commands.py"
     if not slash_cmd_path.exists():
-        print("❌ slash_commands.py not found in AssetUtilities")
+        sys.stderr.write("slash_commands.py not found in AssetUtilities\n")
         return 1
     
-    # Special handling for certain commands
-    if command == "/modernize-deps":
-        # For modernize-deps, we might want to run it in the current directory
-        if "--target-dir" not in ' '.join(args):
+    # Resolve explicit targets while still in the caller's directory.
+    has_target = False
+    for i, arg in enumerate(args):
+        if arg == "--target-dir":
+            if i + 1 == len(args) or args[i + 1].startswith("--") or not args[i + 1]:
+                sys.stderr.write("--target-dir requires a directory\n")
+                return 1
+            args[i + 1] = os.path.abspath(args[i + 1])
+            has_target = True
+        elif arg.startswith("--target-dir="):
+            target = arg.split("=", 1)[1]
+            if not target:
+                sys.stderr.write("--target-dir requires a directory\n")
+                return 1
+            args[i] = "--target-dir=" + os.path.abspath(target)
+            has_target = True
+
+    if not has_target:
+        if command == "/modernize-deps":
             args.extend(["--target-dir", os.getcwd()])
-    
-    elif command == "/propagate-commands":
-        # For propagate-commands, default to .. if not specified
-        if "--target-dir" not in ' '.join(args):
+        elif command == "/propagate-commands":
             args.extend(["--target-dir", ".."])
-    
+
     # Run the command
-    print("🚀 Running AssetUtilities Slash Command")
-    print("=" * 50)
+    sys.stdout.write("Running AssetUtilities Slash Command\n")
+    sys.stdout.write("=" * 50 + "\n")
     
     return run_command_in_directory(str(assetutils_path), command, args)
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

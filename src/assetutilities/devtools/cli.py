@@ -26,6 +26,34 @@ logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger(__name__)
 
 
+def _positive_workers(value):
+    workers = int(value)
+    if workers < 1:
+        raise argparse.ArgumentTypeError("worker count must be positive")
+    return workers
+
+
+def _blank(path_text):
+    # Windows resolves a whitespace-only name to the current directory, so a
+    # blank name must be refused before any path is built from it.
+    return not isinstance(path_text, str) or not path_text.strip()
+
+
+def _repository_paths(args, base_dir, discover, *, allow_single=False):
+    if _blank(args.target_dir) or not base_dir.is_dir():
+        logger.error("Invalid target directory: %r", args.target_dir)
+        return []
+    if args.repos:
+        for repo in args.repos:
+            if _blank(repo) or not (base_dir / repo).is_dir():
+                logger.error("Invalid repository directory: %r", repo)
+                return []
+        return [base_dir / repo for repo in args.repos]
+    if allow_single and any((base_dir / name).exists() for name in ("pyproject.toml", "setup.py")):
+        return [base_dir]
+    return discover(base_dir)
+
+
 def cmd_modernize_deps(args):
     """Execute the modernize-deps command."""
     base_dir = Path(args.target_dir).resolve()
@@ -34,11 +62,7 @@ def cmd_modernize_deps(args):
     logger.info("=" * 50)
     
     # Find repositories
-    if args.repos:
-        repo_paths = [base_dir / repo for repo in args.repos]
-        repo_paths = [p for p in repo_paths if p.exists()]
-    else:
-        repo_paths = find_python_repositories(base_dir)
+    repo_paths = _repository_paths(args, base_dir, find_python_repositories)
     
     if not repo_paths:
         logger.error("❌ No Python repositories found!")
@@ -107,16 +131,7 @@ def cmd_organize_structure(args):
     logger.info("=" * 50)
     
     # Find repositories
-    if args.repos:
-        repo_paths = [base_dir / repo for repo in args.repos]
-        repo_paths = [p for p in repo_paths if p.exists()]
-    else:
-        # Process single repository if target is a repo
-        if (base_dir / "pyproject.toml").exists() or (base_dir / "setup.py").exists():
-            repo_paths = [base_dir]
-        else:
-            # Find all Python repositories
-            repo_paths = find_python_repositories(base_dir)
+    repo_paths = _repository_paths(args, base_dir, find_python_repositories, allow_single=True)
     
     if not repo_paths:
         logger.error("❌ No repositories found!")
@@ -162,7 +177,10 @@ def cmd_organize_structure(args):
 def cmd_propagate_commands(args):
     """Execute the propagate-commands command."""
     # Determine source repository
-    if args.source:
+    if args.source is not None:
+        if _blank(args.source) or not Path(args.source).is_dir():
+            logger.error("Invalid source directory: %r", args.source)
+            return 1
         source_repo = Path(args.source).resolve()
     else:
         # Try to find AssetUtilities
@@ -204,21 +222,18 @@ def cmd_propagate_commands(args):
     
     # Filter commands if specified
     if args.commands:
-        discovered_commands = {
-            k: v for k, v in discovered_commands.items()
-            if k in args.commands
-        }
+        unknown = set(args.commands) - discovered_commands.keys()
+        if unknown:
+            logger.error("Unknown commands: %s", ", ".join(sorted(unknown)))
+            return 1
+        propagator.commands_found = {name: discovered_commands[name] for name in args.commands}
     
     logger.info("📋 Commands to propagate:")
-    for cmd_name in discovered_commands:
+    for cmd_name in propagator.commands_found:
         logger.info(f"  • {cmd_name}")
     
     # Find target repositories
-    if args.repos:
-        repo_paths = [target_base / repo for repo in args.repos]
-        repo_paths = [p for p in repo_paths if p.exists()]
-    else:
-        repo_paths = find_repositories(target_base)
+    repo_paths = _repository_paths(args, target_base, find_repositories)
     
     # Filter out source repository
     repo_paths = [r for r in repo_paths if r.resolve() != source_repo.resolve()]
@@ -310,7 +325,7 @@ def main():
     )
     mod_parser.add_argument(
         '--parallel',
-        type=int,
+        type=_positive_workers,
         default=5,
         help='Number of parallel workers (default: 5)'
     )
@@ -357,7 +372,7 @@ def main():
     )
     org_parser.add_argument(
         '--parallel',
-        type=int,
+        type=_positive_workers,
         default=1,
         help='Number of parallel workers (default: 1)'
     )
@@ -383,7 +398,7 @@ def main():
     )
     prop_parser.add_argument(
         '--parallel',
-        type=int,
+        type=_positive_workers,
         default=5,
         help='Number of parallel workers (default: 5)'
     )
