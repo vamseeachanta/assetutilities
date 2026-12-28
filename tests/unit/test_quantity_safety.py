@@ -142,29 +142,49 @@ def test_scaled_ratio():
 def test_interval_ratio_preserves_absolute_reading(unit):
     base = TrackedQuantity(np.int32(290), "K")
     span = TrackedQuantity(300, "K") - base
-    gain = span / span.to(unit)
+    converted = span.to(unit)
+    gain = span / converted
     assert float(gain) == pytest.approx(1)
-    for adjusted in (base * gain, gain * base, base / gain):
-        reading = UnitSystemPolicy("SI").enforce(adjusted, "temperature")
+    si = UnitSystemPolicy("SI")
+    for adjusted in (
+        base * gain,
+        gain * base,
+        base / gain,
+        base * span / converted,
+        base / converted * span,
+    ):
+        reading = si.enforce(adjusted, "temperature")
         assert reading.magnitude == pytest.approx(16.85)
         assert str(reading.units) == "degree_Celsius"
-        assert reading.magnitude < 20
+        assert si.validate(reading, "temperature")
+        assert not (reading.magnitude >= 20)
 
 
 @pytest.mark.parametrize("unit", ["mK", "degR"])
 def test_interval_ratio_preserves_absolute_zero_limit(unit):
     base = TrackedQuantity(290, "K")
     span = TrackedQuantity(300, "K") - base
-    adjusted = base * (span / span.to(unit))
+    converted = span.to(unit)
+    for adjusted in (
+        base * (span / converted),
+        base * span / converted,
+        base / converted * span,
+    ):
+        with pytest.raises(ValueError, match="at least"):
+            -adjusted
     with pytest.raises(ValueError, match="at least"):
-        -adjusted
+        base * -span / converted
+    with pytest.raises(ValueError, match="at least"):
+        base / converted * -span
 
 
 def test_interval_ratio_scales_arrays_without_changing_temperature_kind():
+    base = TrackedQuantity(np.int32(290), "K")
     span = TrackedQuantity(np.array([10, 20], dtype=np.int32), "delta_K")
-    gain = span / TrackedQuantity(10_000, "delta_mK")
-    adjusted = TrackedQuantity(290, "K") * gain
-    assert (adjusted == TrackedQuantity([290, 580], "K")).all()
+    reference = TrackedQuantity(10_000, "delta_mK")
+    gain = span / reference
+    for adjusted in (base * gain, base * span / reference, base / reference * span):
+        assert (adjusted == TrackedQuantity([290, 580], "K")).all()
     assert (gain * -span == TrackedQuantity([-10, -40], "delta_K")).all()
 
 
