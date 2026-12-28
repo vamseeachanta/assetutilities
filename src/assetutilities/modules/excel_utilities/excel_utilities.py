@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from fractions import Fraction
 import io as io_module
 from PIL import Image
 import matplotlib.pyplot as plt
@@ -25,6 +26,7 @@ try:
 except ImportError:
     XLWINGS_AVAILABLE = False
 
+from assetutilities.calculations._checks import require_finite
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
 from ._workbooks import copy_reference, import_csv_sheets
@@ -72,36 +74,59 @@ def _search_text(value, wb):
 
 
 def _display_value(value, number_format):
-    """Text a cell shows under the first section of its number format.
+    """Format a finite real Excel reading using a text number format.
 
-    Accepts any cell value: ``None`` shows blank, logical values show TRUE or
-    FALSE, real numbers follow the digit placeholders ``0``, ``#`` and ``?``
-    and a percent sign, and any other value shows as text. A non-finite number
-    (which a saved workbook cannot hold) shows blank. A format without digit
-    placeholders, such as General, keeps two decimals as before.
+    Accept Python and NumPy integers and floats. Use the first section of
+    a nonblank Excel format (General, text or numeric placeholders). Keep
+    the number for unsupported fractions and exponents instead of rounding
+    just one part.
     """
-    if value is None:
-        return ""
-    if isinstance(value, (bool, np.bool_)):
-        return str(bool(value)).upper()
-    kind = getattr(getattr(value, "dtype", None), "kind", None)
-    if not isinstance(value, numbers.Real) or kind in ("m", "M"):
-        return str(value)
-    if not math.isfinite(value):
-        return ""
-    if number_format is not None and not isinstance(number_format, str):
-        raise ValueError(f"number_format must be text, got {number_format!r}")
+    require_finite("value", value)
+    if not isinstance(number_format, str) or not number_format.strip():
+        raise ValueError(f"number_format must be non-empty text, got {number_format!r}")
 
     # Quoted and escaped characters are literals, including percent signs.
-    code = (number_format or "").split(";")[0]
-    operators = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", code)
+    code = number_format.split(";")[0]
+    operators = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", code).strip()
+    number = Decimal(str(value))
+    if "/" in operators:
+        mixed = re.fullmatch(r"#\s+(\?+)/(\?+)", operators)
+        if not mixed:
+            return str(value)
+        exact = Fraction(abs(number))
+        whole, remainder = divmod(exact.numerator, exact.denominator)
+        if not remainder:
+            return str(int(number))
+        if (
+            len(str(remainder)) > len(mixed[1])
+            or len(str(exact.denominator)) > len(mixed[2])
+        ):
+            return str(value)
+        sign = "-" if number < 0 else ""
+        prefix = f"{whole} " if whole else ""
+        return f"{sign}{prefix}{remainder}/{exact.denominator}"
+
+    if re.search(r"[Ee][+-]?[0#?]", operators):
+        scientific = re.fullmatch(r"0(?:\.(0+))?([Ee])([+-])(0+)", operators)
+        if not scientific:
+            return str(value)
+        decimals, marker, positive_sign, padding = scientific.groups()
+        with localcontext() as context:
+            context.rounding = ROUND_HALF_UP
+            mantissa, exponent = f"{number:.{len(decimals or '')}E}".split("E")
+        # Decimal assigns zero an exponent based on its stored precision.
+        power = int(exponent) if number else 0
+        sign = "-" if power < 0 else positive_sign.rstrip("-")
+        return f"{mantissa}{marker}{sign}{abs(power):0{len(padding)}d}"
+
     numeric = re.search(r"[0#?,]*\.?[0#?]+|[0#?,]*[0#?]", operators)
     if not numeric:
+        if operators.casefold() not in ("general", "@", ""):
+            raise ValueError(f"Invalid number format {number_format!r}")
         return f"{float(value):.2f}"
     whole, _, fraction = numeric[0].partition(".")
     required = len(fraction) - len(fraction.lstrip("0"))
     places = len(fraction)
-    number = Decimal(str(value))
     if "%" in operators:
         number *= 100
     with localcontext() as context:
@@ -206,10 +231,17 @@ class ExcelUtilities:
                 self._export_with_openpyxl(io, file, io_basename, cfg)
 
     def csv_copy_to_excel(self, cfg):
+        """Import configured CSV groups using distinct template and output paths.
+
+        Each template must be an existing workbook named by nonblank text
+        or a path-like object returning text, relative to the root or absolute.
+        """
         groups = cfg["data"]["groups"]
         for group in groups:
             analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
             template_name = group["target"].get("template")
+            if isinstance(template_name, os.PathLike):
+                template_name = os.fspath(template_name)
             if not isinstance(template_name, str) or not template_name.strip():
                 raise ValueError(f"Template workbook must be a file name, got {template_name!r}")
             template_found, template_file = is_file_valid_func(
@@ -441,7 +473,10 @@ class ExcelUtilities:
             return ""
     
     def _export_range_as_image_openpyxl(self, worksheet_data, worksheet_formulas, wb_data, wb_formulas, start_cell, end_cell, output_path):
-        """Export a range of cells from Excel worksheet as an image using matplotlib"""
+        """Render an A1 range from the paired data and formula sheets to a file.
+
+        Blank, logical, text and date/time cells bypass numeric formatting.
+        """
         
         # Parse cell coordinates
         start_col_letter, start_row = coordinate_from_string(start_cell)
@@ -554,7 +589,14 @@ class ExcelUtilities:
                         else:
                             value = cell_formula.value
                 
-                formatted_value = _display_value(value, cell_formula.number_format)
+                if value is None:
+                    formatted_value = ""
+                elif isinstance(value, (bool, np.bool_)):
+                    formatted_value = str(bool(value)).upper()
+                elif isinstance(value, numbers.Real):
+                    formatted_value = _display_value(value, cell_formula.number_format)
+                else:
+                    formatted_value = str(value)
                 row_data.append(formatted_value)
                 
                 # Get cell background color (use formula sheet for formatting)

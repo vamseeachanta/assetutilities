@@ -246,6 +246,17 @@ def test_search_displays_the_selected_factor(tmp_path, tables):
         (2.5, "0.##", "2.5"),
         (2.0, "0.##", "2."),
         (np.int32(7), "0.0", "7.0"),
+        (1.25, "# ?/?", "1 1/4"),
+        (5.25, "# ???/???", "5 1/4"),
+        (0.375, "# ?/?", "3/8"),
+        (-0.375, "# ??/??", "-3/8"),
+        (0.0125, "# ?/?", "0.0125"),  # 1/80 needs two denominator digits
+        (0.04, "0.0E+00", "4.0E-02"),
+        (np.int32(12200000), "0.00E+00", "1.22E+07"),
+        (-0.004, "0.0e-00", "-4.0e-03"),
+        (0, "0.0E+00", "0.0E+00"),
+        (0.004, "0.0E00", "0.004"),
+        (0.004, "##0.0E+0", "0.004"),  # unsupported engineering notation
         (float("nan"), "0.00", ""),
     ],
 )
@@ -363,3 +374,23 @@ def test_reference_updates_the_sheet_named_in_other_case(tmp_path, utility):
     result = openpyxl.load_workbook(tmp_path / "refs.xlsx")
     assert result.sheetnames == ["Report"]
     assert result["Report"]["A3"].value == 42
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        True, np.bool_(False), np.ma.masked, float("nan"), None, 1j,
+        datetime.timedelta(days=1), datetime.datetime(2026, 1, 1),
+        np.timedelta64(1, "ns"), np.datetime64("2026-01-01"), "bad",
+    ],
+)
+def test_numeric_formatting_rejects_invalid_inputs(invalid):
+    with pytest.raises(ValueError):
+        excel_utilities._display_value(invalid, "0.0E+00")
+    with pytest.raises(ValueError):
+        excel_utilities._display_value(np.int32(10), invalid)
+
+
+def test_invalid_format_text_is_refused():
+    with pytest.raises(ValueError, match="number format"):
+        excel_utilities._display_value(np.int32(7), "not a format")

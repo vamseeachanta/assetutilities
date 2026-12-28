@@ -323,3 +323,54 @@ def test_sheet_name_in_other_case_replaces_the_existing_sheet(tmp_path, parallel
     book = openpyxl.load_workbook(path)
     assert book.sheetnames == ["Loads", "Summary"]
     assert book["Loads"]["A2"].value == 10
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_merged_result_is_cleared_but_heading_survives(tmp_path, parallel):
+    report = tmp_path / "report.xlsx"
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Loads"
+    sheet["A2"] = 90
+    sheet.merge_cells("A3:B3")
+    sheet["A3"] = "PASS"
+    sheet.merge_cells("D1:E1")
+    sheet["D1"] = "Heading"
+    formula = '=IF(Loads!A3="PASS","PASS","CHECK")'
+    book.create_sheet("Summary")["A1"] = formula
+    book.save(report)
+    (tmp_path / "new.csv").write_text("kN\n10\n")
+    csv = _group("new", report.name, "Loads")
+    if parallel:
+        cfg = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(_cfg(tmp_path, [csv]))
+        assert cfg["processing_results"][0]["success"]
+    else:
+        group = {"target": {"template": report.name, "filename": "out.xlsx"}, "csvs": [csv]}
+        ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+        report = tmp_path / "out.xlsx"
+    result = openpyxl.load_workbook(report)
+    loads = result["Loads"]
+    assert loads["A2"].value == 10
+    assert loads["A3"].value is None
+    assert "A3:B3" in loads.merged_cells
+    assert "D1:E1" in loads.merged_cells and loads["D1"].value == "Heading"
+    assert result["Summary"]["A1"].value == formula
+
+
+def test_path_template_imports_readings_and_blank_columns(tmp_path):
+    template = tmp_path / "s.xlsx"
+    report = tmp_path / "out.xlsx"
+    _workbook(template, Loads=[["old"], [90, 80, 70]], Notes=[["keep"]])
+    _workbook(report, Loads=[["old"], [90]])
+    before = template.read_bytes()
+    (tmp_path / "new.csv").write_text("kN,missing,last\n10,,NaN\nNaN,,30\n")
+    group = {
+        "target": {"template": template, "filename": report.name},
+        "csvs": [_group("new", report.name, "Loads")],
+    }
+    ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+    assert _rows(report, "Loads") == [
+        ["kN", "missing", "last"], [10, None, None], [None, None, 30]
+    ]
+    assert _rows(report, "Notes") == [["keep"]]
+    assert template.read_bytes() == before

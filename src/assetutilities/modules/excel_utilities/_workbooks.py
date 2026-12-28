@@ -37,6 +37,9 @@ def _sheet_name(names, name):
 def import_csv_sheets(target, template, imports):
     """Replace the requested sheets as one transaction per workbook group.
 
+    ``target`` is a workbook path and ``imports`` pairs CSV paths with nonempty
+    sheet names. Row one holds headers. Only merged text headings to the
+    right of the CSV survive replacement, along with the merge layout.
     ``template`` is ``None`` for a new workbook, or the path of an existing
     workbook to start from (the target itself is allowed: it is copied first).
     """
@@ -57,15 +60,17 @@ def import_csv_sheets(target, template, imports):
                 if name in writer.sheets:
                     sheet = writer.sheets[name]
                     # iter_rows would allocate every gap in a sparse template.
-                    anchors = {
-                        area.start_cell.coordinate for area in sheet.merged_cells.ranges
+                    headings = {
+                        area.start_cell.coordinate
+                        for area in sheet.merged_cells.ranges
+                        if area.min_row == 1 and area.min_col > len(data.columns)
                     }
                     for cell in sheet._cells.values():
                         # Merged placeholders are read-only and always empty.
                         if cell.value is None:
                             continue
-                        if cell.data_type == "s" and cell.coordinate in anchors:
-                            continue  # Keep merged text headings.
+                        if cell.data_type == "s" and cell.coordinate in headings:
+                            continue
                         cell.value = None
                 data.to_excel(writer, sheet_name=name, index=False)
 
