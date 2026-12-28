@@ -810,6 +810,7 @@ def test_numeric_fields_require_finite_scalars_and_accept_numpy_integers(kind):
 @pytest.mark.parametrize("left,right", [
     ("stress = 2 N /m2", "stress = 2 N /mm2"),
     ("rate = 2 /s", "rate = 2 /min"),
+    ("2 /s", "2 /min"),
     ("pressure = 2.5e-3 kN  /m²", "pressure = 2.5e-3 kN  /mm²"),
 ])
 def test_failure_signature_keeps_spaced_denominators(left, right):

@@ -482,8 +482,10 @@ _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
 # A single slash token after a quantity can be a denominator ("2 N /m2",
 # "2 /s"). Keep that alternative intact. Multi-part paths and file URIs
 # remain volatile, including when a number precedes the path.
+_NUMBER_TOKEN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_BARE_RATE = re.compile(rf"(?P<value>{_NUMBER_TOKEN})[ \t]*(?P<unit>/[^\W\d_]\w*)")
 _VOL_UNIX_PATH = re.compile(
-    r"(?P<quantity>\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+    rf"(?P<quantity>(?<!\w){_NUMBER_TOKEN}"
     r"(?:[ \t]*[A-Za-zµμ°Ω%]+\d*)?[ \t]+/\w+)(?![\w/-]|\.\w)"
     r"|(?:(?<![\w./-])|(?<=file://))(?:/[\w.\-]+)+/?"
 )
@@ -575,11 +577,15 @@ def failure_signature(
     except TypeError as exc:
         raise OutputContractError("frames must be an iterable of frame dicts") from exc
     normalized_frames = [_normalize_frame(f) for f in frames]
+    text = _strip_volatile(detail)
+    # Identity requires separate value and unit fields for a bare quantity.
+    # Keep the original numeric spelling in this diagnostic, without rounding.
+    rate = _BARE_RATE.fullmatch(text.strip())
     payload = {
         "phase": phase,
         "code": code,
         "frames": normalized_frames,
-        "detail": _strip_volatile(detail),
+        "detail": rate.groupdict() if rate else text,
     }
     digest = hashlib.sha256(identity.canonicalize(payload).encode("utf-8")).hexdigest()
     return f"{FAILURE_SIGNATURE_VERSION}:{digest}"
