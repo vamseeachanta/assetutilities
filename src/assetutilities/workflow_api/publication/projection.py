@@ -173,6 +173,11 @@ class ProjectionError(ValueError):
 class _FrozenDict(dict):
     """Keep dict compatibility with canonicalization and input admission."""
 
+    def __deepcopy__(self, memo):
+        # Metric validation snapshots evidence again. Its nested records are
+        # already immutable, so copying need not call the blocked __setitem__.
+        return self
+
     def _readonly(self, *args, **kwargs):
         raise TypeError("projection records are read-only")
 

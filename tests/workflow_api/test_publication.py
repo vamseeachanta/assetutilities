@@ -921,3 +921,86 @@ def test_projection_retains_validated_observations_from_an_iterator():
     observations = _build_projection().metric_observations
     projection = _build_projection(metric_observations=iter(observations))
     assert projection.metric_observations == observations
+
+
+def test_recovery_refuses_unchanged_revision(monkeypatch):
+    machine, port, ledger = _machine(force_revision="1" * 40)
+    _drive(machine, "hf_candidate")
+    fetch = port.fetch_object
+
+    def missing_once(revision, digest):
+        monkeypatch.setattr(port, "fetch_object", fetch)
+        raise hf_port_mod.HfUnavailableError("HTTP 404")
+
+    monkeypatch.setattr(port, "fetch_object", missing_once)
+    with pytest.raises(promotion_mod.PromotionError, match="rejected"):
+        machine.resume()
+    assert machine.candidate_revision is None
+    assert [row["disposition"] for row in ledger.records()] == ["rejected"]
+
+
+def test_ledger_refuses_previously_rejected_revision():
+    machine, _, ledger = _machine()
+    _drive(machine, "report_pinned")
+    ledger.append_rejected_disposition(
+        run_id=machine.projection.run_id, revision=machine.candidate_revision, reason="404"
+    )
+    with pytest.raises(ledger_mod.LedgerError, match="rejected"):
+        machine.accept()
+    assert not ledger.eligible_run_ids()
+
+
+def test_ledger_refuses_failure_evidence_for_success():
+    failure = _build_projection(terminal_status="reproducible_failure", metric_observations=[])
+    machine, _, ledger = _machine()
+    _drive(machine, "report_pinned")
+    assert failure.run_id == machine.projection.run_id
+    machine.journal.entries[0] = promotion_mod.PromotionJournal(failure).entry_for("emitted")
+    with pytest.raises(ledger_mod.LedgerError, match="run_record_digest"):
+        machine.accept()
+    assert not ledger.records()
+
+
+def test_ledger_refuses_pin_from_another_candidate():
+    first, _, _ = _machine(force_revision="1" * 40)
+    second, _, ledger = _machine(force_revision="2" * 40)
+    _drive(first, "hf_candidate")
+    _drive(second, "report_pinned")
+    second.journal.entries[:-1] = first.journal.entries
+    with pytest.raises(ledger_mod.LedgerError, match="captured_revision"):
+        second.accept()
+    assert not ledger.records()
+
+
+def _replace_proof(journal, state, **changes):
+    entry = journal.entry_for(state)
+    entry["proof"].update(changes)
+    entry["proof_digest"] = promotion_mod._proof_digest(state, entry["requires"], entry["proof"])
+
+
+@pytest.mark.parametrize("digests", [("card",), (OBJ_DIGEST,), (OBJ_DIGEST, "card", "a" * 64)])
+def test_ledger_requires_exact_integrity_coverage(digests):
+    machine, _, ledger = _machine()
+    _drive(machine, "report_pinned")
+    _replace_proof(machine.journal, "hf_candidate", object_integrity=dict.fromkeys(digests, "verified"))
+    with pytest.raises(ledger_mod.LedgerError, match="object_integrity"):
+        machine.accept()
+    assert not ledger.records()
+
+
+@pytest.mark.parametrize("commit", [True, "main"])
+def test_ledger_refuses_matching_invalid_report_commits(commit):
+    machine, _, ledger = _machine()
+    _drive(machine, "report_pinned")
+    _replace_proof(machine.journal, "report_pinned", source_report_commit=commit)
+    with pytest.raises(ledger_mod.LedgerError, match="source_report_commit"):
+        ledger.append_publication(
+            projection=machine.projection,
+            journal_entries=machine.journal.entries,
+            accepted_proof={
+                "verified_hf_revision": machine.candidate_revision,
+                "verified_report_commit": commit,
+                "cross_system_verification": True,
+            },
+        )
+    assert not ledger.records()
