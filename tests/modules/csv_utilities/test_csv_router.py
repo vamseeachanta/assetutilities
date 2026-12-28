@@ -1,8 +1,11 @@
 """CSV expectations are independent counts of the literal synthetic rows."""
 
+import csv
 import gzip
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
@@ -83,12 +86,115 @@ def test_missing_input_reports_required_aliases(tmp_path, options):
         CSVUtilitiesRouter().router(cfg)
 
 
-def normalize(source, folder):
+def normalize(source, folder, **options):
     cfg = {
         "Analysis": {"result_folder": str(folder)},
-        "csv_utilities": {"input_file": str(source)},
+        "csv_utilities": {"input_file": str(source), **options},
     }
     return CSVUtilitiesRouter().router(cfg)["csv_utilities"]["results"]
+
+
+@pytest.mark.parametrize("record,reason", [("0,130,5", "fields"), ("1\x0030", "NUL")])
+def test_limit_validates_first_nonblank_record(tmp_path, record, reason):
+    source = tmp_path / "run.csv"
+    source.write_text(f"load_kN\n   \n{record}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=reason):
+        normalize(source, tmp_path, nrows=1)
+    assert not list(tmp_path.glob("run_*"))
+
+
+@pytest.mark.parametrize("nrows", [0, np.int32(1), 2, 3])
+def test_limit_counts_quoted_blanks_and_multiline_fields(tmp_path, nrows):
+    source = tmp_path / "run.csv"
+    rows = ['"   "\n', '"one\n   \ntwo"\n', '001\n']
+    source.write_text("tag\n \t\n" + "".join(rows) + "bad,\x00\n", encoding="utf-8")
+    result = normalize(source, tmp_path, nrows=nrows)
+    expected = ["   \n", *rows[1:]]
+    normalized = Path(result["normalized"]).read_text(encoding="utf-8")
+    assert normalized == "tag\n" + "".join(expected[:nrows])
+    assert yaml.safe_load(Path(result["summary"]).read_text(encoding="utf-8"))["n_rows"] == nrows
+
+
+@pytest.mark.parametrize("delimiter,data", [
+    (None, "t,P\n0,130\n1,140\n"),
+    (r"\s+", "t P\n0 130\n1 140\n"),
+    (r"\|+", "t||P\n0|130\n1||140\n"),
+])
+def test_supported_delimiters(tmp_path, delimiter, data):
+    source = tmp_path / "run.csv"
+    source.write_text(data, encoding="utf-8")
+    result = normalize(source, tmp_path, delimiter=delimiter)
+    assert Path(result["normalized"]).read_text(encoding="utf-8") == "t,P\n0,130\n1,140\n"
+    summary = yaml.safe_load(Path(result["summary"]).read_text(encoding="utf-8"))
+    assert summary["delimiter"] == delimiter
+    assert (summary["n_rows"], summary["n_columns"]) == (2, 2)
+
+
+def test_whitespace_separator_preserves_quoted_text(tmp_path):
+    source = tmp_path / "run.csv"
+    source.write_text(' t\t tag \n0   "a  b"\n1\t"c\t\nd"\n', encoding="utf-8")
+    result = normalize(source, tmp_path, delimiter=r"\s+")
+    assert Path(result["normalized"]).read_text(encoding="utf-8") == 't,tag\n0,a  b\n1,"c\t\nd"\n'
+
+
+def test_row_limit_preserves_a_fully_missing_column(tmp_path):
+    source = tmp_path / "run.csv"
+    source.write_text("tag,P\n001,\n002,\nextra,130,5\n", encoding="utf-8")
+    result = normalize(source, tmp_path, delimiter=None, nrows=np.int32(2))
+    assert Path(result["normalized"]).read_text(encoding="utf-8") == "tag,P\n001,\n002,\n"
+
+
+@pytest.mark.parametrize("delimiter,record,reason", [
+    (None, "0,130,5", "fields"),
+    (r"\s+", "0 130 5", "fields"),
+    (r"\s+", "1\x0030", "NUL"),
+    (r"\|+", "0||130||5", "fields"),
+])
+def test_supported_delimiters_still_check_rows(tmp_path, delimiter, record, reason):
+    source = tmp_path / "run.csv"
+    source.write_text(f"load_kN\n\t\n{record}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=reason):
+        normalize(source, tmp_path, delimiter=delimiter, nrows=1)
+
+
+def test_long_field_survives_normalization_and_limit_is_restored(tmp_path):
+    source = tmp_path / "run.csv"
+    data = "P,notes\n130," + "x" * 132_000 + "\n"
+    source.write_text(data, encoding="utf-8")
+    limit = csv.field_size_limit()
+    result = normalize(source, tmp_path)
+    assert Path(result["normalized"]).read_text(encoding="utf-8") == data
+    assert csv.field_size_limit() == limit
+    source.write_text(data + "140\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="fields"):
+        normalize(source, tmp_path)
+    assert csv.field_size_limit() == limit
+
+
+@pytest.mark.parametrize("bad", [
+    True, np.bool_(True), np.ma.masked, float("nan"), None, -1, 1.5, "1",
+    timedelta(days=1), datetime(2024, 1, 1), np.timedelta64(1, "ns"),
+    np.datetime64("2024-01-01"), 1+0j,
+])
+def test_invalid_row_limit_is_refused(tmp_path, bad):
+    source = tmp_path / "run.csv"
+    source.write_text("load_kN\n130\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="^nrows"):
+        normalize(source, tmp_path, nrows=bad)
+    assert not list(tmp_path.glob("run_*"))
+
+
+@pytest.mark.parametrize("option,bad", [
+    ("delimiter", False), ("delimiter", ""), ("delimiter", "\x00"), ("delimiter", "[("),
+    ("encoding", None), ("encoding", np.bool_(False)), ("encoding", "  "),
+    ("encoding", "not-an-encoding"),
+])
+def test_invalid_parser_options_are_refused(tmp_path, option, bad):
+    source = tmp_path / "run.csv"
+    source.write_text("load_kN\n130\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=f"^{option}"):
+        normalize(source, tmp_path, **{option: bad})
+    assert not list(tmp_path.glob("run_*"))
 
 
 @pytest.mark.parametrize("rows,reason", [

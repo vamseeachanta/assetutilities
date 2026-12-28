@@ -1,11 +1,14 @@
 # ABOUTME: Tests for the statistics of the data exploration workflow.
 # ABOUTME: Covers mixed, empty and text columns, files of different width and master settings.
 
+import ntpath
+import os
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import pytest
-from assetutilities.modules.data_exploration.data_exploration import DataExploration
+from assetutilities.modules.data_exploration.data_exploration import DataExploration, _report_paths
 
 COLUMNS = {"a": [1.0, 2.0, 4.0], "day": ["2020-01-01", "2020-01-02", "2020-01-03"]}
 
@@ -167,9 +170,56 @@ def test_duplicate_group_labels(explore, make_cfg, tmp_path, kind):
                    kind, add_to_df=False, df_array=True)
     for group in cfg["data"]["groups"]:
         group["label"] = "test"
-    with pytest.raises(ValueError, match="duplicate.*label"):
+    with pytest.raises(ValueError, match="Duplicate CSV group label"):
         explore.router(cfg)
     assert not list(tmp_path.glob("run_*"))
+
+
+def test_case_insensitive_report_destinations(explore, make_cfg, tmp_path, monkeypatch):
+    cfg = make_cfg({"east": pd.DataFrame({"P": [115, 85, 100]}),
+                    "west": pd.DataFrame({"P": [20, 40]})},
+                   "df_basic_statistics", add_to_df=False)
+    for group, label in zip(cfg["data"]["groups"], ("A", "a")):
+        group["label"] = label
+    # Exercise Windows path equality even when the test filesystem is case-sensitive.
+    monkeypatch.setattr(os.path, "normcase", ntpath.normcase)
+    with pytest.raises(ValueError, match="destination"):
+        explore.router(cfg)
+    assert not list(tmp_path.glob("run_*"))
+
+
+@pytest.mark.parametrize("kind,first,second", [
+    ("df_basic_statistics", "east", "west"),
+    ("df_statistics", "max", "max_T"),
+])
+def test_existing_report_aliases_are_refused(explore, make_cfg, tmp_path, kind, first, second):
+    cfg = make_cfg({"east": pd.DataFrame({"P": [115, 85, 100]}),
+                    "west": pd.DataFrame({"P": [20, 40]})},
+                   kind, add_to_df=False, df_array=True)
+    original = tmp_path / f"run_{first}.csv"
+    original.write_bytes(b"prior report\n")
+    (tmp_path / f"run_{second}.csv").hardlink_to(original)
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="destination"):
+        explore.router(cfg)
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("label", [True, np.bool_(True), float("nan"), "   ", "bad\x00name"])
+def test_invalid_report_labels_are_refused_before_writing(explore, make_cfg, tmp_path, label):
+    cfg = make_cfg({"first": pd.DataFrame(COLUMNS), "second": pd.DataFrame(COLUMNS)},
+                   "df_basic_statistics", add_to_df=False)
+    cfg["data"]["groups"][1]["label"] = label
+    with pytest.raises(ValueError, match="label"):
+        explore.router(cfg)
+    assert not list(tmp_path.glob("run_*"))
+
+
+@pytest.mark.parametrize("mode", [np.bool_(False), None, "false", np.int32(1)])
+def test_report_mode_requires_a_boolean(make_cfg, mode):
+    frames = {"east": pd.DataFrame(COLUMNS)}
+    with pytest.raises(ValueError, match="^basic"):
+        _report_paths(make_cfg(frames), [frames], basic=mode)
 
 
 @pytest.fixture(params=["basic", "full"])

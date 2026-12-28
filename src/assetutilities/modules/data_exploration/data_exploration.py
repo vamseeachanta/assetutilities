@@ -34,28 +34,51 @@ df_statistics_columns = [
 
 
 def _report_paths(cfg, df_array, *, basic):
-    """Check the entire batch before any report can replace an input."""
+    """Check report paths for an Analysis config and a sequence of named frames.
+
+    Each frame has one nonblank text label. A boolean selects per-label basic
+    reports or per-statistic reports and their transposes.
+    """
+    if not isinstance(basic, bool):
+        raise ValueError("basic must be a boolean")
     labels = [next(iter(item)) for item in df_array]
+    if any(not isinstance(label, str) or not label.strip() or "\x00" in label for label in labels):
+        raise ValueError("group label must be nonblank text without NUL")
     if len(set(labels)) != len(labels):
         raise ValueError("duplicate group label")
 
     analysis = cfg["Analysis"]
-    inputs = []
+    inputs = set()
     for group in cfg.get("data", {}).get("groups", []):
         found, source = is_file_valid_func(group["file_name"], analysis["analysis_root_folder"])
         if found:
-            inputs.append(source)
+            info = os.stat(source)
+            inputs.add((info.st_dev, info.st_ino))
 
     suffixes = labels if basic else [
         name + ending for name in df_statistics_columns for ending in ("", "_T")
     ]
     paths = {}
+    destinations = set()
+    existing = set()
     for suffix in suffixes:
         filename = os.path.join(
             analysis["result_folder"], analysis["file_name"] + "_" + suffix + ".csv"
         )
-        if os.path.exists(filename) and any(os.path.samefile(filename, p) for p in inputs):
-            raise ValueError(f"Report would overwrite an input file: {filename}")
+        # Resolve aliases even before a file exists. On Windows, case alone
+        # does not distinguish destinations. Existing hard links also alias.
+        destination = os.path.normcase(os.path.realpath(filename))
+        if destination in destinations:
+            raise ValueError(f"duplicate report destination: {filename}")
+        destinations.add(destination)
+        if os.path.exists(filename):
+            info = os.stat(filename)
+            identity = (info.st_dev, info.st_ino)
+            if identity in inputs:
+                raise ValueError(f"Report would overwrite an input file: {filename}")
+            if identity in existing:
+                raise ValueError(f"duplicate report destination: {filename}")
+            existing.add(identity)
         paths[suffix] = filename
     return paths
 
