@@ -72,6 +72,8 @@ class Ledger:
 
         self._validate_accepted_proof(journal_entries, accepted_proof)
 
+        if self.is_rejected(projection.run_id, accepted_proof["verified_hf_revision"]):
+            raise LedgerError("cannot publish a previously rejected revision for this run")
         if self.is_eligible(projection.run_id):
             raise LedgerError(
                 f"run {projection.run_id!r} is already published (append-only, no re-accept)"
@@ -128,6 +130,14 @@ class Ledger:
     def eligible_run_ids(self) -> set:
         """The published run_ids (reuses :func:`report.eligible_run_ids`)."""
         return report_mod.eligible_run_ids(self._entries)
+
+    def is_rejected(self, run_id: Any, revision: str) -> bool:
+        return any(
+            entry.get("disposition") == "rejected"
+            and entry["run_id"] == run_id
+            and entry["revision"] == revision
+            for entry in self._entries
+        )
 
     def is_eligible(self, run_id: Any) -> bool:
         return run_id in self.eligible_run_ids()
