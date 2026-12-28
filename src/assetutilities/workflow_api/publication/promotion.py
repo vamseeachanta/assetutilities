@@ -205,6 +205,7 @@ def verify_journal(
             f"journal only reaches {states[-1]!r}, need {through_state!r}"
         )
 
+    captured_revision = None
     for entry in entries:
         state = entry["state"]
         recomputed = _proof_digest(state, entry["requires"], entry["proof"])
@@ -212,7 +213,14 @@ def verify_journal(
             raise PromotionError(
                 f"proof digest mismatch at {state!r}: journal proof was tampered"
             )
-        _cross_check(state, entry["proof"], projection)
+        proof = entry["proof"]
+        _cross_check(state, proof, projection)
+        if state == "hf_candidate":
+            captured_revision = proof["captured_revision"]
+        if state == "report_pinned" and proof["exact_hf_revision"] != captured_revision:
+            raise PromotionError("pinned revision disagrees with captured_revision")
+        if state == "accepted" and proof["verified_hf_revision"] != captured_revision:
+            raise PromotionError("accepted revision disagrees with captured_revision")
     return True
 
 
@@ -220,6 +228,8 @@ def _cross_check(state: str, proof: dict[str, Any], projection: RunProjection) -
     if state == "emitted":
         if proof.get("run_id") != projection.run_id:
             raise PromotionError("emitted proof run_id disagrees with the projection")
+        if proof.get("run_record_digest") != _run_record_digest(projection):
+            raise PromotionError("emitted run_record_digest disagrees with the projection")
         return
     required = requirements_for(state, projection.terminal_status)
     for token in required:
@@ -239,14 +249,16 @@ def _cross_check(state: str, proof: dict[str, Any], projection: RunProjection) -
             if not _is_approval(proof.get(channel)):
                 raise PromotionError(f"reviewed proof: {channel} is not an approval")
     if state == "hf_candidate":
-        integ = proof.get("object_integrity") or {}
-        if not integ or any(v != "verified" for v in integ.values()):
+        expected = dict.fromkeys((*projection.object_digests(), "card"), "verified")
+        if proof["object_integrity"] != expected:
             raise PromotionError("hf_candidate proof: object_integrity not fully verified")
         if not proof.get("captured_revision"):
             raise PromotionError("hf_candidate proof: no captured_revision")
     if state == "report_pinned":
         if not is_exact_revision(proof.get("exact_hf_revision")):
             raise PromotionError("report_pinned proof: exact_hf_revision is not exact")
+        if not is_exact_revision(proof["source_report_commit"]):
+            raise PromotionError("report_pinned proof: source_report_commit is not exact")
 
 
 def _is_approval(channel: Any) -> bool:
@@ -394,6 +406,8 @@ class PromotionMachine:
         # Gate C fires BEFORE the commit so no un-scanned byte ever leaves.
         self.egress.gate_hf_upload(card=card, objects=objects)  # fail-closed
         revision = self.hf_port.create_commit(objects=objects, card=card)
+        if self.ledger.is_rejected(self.projection.run_id, revision):
+            raise PromotionError("upload returned a previously rejected revision for this run")
         integrity = self._reverify(revision)  # re-hash objects + shards + card
         self.candidate_revision = revision
         proof = {
@@ -527,17 +541,5 @@ class PromotionMachine:
         self.journal.drop_from("hf_candidate")
         self.state = "reviewed"
         self.candidate_revision = None
-        objects = dict(self.projection.object_bytes)
-        card = self.projection.dataset_card()
-        self.egress.gate_hf_upload(card=card, objects=objects)
-        r2 = self.hf_port.create_commit(objects=objects, card=card)
-        integrity = self._reverify(r2)
-        self.candidate_revision = r2
-        proof = {
-            "complete_projection_commit": True,
-            "object_integrity": integrity,
-            "captured_revision": r2,
-        }
-        self.journal.record("hf_candidate", "reviewed", REQUIREMENTS["hf_candidate"], proof)
-        self.state = "hf_candidate"
-        return {"outcome": "corrective_R2", "revision": r2, "superseded": r1}
+        self.promote_to_hf_candidate()
+        return {"outcome": "corrective_R2", "revision": self.candidate_revision, "superseded": r1}

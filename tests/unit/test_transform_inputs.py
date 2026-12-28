@@ -64,7 +64,8 @@ def test_boolean_coordinates_have_no_position():
 @pytest.mark.parametrize("frame", [False, True])
 def test_linear_transforms_refuse_booleans(field, bad, frame):
     cfg = {"data": [10, 20], "scale": 2, "shift": 1, field: bad}
-    with pytest.raises(ValueError, match="bool"):
+    expected = "P row" if field == "data" else field
+    with pytest.raises(ValueError, match=expected if frame else "bool"):
         if frame:
             df = pd.DataFrame({"P": cfg.pop("data")})
             Transform().get_transformed_df([{"column": "P", **cfg}], df)
