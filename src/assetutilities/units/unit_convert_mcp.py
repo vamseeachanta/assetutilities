@@ -54,6 +54,18 @@ CUSTOM_UNITS: dict[str, tuple[str, str]] = {
         "Kelvin interval scale, NIST SI Units – Temperature. "
         "https://www.nist.gov/pml/owm/si-units-temperature",
     ),
+    "delta_degree_Rankine": (
+        "5 / 9 kelvin",
+        "Rankine interval scale, NIST SP 811, Appendix B.9. "
+        "https://www.nist.gov/pml/special-publication-811/"
+        "nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b9",
+    ),
+    "delta_millikelvin": (
+        "1e-3 kelvin",
+        "Milli prefix, NIST SP 811, Table 5. "
+        "https://www.nist.gov/pml/special-publication-811/"
+        "nist-guide-si-chapter-4-two-classes-si-units-and-si-prefixes",
+    ),
     "barrel_of_oil_equivalent": (
         "5.8e6 BTU",
         "26 U.S.C. 45K(d)(5): Btu content of 5.8 million. "

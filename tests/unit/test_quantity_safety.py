@@ -8,6 +8,8 @@ Temperature anchors: https://www.nist.gov/pml/owm/si-units-temperature
 import csv
 import io
 import json
+import operator
+from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
@@ -170,3 +172,74 @@ def test_csv_readings():
     (row,) = csv.DictReader(io.StringIO(log.to_csv()))
     assert row["name"] == "load"
     assert json.loads(row["magnitude"]) == values.tolist()
+
+
+@pytest.mark.parametrize("unit, expected", [("degR", 18), ("mK", 10_000)])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_interval_survives_conversion_and_arithmetic(unit, expected, sign):
+    # NIST SP 811, Appendix B.9 and Table 5: 1 K spans 1.8 °R or 1000 mK.
+    base = TrackedQuantity(np.int32(290), "K")
+    difference = TrackedQuantity(290 + sign * 10, "K") - base
+    converted = difference.to(unit)
+    assert converted.magnitude == pytest.approx(sign * expected)
+    restored = TrackedQuantity.from_dict(converted.to_dict())
+    remaining = (base - restored).to("degC")
+    assert remaining.magnitude == pytest.approx(16.85 - sign * 10)
+    assert str(remaining.units) == "degree_Celsius"
+    assert restored == difference
+    assert restored + base.to("degC") == TrackedQuantity(290 + sign * 10, "K")
+    assert (base.to("degF") - restored) == remaining
+
+
+@pytest.mark.parametrize(
+    "points, intervals, shape",
+    [
+        ([10, 20, 30], [1, 2, 3], (3,)),
+        ([[10], [20]], [1, 2, 3], (2, 3)),
+        (10, [1, 2], (2,)),
+        ([], 1, (0,)),
+    ],
+)
+def test_temperature_kind_mismatch_broadcasts(points, intervals, shape):
+    absolute = TrackedQuantity(points, "degC")
+    delta = TrackedQuantity(intervals, "delta_degC")
+    for left, right in [(absolute, delta), (delta, absolute)]:
+        unequal = left != right
+        assert unequal.shape == shape
+        assert np.count_nonzero(unequal) == np.prod(shape)
+        np.testing.assert_equal(left == right, np.zeros(shape, dtype=bool))
+
+
+@pytest.mark.parametrize("unit", ["K", "degC", "degF"])
+def test_missing_temperature_readings_are_refused(unit):
+    readings = np.ma.array([1.0, 2.0, 3.0], mask=[0, 1, 0])
+    for missing in (readings[1], readings, np.ma.masked_all((3, 1))):
+        with pytest.raises(ValueError, match="value"):
+            TrackedQuantity(missing, unit)
+
+
+def test_temperature_comparison_rechecks_masks():
+    left = TrackedQuantity(np.ma.array([1.0, 2.0], mask=False), "K")
+    right = TrackedQuantity([1.0, 2.0], "K")
+    left.magnitude[1] = np.ma.masked
+    with pytest.raises(ValueError, match=r"value\[1\]"):
+        operator.eq(left, right)
+    with pytest.raises(ValueError, match=r"other\[1\]"):
+        operator.ne(right, left)
+
+
+def test_invalid_temperature_inputs_before_coercion():
+    for bad in (
+        np.timedelta64(1, "ns"), np.timedelta64(1, "D"), np.datetime64("2000"),
+        timedelta(days=1), datetime(2000, 1, 1), True, np.bool_(False),
+        np.nan, None, 1 + 0j, "invalid", np.ma.masked,
+    ):
+        with pytest.raises(ValueError, match="value"):
+            TrackedQuantity(bad, "K")
+        with pytest.raises(ValueError, match="value"):
+            TrackedQuantity([[1, bad]], "K")
+        with pytest.raises(ValueError, match="other"):
+            operator.mul(TrackedQuantity(1, "K"), [1, bad])
+        for compare in (operator.eq, operator.ne):
+            with pytest.raises((TypeError, ValueError), match="other"):
+                compare(TrackedQuantity(1, "K"), bad)

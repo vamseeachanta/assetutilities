@@ -38,10 +38,14 @@ def _check_quantity(name: str, quantity: pint.Quantity) -> None:
     check_magnitude(name, quantity.magnitude, minimum)
 
 
-def _prepare_magnitude(value: Any) -> Any:
-    """Widen small floats before Pint scales the magnitude."""
+def _prepare_magnitude(value: Any, name: str = "value") -> Any:
+    """Accept finite real scalars and arrays, widening floats before scaling."""
     if isinstance(value, (list, tuple)):
-        value = np.asarray(value)
+        # Check each input before NumPy can turn a flag or mask into a number.
+        value = np.asarray(
+            [_prepare_magnitude(item, f"{name}[{i}]") for i, item in enumerate(value)]
+        )
+    check_magnitude(name, value)
     if isinstance(value, (np.float16, np.float32)):
         return float(value)
     if isinstance(value, np.ndarray) and value.dtype.kind == "f" and value.itemsize < 8:
@@ -95,6 +99,8 @@ class ProvenanceEntry:
 class TrackedQuantity:
     """A pint.Quantity wrapper that records provenance for every operation.
 
+    Magnitudes and numeric operands must be finite, unmasked real scalars
+    or arrays. Absolute temperatures start at zero kelvin. Intervals are signed.
     Arithmetic returns a new quantity with one more step in its history.
     Comparisons convert units and leave the history out, so 1 m equals 100 cm.
     Array quantities compare element by element, as NumPy arrays do.
@@ -190,13 +196,13 @@ class TrackedQuantity:
         _check_quantity("value", self._quantity)
 
     def _target_unit(self, unit: str) -> str:
-        """Use the interval scale when converting a temperature difference."""
-        if _is_delta(self._quantity):
+        """Resolve a Pint unit name, using its interval scale for differences."""
+        if _is_temperature(self._quantity) and _is_delta(self._quantity):
             registry = self._quantity._REGISTRY
             target = str(registry.Unit(unit))
             if target == "kelvin" and "delta_kelvin" not in registry:
                 return "delta_degC"
-            if target in ("kelvin", "degree_Celsius", "degree_Fahrenheit"):
+            if "delta_" + target in registry:
                 return "delta_" + target
         return unit
 
@@ -271,8 +277,7 @@ class TrackedQuantity:
         if isinstance(other, pint.Quantity):
             _check_quantity(name, other)
         elif self._is_operand(other):
-            other = _prepare_magnitude(other)
-            check_magnitude(name, other)
+            other = _prepare_magnitude(other, name)
         else:
             raise TypeError(f"Unsupported {name} operand: {type(other).__name__}")
         return other
@@ -379,13 +384,17 @@ class TrackedQuantity:
     # --- Comparison ---
 
     def __eq__(self, other: Any) -> Any:
-        """Compare the value with its unit. Different dimensions are not equal."""
-        if not self._is_operand(other):
+        """Compare quantities or finite real operands with broadcastable shapes."""
+        temperature = _is_temperature(self._quantity)
+        if not temperature and not self._is_operand(other):
             return NotImplemented
         operand = self._other_qty(other)
-        if _is_temperature(self._quantity) and _is_temperature(operand):
+        if temperature and _is_temperature(operand):
             if _is_delta(self._quantity) != _is_delta(operand):
-                return False
+                shape = np.broadcast_shapes(
+                    np.shape(self.magnitude), np.shape(operand.magnitude)
+                )
+                return np.zeros(shape, dtype=bool) if shape else False
             # Offset conversions can differ by a few floating-point steps at freezing.
             equal = np.isclose(
                 self._quantity.to("K").magnitude,

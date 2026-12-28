@@ -25,7 +25,7 @@ print(len(pressure_pa.provenance))  # 2 (created + converted)
 
 # Arithmetic preserves tracking
 force = pressure * TrackedQuantity(4.0, "m**2", source="deck_area")
-print(force.magnitude)  # 405.3 kN*m² → depends on pint resolution
+print(force.to("kN").magnitude)  # 405.3 kN
 ```
 
 ## Core Components
@@ -48,8 +48,8 @@ print(energy.to("MMBTU"))  # 5.8 MMBTU
 ```
 
 The gas units (`MCF`, `SCF`, `MMCF`, `BCF`, `TCF`) are energy equivalents, not volumes, so they do not
-convert to `m**3`. They use 1,036 Btu per cubic foot (US EIA, Monthly Energy Review, September 2026,
-Table A4, 2025 preliminary; gross heat content). The factor is
+convert to `m**3`. The registry assumes a gross heat content of 1,036 Btu per cubic foot
+(US EIA, Monthly Energy Review, September 2026, Table A4, 2025 preliminary). The factor is
 `assetutilities.units.registry.GAS_HEAT_CONTENT_BTU_PER_CF`. For gas of a known heat content, multiply
 the volume by that heat content instead.
 
@@ -80,6 +80,11 @@ data = area.to_dict()
 restored = TrackedQuantity.from_dict(data)
 ```
 
+Use finite real scalars or rectangular arrays of readings with a Pint unit.
+Empty numeric arrays are valid. Remove missing or masked observations before
+construction. Boolean flags, dates, durations, complex numbers and text are
+invalid magnitudes. Absolute temperatures must be at or above zero kelvin.
+
 Numbers, NumPy arrays and pint quantities can stand on either side of `+`, `-`, `*` and `/`.
 Unary minus, `abs()`, `**` and `sum()` work too. Each one adds a step to the history.
 
@@ -97,9 +102,21 @@ TrackedQuantity(1.0, "m") == TrackedQuantity(1.0, "s")     # False
 TrackedQuantity(1.0, "m") < TrackedQuantity(1.0, "s")      # raises UnitMismatchError
 ```
 
-- `==` is exact, as for floats. Use `math.isclose` on the magnitudes of calculated values.
-- Array quantities compare element by element and give an array.
+- Temperature equality allows an absolute difference of `1e-12` K to account for rounding during conversion. Other quantities use Pint equality.
+- Array comparisons use NumPy broadcasting. A temperature reading and a temperature interval compare unequal at every position.
 - A tracked quantity has no hash, so it cannot be a dictionary key or a member of a set.
+
+Subtracting two temperatures produces a signed interval. The shared registry
+preserves intervals when converting between kelvin, millikelvin, Rankine,
+Celsius and Fahrenheit. Subtracting an interval from a reading gives another
+absolute temperature.
+
+```python
+base = TrackedQuantity(290, "K")
+drop = TrackedQuantity(300, "K") - base
+print(drop.to("mK").magnitude)  # 10000.0
+print((base - drop.to("degR")).to("degC").magnitude)  # about 6.85
+```
 
 ### @unit_checked Decorator
 
