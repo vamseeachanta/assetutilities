@@ -327,6 +327,13 @@ def test_yaml_utilities_verifies_unquoted_date():
     env = run_workflow("yaml_utilities", params=params, verify_reproducible=True)
     assert env.status == "ok", env.warnings
     assert env.result["value"]["run_date"] == date(2026, 1, 1)
+    mapping = run_workflow(
+        "yaml_utilities",
+        params={"placeholder_tests": {"run_date": {"__date__": "2026-01-01"}}},
+        verify_reproducible=True,
+    )
+    assert mapping.status == "ok", mapping.warnings
+    assert env.determinism["result_hash"] != mapping.determinism["result_hash"]
     assert env.determinism["result_hash"]
     assert env.determinism["reproducible"] is True
 

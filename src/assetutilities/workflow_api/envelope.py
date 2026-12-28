@@ -106,36 +106,47 @@ def input_hash(cfg: dict) -> str:
     return _sha256_hexdigest(canonical_input(cfg))
 
 
-def _encode_result(value: object) -> dict:
-    """Encode date, datetime, time, bytes or complete non-object NumPy data.
+def _encode_result(value: object) -> object:
+    """Encode JSON data, YAML scalars and complete non-object NumPy results.
 
-    Tag YAML scalars so that their text representations hash differently.
-    Keep NumPy shape, dtype and logical byte order. Refuse masked entries
-    before ``tobytes`` can substitute fill values, and reject unknown types.
+    Reserve keys starting with exactly two underscores for type tags. Escape
+    every user key beginning with two or more, including already escaped keys.
     """
+    if isinstance(value, dict):
+        return {
+            ("_" + k if isinstance(k, str) and k.startswith("__") else k): _encode_result(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_encode_result(item) for item in value]
     if type(value) in (datetime.date, datetime.datetime, datetime.time):
         return {f"__{type(value).__name__}__": value.isoformat()}
     if type(value) is bytes:
         return {"__bytes__": value.hex()}
 
-    # Use the array interface so plain JSON workflows need no NumPy import.
-    dtype = getattr(value, "dtype", None)
-    if hasattr(value, "__array_interface__") and dtype is not None and not dtype.hasobject:
-        if hasattr(value, "mask"):
-            import numpy as np
+    # Keep plain JSON workflows independent of NumPy.
+    if hasattr(value, "__array_interface__"):
+        import numpy as np
 
-            mask = np.ma.getmask(value)
-            # Structured masks have a Boolean per field, possibly nested.
-            if mask.dtype.names is not None:
-                mask = np.ma.flatten_mask(mask)
-            if mask.any():
-                raise ValueError("result array has masked entries; fill or drop them first")
-            value = np.ma.getdata(value)
+        if not isinstance(value, (np.ndarray, np.generic)) or value.dtype.hasobject:
+            raise TypeError("result must be a non-object NumPy array or scalar")
+        array = np.asanyarray(value)
+        if array.dtype.names is not None:
+            # Views retain the original offsets and may hide columns. Visit
+            # fields in logical order, carrying each field's mask with it.
+            return {
+                "__fields__": [(name, _encode_result(array[name])) for name in array.dtype.names],
+                "shape": array.shape,
+            }
+        if np.ma.getmask(array).any():
+            raise ValueError("result array has masked entries; fill or drop them first")
         return {
-            "__ndarray__": hashlib.sha256(value.tobytes(order="C")).hexdigest(),
-            "shape": value.shape,
-            "dtype": dtype.descr,
+            "__ndarray__": hashlib.sha256(np.asarray(array).tobytes(order="C")).hexdigest(),
+            "shape": array.shape,
+            "dtype": array.dtype.str,
         }
+    if value is None or isinstance(value, (str, int, float)):
+        return value
     raise TypeError(f"unsupported result type: {type(value).__name__}")
 
 
@@ -181,8 +192,8 @@ def result_hash(payload: dict) -> str:
             "files": sorted(_file_entry(f) for f in outputs),
         }
     else:
-        canon = payload
-    return _sha256_hexdigest(json.dumps(canon, sort_keys=True, default=_encode_result))
+        canon = _encode_result(payload)
+    return _sha256_hexdigest(json.dumps(canon, sort_keys=True))
 
 
 def compute_reproducible(rerun_fn: Callable[[], str], first_hash: str, verify: bool) -> bool | None:

@@ -469,6 +469,12 @@ def test_bare_compound_quantity_is_rejected(quantity):
         (9.81, "m.s^-2"),
         (1, "(W/m²)/K"),
         (1, "(W)/(m2 K)"),
+        (1, "(m/s)^2"),
+        (1, "(m/s)²"),
+        (1, "(m/s)2"),
+        (1, "(m/s)**2"),
+        (1, "kg/(m/s)⁻²"),
+        (1, "(m/s)-2 K"),
     ],
 )
 def test_powered_or_grouped_units_require_a_pair(value, unit):

@@ -126,11 +126,12 @@ class OutputMismatchError(IdentityError):
 _NUMBER_RE = re.compile(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _UNIT_SYMBOL = r"[A-Za-z%µμ°Ω]+"
 _SUPERSCRIPT_POWER = r"[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+"
-_UNIT_FACTOR = rf"{_UNIT_SYMBOL}(?:(?:\^|\*\*)?[+-]?\d+|{_SUPERSCRIPT_POWER})?"
+_POWER = rf"(?:(?:\^|\*\*)?[+-]?\d+|{_SUPERSCRIPT_POWER})?"
+_UNIT_FACTOR = rf"{_UNIT_SYMBOL}{_POWER}"
 _SEPARATOR = r"(?:\s*[/·⋅*.]\s*|\s+)"
 # A group can occur on either side of a quotient, e.g. (W/m²)/K or W/(m² K).
 _GROUP = rf"\(\s*{_UNIT_FACTOR}(?:{_SEPARATOR}{_UNIT_FACTOR})*\s*\)"
-_TERM = rf"(?:{_UNIT_FACTOR}|{_GROUP})"
+_TERM = rf"(?:{_UNIT_SYMBOL}|{_GROUP}){_POWER}"
 _UNITS_RE = re.compile(rf"(?:1?\s*/\s*)?{_TERM}(?:{_SEPARATOR}{_TERM})*")
 _PLAIN_WORDS_RE = re.compile(rf"{_UNIT_SYMBOL}(?:\s+{_UNIT_SYMBOL})+")
 

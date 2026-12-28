@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, time, timedelta
 from io import StringIO
 
@@ -12,6 +13,7 @@ import pytest
 from assetutilities.workflow_api import ResultLocator, extract_result
 from assetutilities.workflow_api.envelope import (
     ResultEnvelope,
+    _encode_result,
     code_version,
     compute_reproducible,
     input_hash,
@@ -137,6 +139,22 @@ def test_result_hash_distinguishes_yaml_scalars_from_text(value, changed, text):
     assert first != digest(str(value))
 
 
+@pytest.mark.parametrize(
+    "value",
+    [date(2026, 1, 1), datetime(2026, 1, 1), time(12, 30), b"abc", np.array([7], dtype="u1")],
+)
+def test_nested_mapping_cannot_impersonate_a_result(value):
+    def digest(item):
+        return result_hash({"value": [{"sample": item}]})
+
+    # A user can supply any tag, including the exact current array encoding.
+    mapping = json.loads(json.dumps(_encode_result(value)))
+    assert not compute_reproducible(lambda: digest(mapping), digest(value), True)
+    # Escaping the tag must not cause a collision with an already escaped key.
+    escaped = {"_" + key: item for key, item in mapping.items()}
+    assert digest(mapping) != digest(escaped)
+
+
 @pytest.mark.parametrize("missing", [None, "", "  ", False])
 def test_missing_hash_is_not_reproducible(missing):
     assert compute_reproducible(lambda: missing, missing, True) is False
@@ -170,6 +188,34 @@ def test_complete_named_columns_hash_like_their_data():
     assert result_hash({"kind": "in_memory", "value": table}) == result_hash(
         {"kind": "in_memory", "value": table.data}
     )
+
+
+@pytest.mark.parametrize("masked", [False, True])
+def test_reordered_columns_hash_in_logical_order(masked):
+    table = np.genfromtxt(
+        StringIO("time,load\n0,1\n1,2\n"), delimiter=",", names=True, usemask=masked,
+    )
+    view = table[["load", "time"]]
+    payload, _ = extract_result({"x": view}, ResultLocator(kind="in_memory", key="x"), ".")
+    packed = np.array([(1.0, 0.0), (2.0, 1.0)], dtype=[("load", float), ("time", float)])
+    assert result_hash(payload) == result_hash(dict(payload, value=packed))
+    assert result_hash(payload) != result_hash(dict(payload, value=table))
+    if masked:
+        view.mask["load"] = True
+        with pytest.raises(ValueError, match="masked"):
+            result_hash(payload)
+
+
+def test_nested_field_views_ignore_unselected_bytes():
+    dtype = np.dtype([("time", "i4"), ("unused", "i4"), ("load", "f8")])
+    view = dtype[["load", "time"]]
+    data = np.zeros(1, dtype=[("sensors", view, (2,))])
+    data["sensors"]["load"][0, 0] = np.nan
+    before = result_hash({"value": data})
+    data["sensors"].view(dtype)["unused"] = np.int32(7)
+    assert result_hash({"value": data}) == before
+    data["sensors"]["time"][0, 1] = np.int32(7)
+    assert result_hash({"value": data}) != before
 
 
 @pytest.mark.parametrize("rows", [",1\n1,2", "0,1\n1,", "0,\n1,"])

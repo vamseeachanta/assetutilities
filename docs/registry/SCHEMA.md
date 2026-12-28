@@ -59,9 +59,14 @@ result:
 - **`kind: in_memory`** — `file_management` and `yaml_utilities` return `cfg[key]`.
   The result hash distinguishes dates, datetimes and times from their ISO text,
   and binary values from their hexadecimal text. For example, an unquoted YAML
-  date and the same date in quotes produce different hashes. NumPy arrays and
-  scalars with no object fields are supported. Masked entries and unsupported
-  objects prevent verification.
+  date, the same date in quotes and a mapping such as
+  `{"__date__": "2026-01-01"}` produce distinct hashes, even inside a list.
+  The encoder escapes keys beginning with `__` at every depth.
+  `result_hash` accepts NumPy arrays and scalars without object fields. It hashes
+  named fields in selection order, ignoring padding and unselected columns.
+  Each field contributes its name, shape, data type and C-order contents.
+  A recorded NaN is data. A masked entry in any selected field or an unsupported
+  object prevents verification.
 
 `run_workflow(id)` makes the input paths of the example absolute before the run. The keys that
 hold them are listed in `INPUT_PATHS` in `assetutilities.workflow_api.runner`. A new workflow
