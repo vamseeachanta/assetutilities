@@ -27,7 +27,8 @@ class ZipFilestoDf:
         """
         Return DataFrames keyed by unique member stems.
         Set zip_utilities.headerless to true to read the first row as data.
-        Optional column_names rename columns in either mode.
+        The column_names key is required. Set it to null to keep the names
+        from the CSV reader, or supply a list to rename the columns.
         """
 
         column_names = cfg["zip_utilities"]["column_names"]

@@ -231,3 +231,19 @@ def test_duplicate_archive_names_refused_before_writing(tmp_path):
     with pytest.raises(ValueError, match="load.csv"):
         ZipUtilities().zip_files(cfg, paths, "run")
     assert not (tmp_path / "run.zip").exists()
+
+
+def test_read_only_archive_is_not_replaced(tmp_path, archive):
+    path = archive({"original.csv": "kN\n80\n"})
+    before = path.read_bytes()
+    source = tmp_path / "replacement.csv"
+    source.write_text("kN\n10\n")
+    cfg = {"Analysis": {"result_folder": tmp_path}}
+    path.chmod(0o444)
+    try:
+        with pytest.raises(PermissionError):
+            ZipUtilities().zip_files(cfg, [source], path.stem)
+        assert path.read_bytes() == before
+        assert set(tmp_path.iterdir()) == {path, source}
+    finally:
+        path.chmod(0o600)

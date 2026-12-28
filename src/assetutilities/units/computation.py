@@ -5,16 +5,13 @@ from __future__ import annotations
 
 import functools
 import inspect
-from numbers import Number
 from typing import Any, Callable
 
-import numpy as np
-
+from assetutilities.constants._numeric import check_magnitude
 from assetutilities.units.quantity import (
     ProvenanceEntry,
     TrackedQuantity,
     _check_quantity,
-    _reject_booleans,
 )
 from assetutilities.units.registry import get_registry
 
@@ -27,9 +24,9 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
 
     When a parameter is a ``TrackedQuantity`` it is converted to the expected
     unit (recording provenance), and its magnitude is extracted before the
-    function body runs.  Raw magnitudes with declared units must be finite
-    and absolute temperatures must be at least 0 K. Raw and tracked inputs
-    may be mixed. Raw values pass through unchanged. Dimensional tracked
+    function body runs. Declared magnitudes must be finite, unmasked real
+    scalars, sequences or arrays. Absolute temperatures must be at least 0 K.
+    Undeclared raw arguments pass through unchanged. Dimensional tracked
     inputs require declared units. Undeclared dimensionless inputs are
     converted to plain ratios.
 
@@ -68,9 +65,8 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
                     provenance_entries.extend(converted.provenance)
                     bound.arguments[name] = converted.magnitude
                 elif expected_unit is not None:
-                    _reject_booleans(name, value)
-                    if isinstance(value, (Number, list, tuple, np.ndarray)):
-                        _check_quantity(name, get_registry().Quantity(value, expected_unit))
+                    check_magnitude(name, value)
+                    _check_quantity(name, get_registry().Quantity(value, expected_unit))
 
             # bound.args/kwargs keep *args, **kwargs and positional-only
             # parameters in place, which fn(**arguments) does not.
