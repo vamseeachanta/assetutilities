@@ -4,14 +4,17 @@ import csv
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import runpy
 import site
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 import unittest.mock
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/reusable/compare_revisions.py"
@@ -180,6 +183,79 @@ def test_only_{value}():
             text = ("baseline: HEAD^\ncandidate: HEAD\ncases:\n  - {id: t, callable: "
                     f"sample.compute, args: [1], abs_tol: {bad}, rel_tol: 0}}\n")
             self.compare(CALCULATIONS, ok=False, text=text)
+
+    def compare_warning_filters(self, first, second):
+        self.write("test_demo.py", """import warnings
+
+def test_calc():
+    warnings.warn("invalid value encountered in divide", RuntimeWarning)
+""")
+        for files in (first, second):
+            for name, contents in files.items():
+                self.write(name, contents)
+            self.git("add", "test_demo.py", *files)
+            self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                     "commit", "-qm", "warning policy")
+        self.config.update(targets=["test_demo.py"], dependency_paths={})
+        return self.compare(TESTS)
+
+    def test_snapshot_warning_filters_follow_pytest_discovery(self):
+        output = self.compare_warning_filters(
+            {"pyproject.toml": '[project]\nname = "demo"\n',
+             "tox.ini": "[pytest]\nfilterwarnings = error::RuntimeWarning\n"},
+            {"tox.ini": "[tox]\n", "setup.cfg": "[tool:pytest]\nfilterwarnings = error::RuntimeWarning\n"},
+        )
+        self.assertIn("| shared | test_demo.py::test_calc | call |", output)
+        self.assertIn("RuntimeWarning", output)
+
+    @unittest.skipIf(pytest.version_tuple < (8, 1), "pyproject fallback requires pytest 8.1")
+    def test_snapshot_pyproject_fallback_stays_inside_nested_target(self):
+        self.write("nested/pyproject.toml", '[project]\nname = "demo"\n')
+        self.write("nested/test_config.py", """def test_config(pytestconfig):
+    assert pytestconfig.inipath.name == "pyproject.toml"
+""")
+        self.git("add", "nested")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                 "commit", "-qm", "nested project")
+        self.config.update(baseline="HEAD", targets=["nested/test_config.py"], dependency_paths={})
+        self.assertIn("No failures observed.", self.compare(TESTS))
+
+    def test_snapshot_toml_precedence_tracks_installed_pytest(self):
+        policy = '[pytest]\nfilterwarnings = ["error::RuntimeWarning"]\n'
+        output = self.compare_warning_filters(
+            {".pytest.toml": policy, "pytest.ini": "[pytest]\nfilterwarnings = ignore\n"},
+            {"pytest.toml": policy, ".pytest.toml": ""},
+        )
+        if pytest.version_tuple >= (9,):
+            self.assertIn("| shared | test_demo.py::test_calc | call |", output)
+            self.assertIn("RuntimeWarning", output)
+        else:
+            self.assertIn("No failures observed.", output)
+
+    def test_windows_file_errors_keep_relative_path_in_shared_signature(self):
+        module = runpy.run_path(str(SCRIPT))
+        runs = []
+        for folder in ("before", "after"):
+            scratch = PureWindowsPath(r"C:\Temp") / folder
+            source = scratch / "source"
+            evidence = module["Evidence"]()
+            evidence.nodes["test_demo.py::test_read"] = "failed"
+            with unittest.mock.patch.object(Path, "cwd", return_value=source), \
+                    unittest.mock.patch.object(tempfile, "gettempdir", return_value=str(scratch)):
+                for root in (source, scratch):
+                    path = str(root / "missing.csv")
+                    error = FileNotFoundError(2, "No such file or directory", path)
+                    crash = SimpleNamespace(message=f"FileNotFoundError: {error}")
+                    report = SimpleNamespace(nodeid="test_demo.py::test_read",
+                                             longrepr=SimpleNamespace(reprcrash=crash))
+                    evidence.record(report, "call")
+            runs.append(vars(evidence))
+        output = module["failure_report"](["old", "new"], {}, *runs)
+        self.assertEqual(output.count("| shared |"), 2, output)
+        self.assertNotIn("| new |", output)
+        self.assertNotIn("| resolved |", output)
+        self.assertIn(r".\\\\missing.csv", output)
+        self.assertIn(r"&lt;tmp>\\\\missing.csv", output)
 
     def test_parent_pytest_config_does_not_change_node_ids(self):
         parent = self.root / "parent"

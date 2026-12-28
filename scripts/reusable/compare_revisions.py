@@ -7,9 +7,11 @@ Use deterministic functions in src/ or the repository root with JSON-compatible
 arguments and results. Snapshots omit symlinks and untracked files. Supply
 abs_tol and rel_tol per case. Neither tolerance hides the underlying values.
 For pytest, map dependency names to import directories in dependency_paths.
-Use {} for no extra packages. Pytest runs with the snapshot root as rootdir and
-only the snapshot root's configuration file, so parent folders cannot change
-node IDs or options. Unquoted YAML times such as 12:30 are refused (YAML 1.1
+Use {} for no extra packages. Pytest discovers configuration within the snapshot
+using the installed version's rules. The snapshot root fixes node IDs and limits
+conftest lookup. Failure signatures replace literal and escaped snapshot and
+temporary paths with stable prefixes.
+Unquoted YAML times such as 12:30 are refused (YAML 1.1
 reads them as base-60 numbers); quote them to pass text.
 Resolved means a failure signature disappeared.
 Compare the node outcomes before drawing conclusions about a fix.
@@ -36,8 +38,6 @@ import tempfile
 CALCULATIONS = "compare_calculation_revisions"
 TESTS = "compare_test_failure_sets"
 EXAMPLES = "scripts/reusable/examples/compare_revisions"
-# Pytest's own search order for a configuration file at the snapshot root.
-PYTEST_CONFIGS = ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 EXAMPLE = f"python scripts/reusable/compare_revisions.py {CALCULATIONS} {EXAMPLES}/regression_cases.yaml"
 
 
@@ -193,9 +193,17 @@ class Evidence:
         self.nodes = {item.nodeid: "unrun" for item in session.items}
 
     def record(self, report, phase):
+        """Record a failed pytest collection, setup, call or teardown report."""
+        require(isinstance(phase, str) and phase in ("collection", "setup", "call", "teardown"),
+                "invalid pytest phase")
+        require(isinstance(getattr(report, "nodeid", None), str) and hasattr(report, "longrepr"),
+                "invalid pytest report")
         crash = getattr(report.longrepr, "reprcrash", None)
         message = crash.message if crash else str(report.longrepr).strip().splitlines()[-1]
-        message = message.replace(str(Path.cwd()), ".").replace(tempfile.gettempdir(), "<tmp>")
+        # OSError formats filenames with repr(), doubling Windows separators.
+        # Replace the snapshot first because it lies under the temporary root.
+        for root, label in ((str(Path.cwd()), "."), (tempfile.gettempdir(), "<tmp>")):
+            message = message.replace(repr(root)[1:-1], label).replace(root, label)
         message = re.sub(r" at 0x[0-9a-fA-F]+>", ">", message)
         self.failures.append((report.nodeid, phase, " ".join(message.split())))
 
@@ -210,21 +218,47 @@ class Evidence:
             self.nodes[report.nodeid] = report.outcome
 
 
-def pytest_options(source, scratch):
-    """Pin rootdir, config file and conftest search to the exported snapshot."""
-    config = next((source / name for name in PYTEST_CONFIGS if (source / name).is_file()), None)
-    if config is None:
-        config = Path(scratch) / "pytest.ini"  # empty, outside the snapshot
-        config.write_text("", encoding="utf-8")
-    return [f"--rootdir={source}", f"--confcutdir={source}", "-c", str(config)]
+def pytest_options(source, scratch, targets):
+    """Take the export and private parent Paths and validated relative pytest targets."""
+    import pytest
+    from _pytest.config import findpaths
+
+    require(isinstance(source, Path) and source.is_dir(), "invalid snapshot directory")
+    require(isinstance(scratch, Path) and source.parent == scratch.resolve(), "invalid scratch directory")
+    require(isinstance(targets, list) and targets, "expected nonempty targets list")
+    for target in targets:
+        require(isinstance(target, str) and target.isprintable() and target.strip()
+                and not target.startswith(("-", "@")), "invalid pytest target")
+        path = Path(target.split("::")[0])
+        require(not path.is_absolute() and ".." not in path.parts and (source / path).exists(),
+                "expected a target in the snapshot")
+    options = [f"--rootdir={source}", f"--confcutdir={source}"]
+    # Stop pytest's own discovery before it reaches the host.
+    boundary = source.parent / "pytest.ini"
+    boundary.touch(exist_ok=False)
+    if pytest.version_tuple >= (8, 1):
+        # A bare pyproject is pytest's last resort. The boundary would outrank
+        # it, so restore the nearest one only if pytest found no real match.
+        start = findpaths.get_common_ancestor(source, findpaths.get_dirs_from_args(targets))
+        require(start.is_relative_to(source), "pytest target outside snapshot")
+        for directory in (start, *start.parents):
+            if directory == source.parent:
+                break
+            project = directory / "pyproject.toml"
+            if project.is_file():
+                if findpaths.locate_config(source, [start])[1] == boundary:
+                    options.extend(["-c", str(project)])
+                break
+    return options
 
 
 def run_tests(targets, scratch):
+    """Run a nonempty list of snapshot-relative targets under the private scratch Path."""
     import pytest
 
     evidence = Evidence()
     code = pytest.main(["-p", "no:cacheprovider", "--color=no", "--continue-on-collection-errors",
-                        *pytest_options(Path.cwd(), scratch), "--", *targets], plugins=[evidence])
+                        *pytest_options(Path.cwd(), scratch, targets), "--", *targets], plugins=[evidence])
     require(code == 0 or (code == 1 and evidence.failures), f"pytest exited {code}")
     require("unrun" not in evidence.nodes.values(), "pytest left selected tests unrun")
     return vars(evidence)
