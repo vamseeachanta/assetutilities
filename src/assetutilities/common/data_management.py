@@ -33,6 +33,7 @@ class DataManagement:
 
     def get_df_array_from_cfg(self, cfg: dict[str, Any]) -> list[dict[str, pd.DataFrame]]:
         df_array = []
+        labels = set()
         for group_cfg in cfg["data"]["groups"]:
             analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
             file_is_valid, valid_file = is_file_valid_func(
@@ -43,9 +44,14 @@ class DataManagement:
 
             df = pd.read_csv(valid_file)
             df = self.get_filtered_df(group_cfg, df)
+            if group_cfg.get("transform"):
+                df = self.get_transformed_df(group_cfg, df)
             label = group_cfg.get("label", None)
             if label is None:
                 label = os.path.basename(group_cfg["file_name"])
+            if label in labels:
+                raise ValueError(f"Duplicate CSV group label {label!r}. Set distinct labels.")
+            labels.add(label)
             df_array.append({label: df})
 
         return df_array

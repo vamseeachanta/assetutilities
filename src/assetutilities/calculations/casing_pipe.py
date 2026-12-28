@@ -66,8 +66,8 @@ def _require_positive_in(name: str, value: Any, where: str) -> float:
     return float(value)
 
 
-def _require_geometry(od_in: Any, wall_thickness_in: Any, where: str) -> None:
-    """Refuse a non-positive or non-finite OD or wall, and a wall of OD/2 or more (#330)."""
+def _require_geometry(od_in: Any, wall_thickness_in: Any, where: str) -> tuple[float, float]:
+    """Validate the bore and return Python floats to avoid fixed-width arithmetic."""
     od = _require_positive_in("od_in", od_in, where)
     wall = _require_positive_in("wall_thickness_in", wall_thickness_in, where)
     if not wall < od / 2.0:
@@ -75,6 +75,7 @@ def _require_geometry(od_in: Any, wall_thickness_in: Any, where: str) -> None:
             f"{where}: wall_thickness_in must be less than od_in / 2 = {od / 2.0!r}, "
             f"got {wall_thickness_in!r} (the inside diameter would be zero or negative)"
         )
+    return od, wall
 
 
 # ---------------------------------------------------------------------------
@@ -108,7 +109,9 @@ class CasingPipeProperties:
     """Specified minimum yield strength, psi (caller-supplied)."""
 
     def __post_init__(self) -> None:
-        _require_geometry(self.od_in, self.wall_thickness_in, "CasingPipeProperties")
+        self.od_in, self.wall_thickness_in = _require_geometry(
+            self.od_in, self.wall_thickness_in, "CasingPipeProperties"
+        )
         self.yield_strength_psi = _resolve_yield_strength_psi(
             # warn -> resolve -> __post_init__ -> __init__ -> user code
             self.grade, self.yield_strength_psi, "CasingPipeProperties", stacklevel=5
@@ -117,19 +120,20 @@ class CasingPipeProperties:
     @property
     def id_in(self) -> float:
         """Inside diameter, inches: ID = OD - 2*t."""
-        _require_geometry(self.od_in, self.wall_thickness_in, "id_in")
-        return self.od_in - 2.0 * self.wall_thickness_in
+        od, wall = _require_geometry(self.od_in, self.wall_thickness_in, "id_in")
+        return od - 2.0 * wall
 
     @property
     def cross_sectional_area_in2(self) -> float:
         """Steel cross-sectional area, in²: A = π/4 * (OD² - ID²)."""
-        return math.pi / 4.0 * (self.od_in**2 - self.id_in**2)
+        od, wall = _require_geometry(self.od_in, self.wall_thickness_in, "cross_sectional_area_in2")
+        return math.pi / 4.0 * (od**2 - (od - 2.0 * wall)**2)
 
     @property
     def dt_ratio(self) -> float:
         """Diameter-to-thickness ratio: OD / t."""
-        _require_geometry(self.od_in, self.wall_thickness_in, "dt_ratio")
-        return self.od_in / self.wall_thickness_in
+        od, wall = _require_geometry(self.od_in, self.wall_thickness_in, "dt_ratio")
+        return od / wall
 
 
 # ---------------------------------------------------------------------------
@@ -176,11 +180,8 @@ def burst_pressure_rating(pipe: CasingPipeProperties) -> float:
         Burst pressure rating in psi.
     """
     # The caller can edit the record after construction.
-    _require_geometry(pipe.od_in, pipe.wall_thickness_in, "burst_pressure_rating")
-    _require_positive_in("yield_strength_psi", pipe.yield_strength_psi, "burst_pressure_rating")
-    yp = pipe.yield_strength_psi
-    t = pipe.wall_thickness_in
-    od = pipe.od_in
+    od, t = _require_geometry(pipe.od_in, pipe.wall_thickness_in, "burst_pressure_rating")
+    yp = _require_positive_in("yield_strength_psi", pipe.yield_strength_psi, "burst_pressure_rating")
     return 0.875 * (2.0 * yp * t) / od
 
 
@@ -312,7 +313,7 @@ def collapse_pressure_rating(pipe: CasingPipeProperties) -> float:
     Returns:
         Collapse pressure rating in psi.
     """
-    yp = pipe.yield_strength_psi
+    yp = _require_positive_in("yield_strength_psi", pipe.yield_strength_psi, "collapse_pressure_rating")
     dt = pipe.dt_ratio
     regime = collapse_regime(pipe)
     if regime == "yield":
@@ -347,8 +348,8 @@ def axial_tensile_yield_strength(pipe: CasingPipeProperties) -> float:
     header names API TR 5C3 (2008) and ISO TR 10400 (2007) for the casing
     ratings; the clause has not been checked.
     """
-    _require_positive_in("yield_strength_psi", pipe.yield_strength_psi, "axial_tensile_yield_strength")
-    return pipe.yield_strength_psi * pipe.cross_sectional_area_in2
+    yp = _require_positive_in("yield_strength_psi", pipe.yield_strength_psi, "axial_tensile_yield_strength")
+    return yp * pipe.cross_sectional_area_in2
 
 
 # ---------------------------------------------------------------------------
@@ -388,8 +389,8 @@ def wall_thickness_for_design_pressure(
     Reference: derived here by solving the Barlow burst rating of
     :func:`burst_pressure_rating`, P = 0.875 * 2 * Yp * t / OD, for t.
     """
-    _require_positive_in("od_in", od_in, "wall_thickness_for_design_pressure")
-    _require_positive_in(
+    od_in = _require_positive_in("od_in", od_in, "wall_thickness_for_design_pressure")
+    design_pressure_psi = _require_positive_in(
         "design_pressure_psi", design_pressure_psi, "wall_thickness_for_design_pressure"
     )
     yp = _resolve_yield_strength_psi(
@@ -414,13 +415,10 @@ def temperature_derating_factor(temperature_f: float) -> float:
     """
     Yield strength derating factor as a function of temperature.
 
-    Based on API TR 5C3 / ISO TR 10400 guidance for carbon and low-alloy steel.
-    At ambient (≤ 200 °F) the factor is 1.0.  Above 200 °F a linear reduction
-    is applied per common industry practice for L-80/N-80 grade steel:
-      - 200 °F → 1.000
-      - 300 °F → 0.970
-      - 400 °F → 0.940
-    Interpolate up to 400 °F. Higher temperatures are outside this model.
+    Source
+        This module uses an engineering assumption of 1.0 through 200 °F,
+        then a decrease of 0.03 per 100 °F to 0.94 at 400 °F. Verify this
+        curve against material-specific strength data at service temperature.
 
     Args:
         temperature_f: Service temperature in degrees Fahrenheit.
@@ -440,6 +438,7 @@ def temperature_derating_factor(temperature_f: float) -> float:
             f"temperature_f outside derating range, maximum {MAX_TEMPERATURE_F} °F, "
             f"got {temperature_f!r}"
         )
+    temperature_f = float(temperature_f)
     if temperature_f <= 200.0:
         return 1.0
     # Linear reduction: 1% per 33.3 °F above 200 °F (approximately)
@@ -460,10 +459,11 @@ def rate_casing_pipe(
     Compute casing ratings for yield strengths of 40,000–125,000 psi
     and temperatures from absolute zero through 400 °F.
 
-    Applies the API 5C3 / ISO TR 10400 temperature derating factor to both
-    the burst and tensile ratings.  Collapse pressure is returned at ambient
-    conditions (temperature effects on collapse are minor and not standardised
-    in API 5C3).
+    References
+        Apply :func:`temperature_derating_factor` to :func:`burst_pressure_rating`
+        and :func:`axial_tensile_yield_strength`. This correction is an engineering
+        assumption. Verify it against material-specific strength data before use.
+        :func:`collapse_pressure_rating` gives the ambient collapse pressure.
 
     Args:
         pipe: Casing/tubing geometric and material properties.
@@ -482,7 +482,7 @@ def rate_casing_pipe(
         burst_psi=raw_burst * derating,
         collapse_psi=collapse,
         tensile_yield_lbf=raw_tensile * derating,
-        temperature_f=temperature_f,
+        temperature_f=float(temperature_f),
         derating_factor=derating,
     )
 

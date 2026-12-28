@@ -16,6 +16,7 @@ def parse_cli_arguments(args: Optional[List[str]] = None) -> Dict[str, Any]:
     
     Supports:
     - --key value
+    - --key=value
     - --key subkey=value
     - --key subkey1=value1 subkey2=value2
     - Mixed formats
@@ -45,6 +46,11 @@ def parse_cli_arguments(args: Optional[List[str]] = None) -> Dict[str, Any]:
             key = args[i][2:]  # Remove --
             i += 1
             
+            if '=' in key:
+                key, value = key.split('=', 1)
+                cli_dict[key] = _parse_value(value)
+                continue
+
             # Check if this key has subkey=value pairs
             subdict = {}
             has_subkeys = False
@@ -67,7 +73,9 @@ def parse_cli_arguments(args: Optional[List[str]] = None) -> Dict[str, Any]:
                             current = current[part]
                         current[parts[-1]] = _parse_value(value)
                     else:
-                        subdict[subkey] = _parse_value(value)
+                        subdict[subkey] = _parse_value(
+                            value, as_text=(key == "meta" and subkey == "label")
+                        )
                     has_subkeys = True
                 else:
                     # If no subkeys found yet, treat as direct value
@@ -82,7 +90,7 @@ def parse_cli_arguments(args: Optional[List[str]] = None) -> Dict[str, Any]:
             if has_subkeys:
                 if key in cli_dict and isinstance(cli_dict[key], dict):
                     # Merge with existing dictionary
-                    cli_dict[key].update(subdict)
+                    merge_cli_with_config(cli_dict[key], subdict)
                 else:
                     cli_dict[key] = subdict
             elif key not in cli_dict:
@@ -157,7 +165,7 @@ def parse_hybrid_arguments(
     return inputfile, cfg_argv_dict
 
 
-def _parse_value(value: str) -> Any:
+def _parse_value(value: str, *, as_text: bool = False) -> Any:
     """
     Parse a string value to appropriate Python type.
     
@@ -172,6 +180,9 @@ def _parse_value(value: str) -> Any:
        (value.startswith("'") and value.endswith("'")):
         return value[1:-1]
     
+    if as_text:
+        return value
+
     # Check for boolean
     if value.lower() == 'true':
         return True

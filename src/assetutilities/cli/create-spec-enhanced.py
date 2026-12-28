@@ -26,7 +26,7 @@ def create_enhanced_spec_directory(spec_name, module_name=None):
         spec_folder_name = f"{today}-{spec_name}"
         spec_path = specs_dir / spec_folder_name
     
-    spec_path.mkdir(exist_ok=True)
+    spec_path.mkdir(exist_ok=False)
     
     # Create enhanced sub-directories
     (spec_path / "sub-specs").mkdir(exist_ok=True)
@@ -459,23 +459,23 @@ sequenceDiagram
 
 ```mermaid
 classDiagram
-    class InputHandler {
+    class InputHandler {{
         +validate()
         +sanitize()
         +parse()
-    }
+    }}
     
-    class ProcessingEngine {
+    class ProcessingEngine {{
         +execute()
         +transform()
         +analyze()
-    }
+    }}
     
-    class OutputGenerator {
+    class OutputGenerator {{
         +format()
         +render()
         +export()
-    }
+    }}
     
     InputHandler --> ProcessingEngine
     ProcessingEngine --> OutputGenerator
@@ -573,30 +573,34 @@ def create_sub_specs(spec_path):
 
 def main():
     """Main enhanced create-spec command."""
-    if len(sys.argv) < 2:
-        print("Usage: python create-spec-enhanced.py <spec-name> [module-name] [variant]")
-        print("Variants: enhanced (default), research, minimal")
-        print("")
-        print("Examples:")
-        print("  python create-spec-enhanced.py user-auth security enhanced")
-        print("  python create-spec-enhanced.py data-analysis research")
-        print("  python create-spec-enhanced.py bug-fix minimal")
+    if len(sys.argv) < 2 or not sys.argv[1].strip():
+        sys.stdout.write("Usage: python create-spec-enhanced.py <spec-name> [module-name] [variant]\n")
+        sys.stdout.write("Variants: enhanced (default), research, minimal\n")
+        sys.stdout.write("\n")
+        sys.stdout.write("Examples:\n")
+        sys.stdout.write("  python create-spec-enhanced.py user-auth security enhanced\n")
+        sys.stdout.write("  python create-spec-enhanced.py data-analysis research\n")
+        sys.stdout.write("  python create-spec-enhanced.py bug-fix minimal\n")
         return 1
     
     spec_name = sys.argv[1]
     module_name = sys.argv[2] if len(sys.argv) > 2 else None
     variant = sys.argv[3] if len(sys.argv) > 3 else "enhanced"
     
-    if variant not in ["enhanced", "research", "minimal"]:
-        print(f"Invalid variant: {variant}. Use: enhanced, research, or minimal")
+    variants = ("enhanced", "research", "minimal")
+    if len(sys.argv) == 3 and module_name in variants:
+        variant, module_name = module_name, None
+
+    if variant not in variants:
+        sys.stderr.write(f"Invalid variant: {variant}. Use: enhanced, research, or minimal\n")
         return 1
     
     try:
-        print(f"🚀 Creating {variant} specification: {spec_name}")
+        sys.stdout.write(f"Creating {variant} specification: {spec_name}\n")
         
         # Create directory structure
         spec_path = create_enhanced_spec_directory(spec_name, module_name)
-        print(f"📁 Created: {spec_path}")
+        sys.stdout.write(f"Created: {spec_path}\n")
         
         # Create files based on variant
         create_enhanced_spec_file(spec_path, spec_name, variant)
@@ -609,27 +613,28 @@ def main():
         if variant == "enhanced":
             create_mermaid_diagrams(spec_path, spec_name)
         
-        print(f"✅ Enhanced specification '{spec_name}' created successfully!")
-        print(f"📍 Location: {spec_path}")
-        print(f"📄 Main file: {spec_path}/spec.md")
+        sys.stdout.write(f"Enhanced specification '{spec_name}' created successfully!\n")
+        sys.stdout.write(f"Location: {spec_path}\n")
+        sys.stdout.write(f"Main file: {spec_path}/spec.md\n")
         
         if variant == "enhanced":
-            print(f"📊 Executive Summary: {spec_path}/summaries/executive-summary.md")
-            print(f"🎯 System Diagrams: {spec_path}/diagrams/architecture.mmd")
-            print(f"📋 Enhanced Tasks: {spec_path}/tasks.md")
-            print(f"🔧 Sub-specs: {spec_path}/sub-specs/")
+            sys.stdout.write(f"Executive Summary: {spec_path}/summaries/executive-summary.md\n")
+            sys.stdout.write(f"System Diagrams: {spec_path}/diagrams/architecture.mmd\n")
+            sys.stdout.write(f"Enhanced Tasks: {spec_path}/tasks.md\n")
+            sys.stdout.write(f"Sub-specs: {spec_path}/sub-specs/\n")
         
-        print("")
-        print("Next steps:")
-        print("1. Review and customize the generated specification")
-        print("2. Add specific details for your use case")
-        print("3. Run: python execute-tasks.py @" + str(spec_path / "tasks.md"))
+        sys.stdout.write("\n")
+        sys.stdout.write("Next steps:\n")
+        sys.stdout.write("1. Review and customize the generated specification\n")
+        sys.stdout.write("2. Add specific details for your use case\n")
+        sys.stdout.write(f"3. Run: python execute-tasks.py @{spec_path}/tasks.md\n")
         
         return 0
         
     except Exception as e:
-        print(f"❌ Error creating specification: {e}")
+        sys.stderr.write(f"Error creating specification: {e}\n")
         return 1
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())
