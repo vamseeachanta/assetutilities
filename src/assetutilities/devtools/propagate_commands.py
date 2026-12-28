@@ -4,7 +4,9 @@ Propagate Commands Module - Distribute slash commands across repositories
 
 import json
 import shutil
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import List, Dict, Optional
 import logging
 from datetime import datetime
@@ -228,32 +230,57 @@ if __name__ == "__main__":
     main()
 '''
     
-    def copy_command_files(self, repo_path: Path) -> List[str]:
-        """Copy command files to the target repository."""
+    def copy_command_files(
+        self, repo_path: Path, *, rollback: Optional[ExitStack] = None
+    ) -> List[str]:
+        """Copy discovered commands into a prepared repository directory.
+
+        An optional per-repository ExitStack can undo new files if a later
+        step fails. Existing files replaced under --force are never removed.
+        """
         copied_files = []
         
         commands_dir = repo_path / ".agent-os" / "commands"
         
+        # Check every destination before copying any file, so a refused
+        # command cannot leave the others installed but unregistered.
+        targets = {}
         for cmd_name, cmd_info in self.commands_found.items():
-            source_file = cmd_info["file"]
-            
-            # Generate target filename
             target_name = cmd_name.lstrip('/').replace('-', '_') + ".py"
             target_file = commands_dir / target_name
-            
-            try:
-                # Copy the file
-                shutil.copy2(source_file, target_file)
+            if target_file.is_dir():
+                logger.error("    Command path is a directory: %s", target_file)
+                return []
+            if not self.force and (target_file.exists() or target_file.is_symlink()):
+                logger.error("    Refusing to overwrite %s without --force", target_file)
+                return []
+            targets[cmd_name] = (cmd_info["file"], target_file)
+
+        with ExitStack() as cleanup:
+            for cmd_name, (source_file, target_file) in targets.items():
+                try:
+                    if not self.force or not (target_file.exists() or target_file.is_symlink()):
+                        # Claim the path before copy2 can leave a partial file.
+                        target_file.touch(exist_ok=False)
+                        cleanup.callback(target_file.unlink, missing_ok=True)
+                    shutil.copy2(source_file, target_file)
+                except Exception as e:
+                    logger.error(f"    Failed to copy {cmd_name}: {e}")
+                    return []
                 copied_files.append(cmd_name)
                 logger.debug(f"    Copied {cmd_name}")
-                
-            except Exception as e:
-                logger.error(f"    Failed to copy {cmd_name}: {e}")
-        
+
+            undo = cleanup.pop_all()
+            if rollback is not None:
+                rollback.callback(undo.close)
+
         return copied_files
     
     def create_command_registry(self, repo_path: Path, commands: List[str]):
-        """Create or update the command registry file."""
+        """Register discovered command names in a directory's JSON registry.
+
+        An existing registry must be an object with an optional commands object.
+        """
         registry_file = repo_path / ".command-registry.json"
         
         # Load existing registry if exists
@@ -261,6 +288,10 @@ if __name__ == "__main__":
         if registry_file.exists():
             with open(registry_file, 'r') as f:
                 existing_registry = json.load(f)
+            if not isinstance(existing_registry, dict) or not isinstance(
+                existing_registry.get("commands", {}), dict
+            ):
+                raise ValueError("Expected a JSON object with a commands mapping")
         
         # Build new registry
         registry = {
@@ -292,6 +323,8 @@ if __name__ == "__main__":
     def create_commands_documentation(self, repo_path: Path, commands: List[str]):
         """Create COMMANDS.md documentation file."""
         doc_file = repo_path / "COMMANDS.md"
+        if not self.force and (doc_file.exists() or doc_file.is_symlink()):
+            return True
         
         content = [
             "# Custom Slash Commands",
@@ -327,7 +360,11 @@ if __name__ == "__main__":
         return True
     
     def propagate_to_repository(self, repo_path: Path) -> Dict:
-        """Propagate commands to a single repository."""
+        """Install discovered commands in one target repository directory.
+
+        Skip the source directory. A malformed registry or an incomplete
+        installation fails the target and leaves new commands uninstalled.
+        """
         result = {
             "repo": repo_path.name,
             "success": False,
@@ -347,16 +384,26 @@ if __name__ == "__main__":
                 result["errors"].append("Failed to create command structure")
                 return result
             
-            # Step 2: Copy command files
-            copied_commands = self.copy_command_files(repo_path)
-            result["commands_installed"] = copied_commands
-            
-            # Step 3: Create command registry
-            self.create_command_registry(repo_path, copied_commands)
-            
-            # Step 4: Create documentation
-            self.create_commands_documentation(repo_path, copied_commands)
-            
+            # Prepare the registry before copying, even with --force. Keep it
+            # on the same filesystem so publishing it is one atomic replace.
+            registry = repo_path / ".command-registry.json"
+            with TemporaryDirectory(dir=repo_path) as directory, ExitStack() as rollback:
+                staged = Path(directory) / registry.name
+                if registry.exists():
+                    shutil.copy(registry, staged)
+                self.create_command_registry(staged.parent, list(self.commands_found))
+
+                copied_commands = self.copy_command_files(repo_path, rollback=rollback)
+                missing = self.commands_found.keys() - set(copied_commands)
+                if missing:
+                    result["errors"].append("Not installed: " + ", ".join(sorted(missing)))
+                    return result
+
+                self.create_commands_documentation(repo_path, copied_commands)
+                staged.replace(registry)
+                rollback.pop_all()
+                result["commands_installed"] = copied_commands
+
             result["success"] = True
             
         except Exception as e:
