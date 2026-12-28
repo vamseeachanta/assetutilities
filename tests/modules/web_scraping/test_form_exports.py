@@ -313,3 +313,57 @@ def test_value_only_well_preserves_leading_zeroes_and_accepts_numpy_integers():
 def test_invalid_response_is_refused_without_creating_a_file(body, tmp_path):
     assert parse_export(body, {"label": "101", "output_dir": tmp_path}) is None
     assert not (tmp_path / "101.csv").exists()
+
+
+@pytest.mark.parametrize("client", ["bs4", "scrapy"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"API Well Number,Well Name,Water Depth (feet)\n608164024500,A007,\n",
+        b"API Well Number,Well Name Suffix,depth\n608164024500,01,\n",
+        b"API Well Number;Water Depth (feet)\n608164025800;42\n",
+        b"well\tdepth\n608164025800\t42\n",
+        b"well|depth\n608164025800|42\n",
+    ],
+)
+def test_incomplete_or_misdelimited_export_preserves_depth(
+    config, tmp_path, monkeypatch, client, body
+):
+    item = {
+        **config["input_settings"],
+        "label": "sample",
+        "input_box": {"label": "well", "value": "608164024500"},
+    }
+    path = tmp_path / "sample.csv"
+    original = b"API Well Number,Well Name,Water Depth (feet)\n608164024500,A007,3214\n"
+    path.write_bytes(original)
+    if client == "bs4":
+        fake_session(monkeypatch, body)
+        scrapper_bs4.BS4Scraper().get_data(config, item)
+    else:
+        spider = SpiderScrapy(input_item=item)
+        spider.parse_csv_data(SimpleNamespace(status=200, body=body))
+        assert spider.scraped_data is None
+    assert path.read_bytes() == original
+
+
+def test_scraped_decimals_match_their_scientific_notation():
+    body = b"well,k_m2\n101,0.00000000000000125\n101,0.00000000000000012\n"
+    item = {"label": "101", "save_csv": False}
+    spider = SpiderScrapy(input_item=item)
+    spider.parse_csv_data(SimpleNamespace(status=200, body=body))
+    assert spider.scraped_data["k_m2"].tolist() == [1.25e-15, 1.2e-16]
+
+
+@pytest.mark.parametrize("well", ["00101", np.int32(101)])
+def test_scraped_identifiers_stay_text_with_measurements(well):
+    body = (
+        "well,API Well Number,Well Name,Well Name Suffix,depth,optional\n"
+        f"{well},{well},A007,01,42,\n"
+    ).encode()
+    item = {"label": "sample", "save_csv": False, "input_box": {"value": well}}
+    spider = SpiderScrapy(input_item=item)
+    spider.parse_csv_data(SimpleNamespace(status=200, body=body))
+    frame = spider.scraped_data
+    assert frame.iloc[0, :5].tolist() == [str(well), str(well), "A007", "01", 42]
+    assert frame["optional"].isna().all()

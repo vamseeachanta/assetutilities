@@ -20,6 +20,7 @@ _EXPORT_EVENT = {
 }
 _WELL_NUMBER = re.compile(r"0*[1-9][0-9]*")
 _IDENTIFIER = re.compile(r"(?:api|well|apiwell)(?:id|number|no)?")
+_WELL_NAME = {"wellname", "wellnamesuffix", "wellsuffix"}
 _MISSING = {
     "",
     "nan",
@@ -78,9 +79,11 @@ def request_data(cfg, item, step):
 
 
 def parse_export(body, item):
-    """Accept rectangular UTF-8 CSV bytes with named columns and data.
+    """Accept rectangular UTF-8, comma-separated bytes with named columns.
 
-    Require an observation outside the well/API identifier columns. If an
+    Require data outside well/API numbers, well names and suffixes. Return
+    these identifiers as text and parse decimals with round-trip precision.
+    Headers containing semicolons, tabs or pipes are ambiguous. If an
     input_box is supplied, each returned ID must match its positive integer
     or ASCII digit string exactly, including leading zeroes. The item names
     a file label, a boolean save_csv flag (default True) and, when saving,
@@ -132,14 +135,21 @@ def parse_export(body, item):
             not name.strip() or name.startswith("Unnamed:") for name in header
         ):
             raise ValueError("expected named columns")
-        # Check raw fields before pandas converts digit strings to integers
-        # or renames a second identifier column with the same header.
-        identifiers = {
-            i
-            for i, name in enumerate(header)
-            if name.strip().casefold() == field.strip().casefold()
-            or _IDENTIFIER.fullmatch(re.sub(r"[\s_.#-]", "", name.casefold()))
-        }
+        # A different separator can hide an ID in what looks like one field.
+        if any(re.search(r"[;|\t]", name) for name in header):
+            raise ValueError("expected comma-separated headers")
+        # Use positions so duplicate headers cannot hide an identifier.
+        identifiers = set()
+        text_columns = {}
+        for i, name in enumerate(header):
+            key = re.sub(r"[\s_.#-]", "", name.casefold())
+            if (
+                name.strip().casefold() == field.strip().casefold()
+                or _IDENTIFIER.fullmatch(key)
+            ):
+                identifiers.add(i)
+            if i in identifiers or key in _WELL_NAME:
+                text_columns[i] = str
         observed = False
         for row in rows:
             if len(row) != len(header):
@@ -151,12 +161,14 @@ def parse_export(body, item):
                         raise ValueError(
                             "returned well differs from the requested well"
                         )
-                elif value.casefold().lstrip("+-") not in _MISSING:
+                elif i not in text_columns and (
+                    value.casefold().lstrip("+-") not in _MISSING
+                ):
                     observed = True
         if not observed:
             raise ValueError("expected at least one observation")
         source.seek(0)
-        frame = pd.read_csv(source)
+        frame = pd.read_csv(source, dtype=text_columns, float_precision="round_trip")
     except (ValueError, csv.Error) as exc:
         logger.error("Invalid CSV export for {}: {}", label, exc)
         return None

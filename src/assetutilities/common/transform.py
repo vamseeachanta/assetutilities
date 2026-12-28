@@ -72,12 +72,19 @@ class Transform:
 
     def dataframe_to_dict(
         self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
-    ) -> dict[str, Any]:
+    ) -> Union[dict[str, Any], list[Any]]:
+        """Decode the same DataFrame and options as dataframe_to_json.
+
+        Omit the extra index column. A missing frame returns an empty dict.
+        """
         if cfg is None:
             cfg = {}
-        if df is None:
-            return {}
-        return json.loads(self.dataframe_to_json(df, {**cfg, "index": False}))
+        if not isinstance(cfg, Mapping):
+            raise ValueError("cfg must be a mapping")
+        if not isinstance(cfg.get("index", False), bool):
+            raise ValueError("index must be a boolean")
+        text = self.dataframe_to_json(df, {**cfg, "index": False})
+        return json.loads(text) if text else {}
 
     def df_JSON_strings_values_to_dict(
         self, df: Optional[pd.DataFrame], cfg_settings: dict[str, Any]
@@ -94,11 +101,12 @@ class Transform:
 
     def dataframe_to_json(
         self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
-    ) -> Union[str, dict[str, Any]]:
-        """Serialize a DataFrame with a pandas orient and boolean index flag.
+    ) -> str:
+        """Export a DataFrame or return an empty string for None.
 
-        None returns "". Missing cells remain JSON null. When serialized
-        keys collide, use distinct string labels on a copy of the frame.
+        The optional mapping selects a pandas JSON orientation and a boolean
+        index flag for the extra index column. Missing cells become null.
+        Preserve finite floats and disambiguate colliding object keys on a copy.
         """
         if cfg is None:
             cfg = {}
@@ -117,31 +125,67 @@ class Transform:
         index = cfg.get("index", True)
         if not isinstance(index, bool):
             raise ValueError("index must be a boolean")
-        json_string = ""
-        if df is not None:
-            if not isinstance(df, pd.DataFrame):
-                raise ValueError("df must be a DataFrame or None")
-            if index:
-                # On a copy: the caller's frame must not gain an index column
-                # (and a second call must not fail because it already has one).
-                df = df.copy()
-                df.insert(
-                    0,
-                    column="   ",
-                    value=list(df.index),
-                    allow_duplicates="   " in df.columns,
-                )
+        if df is None:
+            return ""
+        if not isinstance(df, pd.DataFrame):
+            raise ValueError("df must be a DataFrame or None")
+        df = df.copy(deep=False)
+        if index:
+            df.insert(0, "   ", df.index, allow_duplicates=True)
 
-            unique = df.columns.is_unique
-            if unique and df.columns.inferred_type != "string":
-                # Pandas writes timestamps as epoch milliseconds. Serialize
-                # only the headers to catch collisions after that conversion.
-                keys = df.iloc[:0].to_json(orient="columns", double_precision=15)
-                unique = len(json.loads(keys)) == len(df.columns)
-            if not unique:
-                df = self.df_transform_repeat_columns_to_unique_columns(df)
-            json_string = df.to_json(orient=orient, double_precision=15)
-        return json_string
+        date_format = "iso" if orient == "table" else "epoch"
+        if orient == "table":
+            schema = pd.io.json.build_table_schema(df)
+            names = [field["name"] for field in schema["fields"][: df.index.nlevels]]
+            df = df.reset_index(names=names, allow_duplicates=True)
+
+        # Probe the keys with pandas' date format, without sending any
+        # measurements through its fixed decimal precision writer.
+        axes = (1, 0) if orient in ("index", "columns") else (1,)
+        for axis in axes:
+            labels = df.axes[axis]
+            if labels.is_unique and labels.inferred_type == "string":
+                continue
+            keys = []
+            if labels.is_unique:
+                encoded = pd.Series(index=labels, dtype=object).to_json(
+                    orient="index", date_format=date_format, double_precision=15
+                )
+                keys = list(json.loads(encoded))
+            if len(keys) != len(labels):
+                keys = list(map(str, labels))
+                if len(set(keys)) != len(keys):
+                    keys = self.transform_list_to_unique_list(
+                        {"list": keys, "transform_character": "trailing_alphabet"}
+                    )
+            elif orient in ("split", "values"):
+                continue
+            df = df.set_axis(keys, axis=axis, copy=False)
+
+        # Python's JSON encoder round-trips floats even when significant
+        # digits lie beyond pandas' limit of 15 decimal places.
+        data = df.astype(object).where(df.notna() & ~df.isin([np.inf, -np.inf]), None)
+        if orient == "table":
+            for field, key in zip(schema["fields"], data.columns):
+                field["name"] = key
+            if "primaryKey" in schema:
+                schema["primaryKey"] = list(data.columns[: len(names)])
+            payload = {"schema": schema, "data": data.to_dict("records")}
+        elif orient == "values":
+            payload = data.to_dict("split")["data"]
+        else:
+            payload = data.to_dict("dict" if orient == "columns" else orient)
+        return json.dumps(
+            payload,
+            separators=(",", ":"),
+            allow_nan=False,
+            # Keep pandas' representation for dates and other non-JSON scalars.
+            default=lambda value: json.loads(
+                pd.Series([value], dtype=object).to_json(
+                    orient="values", date_format=date_format
+                )
+            )[0],
+        )
 
     def df_transform_repeat_columns_to_unique_columns(
         self, df: pd.DataFrame, transform_character: str = "trailing_alphabet"

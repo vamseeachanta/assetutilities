@@ -250,3 +250,74 @@ def test_existing_index_label_survives_default_json_export():
         {"   ": 0, "   aa": 10, "   a": 90}
     ]
     assert df.columns.tolist() == ["   ", "   a"]
+
+
+@pytest.mark.parametrize("orient", ["index", "columns"])
+def test_submillisecond_keys_on_both_axes_retain_all_measurements(orient):
+    stamps = pd.date_range("2026-01-01", periods=3, freq="100us")
+    frame = pd.DataFrame({"v": [10, 90, 22]}, index=stamps)
+    cfg = {"orient": orient, "index": False}
+    expected = {str(t): v for t, v in zip(stamps, [10, 90, 22])}
+    if orient == "index":
+        expected = {key: {"v": value} for key, value in expected.items()}
+    else:
+        expected = {"v": expected}
+    transform = Transform()
+    assert transform.dataframe_to_dict(frame, cfg) == expected
+    assert json.loads(transform.dataframe_to_json(frame, cfg)) == expected
+    assert frame.index.equals(stamps)
+
+
+def test_table_keys_use_iso_dates_for_collision_detection():
+    stamp = pd.Timestamp("2026-01-01")
+    iso = "2026-01-01T00:00:00.000"
+    frame = pd.DataFrame([[10, 90]], columns=[stamp, iso])
+    result = Transform().dataframe_to_dict(frame, {"orient": "table"})
+    assert result["data"] == [{"index": 0, str(stamp): 10, iso: 90}]
+    assert [field["name"] for field in result["schema"]["fields"]] == [
+        "index",
+        str(stamp),
+        iso,
+    ]
+    assert frame.columns.tolist() == [stamp, iso]
+
+
+@pytest.mark.parametrize(
+    "orient", ["records", "index", "columns", "split", "values", "table"]
+)
+def test_small_measurements_round_trip_in_each_orientation(orient):
+    values = [1.25e-15, 2.3e-15, -1.2e-16, 1.2345678901234567]
+    frame = pd.DataFrame({"k_m2": values, "blank": np.nan})
+    cfg = {"orient": orient, "index": False}
+    transform = Transform()
+    result = transform.dataframe_to_dict(frame, cfg)
+    assert json.loads(transform.dataframe_to_json(frame, cfg)) == result
+    if orient in ("split", "table"):
+        result = result["data"]
+    if orient == "columns":
+        actual = list(result["k_m2"].values())
+    elif orient in ("values", "split"):
+        actual = [row[0] for row in result]
+    else:
+        rows = result.values() if orient == "index" else result
+        actual = [row["k_m2"] for row in rows]
+    assert actual == values
+
+
+@pytest.mark.parametrize("setting", ["orient", "index"])
+def test_dict_validates_options_before_omitting_the_index_column(setting):
+    frame = pd.DataFrame({"v": [np.int32(42)]})
+    for bad in (
+        None,
+        np.bool_(True),
+        np.nan,
+        np.ma.masked,
+        np.timedelta64(1, "ns"),
+        np.datetime64("2026-01-01"),
+        1j,
+        "invalid",
+    ):
+        with pytest.raises(ValueError, match=setting):
+            Transform().dataframe_to_dict(frame, {setting: bad})
+    with pytest.raises(ValueError, match="cfg"):
+        Transform().dataframe_to_dict(frame, np.ma.masked)
