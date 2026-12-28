@@ -7,6 +7,7 @@ These tests pin the options the helpers intend to apply.
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 from deepdiff import DeepDiff
@@ -88,3 +89,50 @@ def test_approx_needs_only_public_pytest_api(monkeypatch):
     monkeypatch.setitem(sys.modules, "_pytest.python_api", None)
     importlib.reload(pytest_utilities)
     assert {"LC": 1.0} == pytest_utilities.pytest_approx_float_dict({"LC": 1.0})
+
+
+def test_approx_refuses_mapping_in_place_of_sequence():
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    expected = {"loads": [1.0, 2.0]}
+    assert {"loads": {1: 999.0, 2: -50.0}} != pytest_approx_float_dict(expected)
+    assert {"loads": {1: None, 2: None}} != pytest_approx_float_dict(expected)
+    assert {"loads": "ab"} != pytest_approx_float_dict(expected)
+    assert {"loads": 75.0} != pytest_approx_float_dict({"loads": np.array([])})
+    assert {"loads": [1.0]} != pytest_approx_float_dict({"loads": 1.0})
+    assert {"loads": True} != pytest_approx_float_dict({"loads": 1.0})
+
+
+def test_approx_compares_nested_tables():
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    result = {"table": [[1.0, 2.0], [3.0, 4.0]]}
+    assert result == pytest_approx_float_dict(result)
+    assert {"table": [[1.0, 2.0], [3.0, 4.5]]} != pytest_approx_float_dict(result)
+    assert {"table": [[1.0, 2.0], [3.0]]} != pytest_approx_float_dict(result)
+    assert {"table": np.array([[1.0, 2.0], [3.0, 4.0]])} == pytest_approx_float_dict(result)
+    assert {"table": [[np.int32(1), 2], [3, 4]]} == pytest_approx_float_dict(result)
+    assert {"table": [[float("nan")]]} != pytest_approx_float_dict({"table": [[float("nan")]]})
+    assert {"table": [[float("nan")]]} == pytest_approx_float_dict(
+        {"table": [[float("nan")]]}, nan_ok=True
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"rel": True},
+        {"rel": -1.0},
+        {"rel": "0.1"},
+        {"abs": float("nan")},
+        {"abs": np.timedelta64(1, "s")},
+        {"abs": 1j},
+        {"nan_ok": None},
+        {"nan_ok": 1},
+    ],
+)
+def test_approx_refuses_bad_tolerances(options):
+    from assetutilities.common.pytest_utilities import pytest_approx_float_dict
+
+    with pytest.raises(ValueError):
+        pytest_approx_float_dict({"LC": 1.0}, **options)
