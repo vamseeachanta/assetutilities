@@ -101,6 +101,36 @@ def test_transposed_years_get_unique_json_keys(years, expected):
     assert transposed.columns.tolist() == years
 
 
+def test_submillisecond_headers_preserve_each_transposed_measurement():
+    transform = Transform()
+    timestamps = pd.date_range("2026-01-01", periods=3, freq="100us")
+    frame = pd.DataFrame({"timestamp": timestamps, "v": [10, 90, 22]})
+    cfg = {"transposed_df_column_name": {"column": "timestamp", "drop": True}}
+    transposed = transform.transpose_df(frame, cfg)
+    expected = [{str(stamp): value for stamp, value in zip(timestamps, frame["v"])}]
+    text = transform.dataframe_to_json(transposed, {"index": False})
+    assert json.loads(text) == expected
+    assert transform.dataframe_to_dict(transposed) == expected
+    assert transposed.columns.equals(timestamps)
+
+
+def test_timestamp_and_its_epoch_text_cannot_share_a_json_key():
+    stamp = pd.Timestamp("2026-01-01")
+    milliseconds = str(stamp.value // 1_000_000)
+    frame = pd.DataFrame([[10, 90]], columns=[stamp, milliseconds])
+    assert Transform().dataframe_to_dict(frame) == [{str(stamp): 10, milliseconds: 90}]
+    # Keep the pandas timestamp format when it is already unambiguous.
+    assert Transform().dataframe_to_dict(frame.iloc[:, :1]) == [{milliseconds: 10}]
+
+
+@pytest.mark.parametrize("setting", ["index", "orient"])
+def test_json_export_rejects_invalid_options(setting):
+    frame = pd.DataFrame({"depth": [42]})
+    for bad in (None, np.nan, np.ma.masked, "invalid", np.timedelta64(1, "ns")):
+        with pytest.raises(ValueError, match=setting):
+            Transform().dataframe_to_json(frame, {setting: bad})
+
+
 @pytest.mark.parametrize("field", ["scale", "shift"])
 @pytest.mark.parametrize("coefficient", [[True, False], np.array([2, 3]), [1, True]])
 def test_linear_rejects_broadcast_coefficients(field, coefficient):
@@ -185,6 +215,33 @@ def test_selected_measurement_must_be_finite_numeric_text(text):
     cfg = {"text": text, "delimiter": ",", "column": np.int32(1), "data_type": "float"}
     with pytest.raises(ValueError, match="field"):
         FromString().get_value_by_delimiter(cfg)
+
+
+@pytest.mark.parametrize(
+    "decimal,expected",
+    [("0.00000000000000125", 1.25e-15), ("0.00000000000000012", 1.2e-16)],
+)
+def test_delimited_decimals_keep_the_precision_of_scientific_notation(
+    decimal, expected
+):
+    cfg = {"delimiter": ",", "column": np.int32(2), "data_type": "float"}
+    for token in (decimal, str(expected)):
+        cfg["text"] = f"value,{token}"
+        assert FromString().get_value_by_delimiter(cfg) == expected
+
+
+@pytest.mark.parametrize("field", ["text", "delimiter", "data_type"])
+def test_delimited_input_requires_text_settings(field):
+    cfg = {"text": "42", "delimiter": ",", "column": 1, "data_type": "float"}
+    for invalid in (
+        None,
+        np.bool_(False),
+        np.ma.masked,
+        np.nan,
+        np.timedelta64(1, "ns"),
+    ):
+        with pytest.raises(ValueError, match=field):
+            FromString().get_value_by_delimiter({**cfg, field: invalid})
 
 
 def test_existing_index_label_survives_default_json_export():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any, Optional, Union
 
 import numpy as np
@@ -94,17 +95,32 @@ class Transform:
     def dataframe_to_json(
         self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
     ) -> Union[str, dict[str, Any]]:
-        """Serialize a frame with pandas JSON options, or return "" for None.
+        """Serialize a DataFrame with a pandas orient and boolean index flag.
 
-        JSON object keys are strings, so numeric and text labels can collide.
-        Disambiguate those labels on a copy, leaving cell values untouched.
+        None returns "". Missing cells remain JSON null. When serialized
+        keys collide, use distinct string labels on a copy of the frame.
         """
         if cfg is None:
             cfg = {}
+        if not isinstance(cfg, Mapping):
+            raise ValueError("cfg must be a mapping")
+        orient = cfg.get("orient", "records")
+        if not isinstance(orient, str) or orient not in (
+            "records",
+            "columns",
+            "index",
+            "split",
+            "values",
+            "table",
+        ):
+            raise ValueError("orient must be a pandas JSON orientation")
+        index = cfg.get("index", True)
+        if not isinstance(index, bool):
+            raise ValueError("index must be a boolean")
         json_string = ""
         if df is not None:
-            orient = cfg.get("orient", "records")
-            index = cfg.get("index", True)
+            if not isinstance(df, pd.DataFrame):
+                raise ValueError("df must be a DataFrame or None")
             if index:
                 # On a copy: the caller's frame must not gain an index column
                 # (and a second call must not fail because it already has one).
@@ -116,7 +132,13 @@ class Transform:
                     allow_duplicates="   " in df.columns,
                 )
 
-            if not df.columns.is_unique or not df.columns.map(str).is_unique:
+            unique = df.columns.is_unique
+            if unique and df.columns.inferred_type != "string":
+                # Pandas writes timestamps as epoch milliseconds. Serialize
+                # only the headers to catch collisions after that conversion.
+                keys = df.iloc[:0].to_json(orient="columns", double_precision=15)
+                unique = len(json.loads(keys)) == len(df.columns)
+            if not unique:
                 df = self.df_transform_repeat_columns_to_unique_columns(df)
             json_string = df.to_json(orient=orient, double_precision=15)
         return json_string

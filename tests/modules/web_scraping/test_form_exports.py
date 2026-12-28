@@ -1,11 +1,13 @@
 """Offline form submissions and CSV replacement for both scraping clients."""
 
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
 import numpy as np
 import pytest
+import yaml
 from scrapy.http import HtmlResponse
 
 from assetutilities.common.webscraping import scrapper_bs4
@@ -42,11 +44,35 @@ def fake_session(monkeypatch, body):
 
         def post(self, url, data, timeout):
             submissions.append(data.copy())
-            content = body if "export" in data else FORM
+            exporting = "export" in data or data.get("__EVENTARGUMENT") == "Click"
+            content = body if exporting else FORM
             return SimpleNamespace(content=content, status_code=200)
 
     monkeypatch.setattr(scrapper_bs4.requests, "Session", Session)
     return submissions
+
+
+def test_supplied_bs4_form_exports_the_selected_well(monkeypatch, tmp_path):
+    source = Path(__file__).with_name("web_scraping_bs4.yml")
+    cfg = yaml.safe_load(source.read_text(encoding="utf-8"))
+    cfg["input_settings"]["output_dir"] = tmp_path
+    original = deepcopy(cfg["form_data"])
+    body = b"depth\n42\n"
+    posts = fake_session(monkeypatch, body)
+    scrapper_bs4.BS4Scraper().input_data(cfg)
+
+    query, export = posts
+    field = "ASPxFormLayout1$ASPxTextBoxAPI"
+    assert query[field] == str(cfg["input"][0]["input_box"]["value"])
+    assert field not in export
+    assert export["__EVENTTARGET"] == "ASPxFormLayout2$btnCsvExport"
+    assert export["__EVENTARGUMENT"] == "Click"
+    assert (tmp_path / "well_data_1.csv").read_bytes() == body
+    assert cfg["form_data"] == original
+
+    for box in ({}, {"value": np.timedelta64(1, "ns")}, {"label": "typo", "value": 1}):
+        with pytest.raises(ValueError, match="input_box"):
+            request_data(cfg, {"input_box": box}, "second_request")
 
 
 @pytest.mark.parametrize("client", ["bs4", "scrapy"])
@@ -131,6 +157,104 @@ def test_quoted_records_and_an_empty_column_survive_export(tmp_path):
     assert frame["depth"].tolist() == [42]
     assert frame["optional"].isna().all()
     assert (tmp_path / "101.csv").read_bytes() == body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"API,depth\n101,\n",
+        b"well_id,depth\n101,\n",
+        b"API Well Number,depth\n101,\n",
+        b" Well ID ,api_number,depth\n101,101,\n",
+        b"well,depth\n101, N/A \n",
+        b"well,depth\n101, #n/a \n101, <NA> \n",
+    ],
+)
+def test_only_identifiers_or_missing_tokens_preserve_file(tmp_path, body):
+    path = tmp_path / "101.csv"
+    original = b"well,depth\n101,45\n"
+    path.write_bytes(original)
+    assert parse_export(body, {"label": "101", "output_dir": tmp_path}) is None
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"well,depth\n102,42\n",
+        b"API,depth\n101,42\n102,43\n",
+        b"well,API Well Number,depth\n101,102,42\n",
+        b"well_id,depth\n,42\n",
+        b"well,depth\n00101,42\n",
+        b"well,well,depth\n101,102,42\n",
+    ],
+)
+def test_every_returned_identifier_must_match_the_request(tmp_path, body):
+    item = {
+        "label": "101",
+        "output_dir": tmp_path,
+        "input_box": {"label": "well", "value": np.int32(101)},
+    }
+    path = tmp_path / "101.csv"
+    original = b"well,depth\n101,45\n"
+    path.write_bytes(original)
+    assert parse_export(body, item) is None
+    assert path.read_bytes() == original
+
+
+def test_configured_identifier_is_compared_as_text_before_csv_inference(tmp_path):
+    item = {
+        "label": "sample",
+        "output_dir": tmp_path,
+        "input_box": {"label": "permit", "value": "00101"},
+    }
+    original = b"Permit,depth,optional\n00101,42,\n"
+    frame = parse_export(original, item)
+    assert frame["depth"].tolist() == [42]
+    assert frame["optional"].isna().all()
+    assert parse_export(b"Permit,depth\n101,45\n", item) is None
+    assert parse_export(b"Permit,depth\n00101,\n", item) is None
+    assert (tmp_path / "sample.csv").read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        True,
+        np.bool_(False),
+        np.ma.masked,
+        np.nan,
+        None,
+        np.timedelta64(1, "ns"),
+        np.datetime64("2026-01-01"),
+        1 + 2j,
+        "1_01",
+        0,
+        "000",
+        101.0,
+    ],
+)
+def test_invalid_request_cannot_authorize_an_export(tmp_path, bad):
+    item = {"label": "101", "output_dir": tmp_path, "input_box": {"value": bad}}
+    assert parse_export(b"depth\n42\n", item) is None
+    assert not (tmp_path / "101.csv").exists()
+
+
+@pytest.mark.parametrize("field", ["label", "save_csv", "output_dir"])
+def test_invalid_export_settings_do_not_write(tmp_path, field):
+    item = {"label": "101", "output_dir": tmp_path}
+    for bad in (None, True if field != "save_csv" else "false", np.nan, np.ma.masked):
+        assert parse_export(b"depth\n42\n", {**item, field: bad}) is None
+    assert not list(tmp_path.iterdir())
+
+
+def test_request_needs_a_named_form_step(config):
+    item = config["input"][0]
+    for step in (None, "next", np.timedelta64(1, "ns"), np.ma.masked):
+        with pytest.raises(ValueError, match="step"):
+            request_data(config, item, step)
+    with pytest.raises(ValueError, match="form_data"):
+        request_data({"form_data": None}, item, "first_request")
 
 
 @pytest.mark.parametrize(

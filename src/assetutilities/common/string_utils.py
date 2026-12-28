@@ -2,10 +2,9 @@
 # ABOUTME: Extracted from common/data.py FromString class.
 from __future__ import annotations
 
+from collections.abc import Mapping
 from numbers import Integral
 from typing import Any, Optional
-
-import pandas as pd
 
 from assetutilities.calculations._checks import require_finite, require_in_range
 
@@ -45,18 +44,39 @@ class FromString:
     def get_value_by_delimiter(self, cfg: dict[str, Any]) -> Any:
         """Select a one-based integer field in delimited text.
 
-        A space splits on whitespace. Float fields must contain finite
-        numeric text. Other fields are returned as text.
+        Supply text, a nonempty delimiter (space splits on whitespace),
+        an integer column from 1 through the field count and a data type.
+        Use float for finite ASCII decimal or scientific notation and
+        str or string for unconverted text.
         """
-        delimiter = cfg["delimiter"]
+        if not isinstance(cfg, Mapping) or not isinstance(cfg.get("text"), str):
+            raise ValueError("text must be a string")
+        delimiter = cfg.get("delimiter")
+        if not isinstance(delimiter, str) or not delimiter:
+            raise ValueError("delimiter must be a nonempty string")
+        data_type = cfg.get("data_type")
+        if not isinstance(data_type, str) or data_type not in (
+            "float",
+            "str",
+            "string",
+        ):
+            raise ValueError("data_type must be float, str or string")
         fields = cfg["text"].split(None if delimiter == " " else delimiter)
-        column = cfg["column"]
+        column = cfg.get("column")
         require_in_range("column", column, 1, len(fields))
         if not isinstance(column, Integral):
             raise ValueError(f"column must be an integer from 1 to {len(fields)}")
         result = fields[int(column) - 1]
-        if cfg["data_type"] == "float":
-            return require_finite("field", pd.to_numeric(result, errors="coerce"))
+        if data_type == "float":
+            # float preserves small decimals but also accepts Python digit
+            # separators and Unicode digits that are outside the file syntax.
+            if not result.isascii() or "_" in result:
+                raise ValueError("field must contain an ASCII decimal number")
+            try:
+                value = float(result)
+            except ValueError as exc:
+                raise ValueError("field must contain a number") from exc
+            return require_finite("field", value)
         return result
 
     def remove_next_line_values(self, text: str) -> str:
