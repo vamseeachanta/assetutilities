@@ -12,9 +12,11 @@ import copy
 import hashlib
 import tempfile
 import types
+from datetime import date
 from pathlib import Path
 
 import pytest
+import yaml
 
 from assetutilities.workflow_api import (
     ResultEnvelope,
@@ -317,6 +319,15 @@ def test_tempdir_check_detects_own_leftover_root(tmp_path, monkeypatch):
 def test_reproducible_computed_true_on_double_run():
     env = run_workflow("data_exploration", verify_reproducible=True)
     assert env.status == "ok", env.warnings
+    assert env.determinism["reproducible"] is True
+
+
+def test_yaml_utilities_verifies_unquoted_date():
+    params = yaml.safe_load("placeholder_tests:\n  run_date: 2026-01-01\n")
+    env = run_workflow("yaml_utilities", params=params, verify_reproducible=True)
+    assert env.status == "ok", env.warnings
+    assert env.result["value"]["run_date"] == date(2026, 1, 1)
+    assert env.determinism["result_hash"]
     assert env.determinism["reproducible"] is True
 
 

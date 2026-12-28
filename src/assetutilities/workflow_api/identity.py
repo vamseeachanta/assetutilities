@@ -121,35 +121,29 @@ class OutputMismatchError(IdentityError):
 # canonical serialization (RFC 8785 / JCS, compact, stdlib-only)
 # ---------------------------------------------------------------------------
 
-# A bare "units-bearing numeric": a number immediately followed by a unit token
-# (letters / % / common symbols) with nothing else. Dates ("2026-07-11") and
-# plain identifiers do not match, so they are not falsely rejected.
-_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+# Consume the entire number first so the exponent in "1e-6" cannot be
+# reinterpreted as a unit with a signed power.
+_NUMBER_RE = re.compile(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_UNIT_SYMBOL = r"[A-Za-z%µμ°Ω]+"
 _SUPERSCRIPT_POWER = r"[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+"
-_UNIT_FACTOR = (
-    rf"[A-Za-z%µμ°Ω]+(?:(?:\^|\*\*)[+-]?\d+|{_SUPERSCRIPT_POWER}|[23])?"
-)
-_PRODUCT = r"\s*[/·⋅*]\s*"
-_UNITS_BEARING_RE = re.compile(
-    rf"^\s*(?!{_NUMBER}\s*$){_NUMBER}(?:\s+1\s*/\s*|\s*(?:/\s*)?)"
-    rf"{_UNIT_FACTOR}(?:{_PRODUCT}{_UNIT_FACTOR})*\s*$"
-)
-# NIST SP 330 section 5.2 permits spaces between factors, negative powers
-# and grouped denominators. The slash in "1 W/(m² K)" is unambiguous.
-# Without it, require a power for spaced products to preserve "3 days ago".
-_UNIT_EXPRESSION = rf"{_UNIT_FACTOR}(?:(?:{_PRODUCT}|\s+){_UNIT_FACTOR})*"
-_GROUPED_DENOMINATOR_RE = re.compile(
-    rf"^\s*{_NUMBER}(?:\s+1|\s*{_UNIT_EXPRESSION})?\s*/\s*\(\s*{_UNIT_EXPRESSION}\s*\)\s*$"
-)
-_SPACED_QUANTITY_RE = re.compile(rf"^\s*{_NUMBER}\s*{_UNIT_EXPRESSION}\s*$")
-_POWER_MARK_RE = re.compile(r"\^|\*\*|[⁰¹²³⁴⁵⁶⁷⁸⁹]")
+_UNIT_FACTOR = rf"{_UNIT_SYMBOL}(?:(?:\^|\*\*)?[+-]?\d+|{_SUPERSCRIPT_POWER})?"
+_SEPARATOR = r"(?:\s*[/·⋅*.]\s*|\s+)"
+# A group can occur on either side of a quotient, e.g. (W/m²)/K or W/(m² K).
+_GROUP = rf"\(\s*{_UNIT_FACTOR}(?:{_SEPARATOR}{_UNIT_FACTOR})*\s*\)"
+_TERM = rf"(?:{_UNIT_FACTOR}|{_GROUP})"
+_UNITS_RE = re.compile(rf"(?:1?\s*/\s*)?{_TERM}(?:{_SEPARATOR}{_TERM})*")
+_PLAIN_WORDS_RE = re.compile(rf"{_UNIT_SYMBOL}(?:\s+{_UNIT_SYMBOL})+")
 
 
 def _is_units_bearing(text: str) -> bool:
     """Recognize a bare quantity in a string supplied by the canonicalizer."""
-    if _UNITS_BEARING_RE.match(text) or _GROUPED_DENOMINATOR_RE.match(text):
-        return True
-    return bool(_SPACED_QUANTITY_RE.match(text) and _POWER_MARK_RE.search(text))
+    number = _NUMBER_RE.match(text)
+    if not number:
+        return False
+    units = text[number.end():].strip()
+    # Words separated only by spaces are ambiguous. Keep "3 days ago" and
+    # "1 N m" as text, but require an explicit pair for "7850 kg m-3".
+    return bool(_UNITS_RE.fullmatch(units) and not _PLAIN_WORDS_RE.fullmatch(units))
 
 
 def _reject_if_units_bearing(text: str) -> None:

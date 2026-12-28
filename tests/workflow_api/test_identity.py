@@ -458,6 +458,27 @@ def test_bare_compound_quantity_is_rejected(quantity):
 
 
 @pytest.mark.parametrize(
+    "value, unit",
+    [
+        (9.81, "m s-2"),
+        (7850, "kg m-3"),
+        (1, "W m-2"),
+        (50, "s-1"),
+        (0.05, "m4"),
+        (1, "m+10"),
+        (9.81, "m.s^-2"),
+        (1, "(W/m²)/K"),
+        (1, "(W)/(m2 K)"),
+    ],
+)
+def test_powered_or_grouped_units_require_a_pair(value, unit):
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": f"{value} {unit}"})
+    pair = {"value": value, "unit": unit}
+    assert _derive(execution_parameters={"limit": pair})["run_id"]
+
+
+@pytest.mark.parametrize(
     "unit", ["W/(m²·K)", "W/(m^2*K)", "W / ( m**2 K )", "W/(m²⋅K)", "1/(m²·K)", "W/(m K)"],
 )
 def test_grouped_denominator_requires_an_explicit_quantity(unit):

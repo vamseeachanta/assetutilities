@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from io import StringIO
 
 import numpy as np
@@ -115,6 +115,26 @@ def test_reproducibility_checks_entire_array():
 def test_result_hash_refuses_unsupported_objects():
     with pytest.raises(TypeError):
         result_hash({"kind": "in_memory", "value": object()})
+
+
+@pytest.mark.parametrize(
+    "value, changed, text",
+    [
+        (date(2026, 1, 1), date(2026, 1, 2), "2026-01-01"),
+        (datetime(2026, 1, 1), datetime(2026, 1, 1, microsecond=1), "2026-01-01T00:00:00"),
+        (time(12, 30), time(12, 31), "12:30:00"),
+        (b"\x00\xff", b"\x00\xfe", "00ff"),
+    ],
+)
+def test_result_hash_distinguishes_yaml_scalars_from_text(value, changed, text):
+    def digest(item):
+        return result_hash({"kind": "in_memory", "value": {"x": item}})
+
+    first = digest(value)
+    assert first == digest(value)
+    assert first != digest(changed)
+    assert first != digest(text)
+    assert first != digest(str(value))
 
 
 @pytest.mark.parametrize("missing", [None, "", "  ", False])

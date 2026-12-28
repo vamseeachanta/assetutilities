@@ -106,15 +106,18 @@ def input_hash(cfg: dict) -> str:
     return _sha256_hexdigest(canonical_input(cfg))
 
 
-def _array_result(value):
-    """Encode a complete NumPy array or scalar in logical order.
+def _encode_result(value: object) -> dict:
+    """Encode date, datetime, time, bytes or complete non-object NumPy data.
 
-    Accepted: any array or NumPy scalar whose dtype holds no Python objects.
-    Bytes, shape and dtype (with its unit, for datetime64 and timedelta64) are
-    all hashed, so nothing is lost. Refused: object arrays, any other
-    non-JSON type and masked entries in any field, including named columns.
-    Otherwise ``tobytes`` would make missing measurements hash like fill values.
+    Tag YAML scalars so that their text representations hash differently.
+    Keep NumPy shape, dtype and logical byte order. Refuse masked entries
+    before ``tobytes`` can substitute fill values, and reject unknown types.
     """
+    if type(value) in (datetime.date, datetime.datetime, datetime.time):
+        return {f"__{type(value).__name__}__": value.isoformat()}
+    if type(value) is bytes:
+        return {"__bytes__": value.hex()}
+
     # Use the array interface so plain JSON workflows need no NumPy import.
     dtype = getattr(value, "dtype", None)
     if hasattr(value, "__array_interface__") and dtype is not None and not dtype.hasobject:
@@ -154,7 +157,7 @@ def _file_entry(record) -> tuple[str, str]:
 
 
 def result_hash(payload: dict) -> str:
-    """Hash a result dict containing JSON values or supported NumPy data.
+    """Hash a result dict containing JSON values, YAML scalars or NumPy data.
 
     For ``kind == "files"`` the canonical form is
     ``sorted((relative_path, sha256))`` over the per-file content digests already
@@ -164,8 +167,8 @@ def result_hash(payload: dict) -> str:
     move or a changed output byte changes the hash. A file record whose path
     or ``sha256`` is missing, not text or blank raises ``ValueError``: missing
     content evidence must never hash to a value a rerun can match. For any
-    other ``kind`` the payload itself is hashed; see :func:`_array_result`
-    for the NumPy values accepted.
+    other ``kind`` the payload itself is hashed. See :func:`_encode_result`
+    for supported non-JSON values.
     """
     if not isinstance(payload, dict):
         raise ValueError("result payload must be a dict")
@@ -179,7 +182,7 @@ def result_hash(payload: dict) -> str:
         }
     else:
         canon = payload
-    return _sha256_hexdigest(json.dumps(canon, sort_keys=True, default=_array_result))
+    return _sha256_hexdigest(json.dumps(canon, sort_keys=True, default=_encode_result))
 
 
 def compute_reproducible(rerun_fn: Callable[[], str], first_hash: str, verify: bool) -> bool | None:
