@@ -1,11 +1,21 @@
 """File edits must preserve inputs and unrelated results."""
 
+from datetime import datetime, timedelta
+
+import numpy as np
 import pytest
 
 from assetutilities.common.data import AttributeDict
 from assetutilities.common.file_edit_concatenate import FileConcatenate
 from assetutilities.common.file_edit_split import FileSplit
 from assetutilities.common.file_management import FileManagement
+
+
+INVALID_SCALARS = [
+    False, np.bool_(True), np.ma.masked, np.nan, np.inf, None,
+    timedelta(days=1), np.timedelta64(1, "ns"),
+    datetime(2020, 1, 1), np.datetime64("2020-01-01"), 1 + 0j,
+]
 
 
 def test_concatenate_into_input(tmp_path):
@@ -48,6 +58,25 @@ def test_invalid_cases_write_nothing(tmp_path, labels):
     assert not list(tmp_path.glob("case*"))
 
 
+@pytest.mark.parametrize("label", [0, np.int32(0), *INVALID_SCALARS, " ", "x/y"])
+def test_invalid_label_preserves_unlabelled_case(tmp_path, label):
+    (tmp_path / "part.deck").write_text("LOAD=50\n")
+    destination = tmp_path / "case.dat"
+    destination.write_text("LOAD=300\n")
+    cfg = {
+        "Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"},
+        "input": [{
+            "output_basename": "case",
+            "input_files": [["part.deck", "part.deck"]],
+            "input_file_labels": [["first", label]],
+        }],
+    }
+    with pytest.raises(ValueError, match="input_file_labels"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert destination.read_text() == "LOAD=300\n"
+    assert not (tmp_path / "case_first.dat").exists()
+
+
 def split_config(root, extensions, start=1, end=1):
     return AttributeDict(
         Analysis={"analysis_root_folder": root, "file_management_output_directory": root},
@@ -75,6 +104,57 @@ def test_invalid_split_preserves_output(tmp_path, start, end):
     with pytest.raises(ValueError):
         FileSplit().router(split_config(tmp_path, ["dat"], start, end))
     assert dest.read_text() == "LOAD=300\n"
+
+
+@pytest.mark.parametrize("side,shift", [("start", -1), ("end", 1)])
+def test_integral_keyword_transform(tmp_path, side, shift):
+    (tmp_path / "unit.dat").write_text("A\nB\nC\n")
+    cfg = split_config(tmp_path, ["dat"], np.int32(1), np.int32(3))
+    cfg["split_settings"][0][side] = {
+        "line_number": None,
+        "key_words": ["B"],
+        "transform": {"scale": 1.0, "shift": shift},
+    }
+    FileSplit().router(cfg)
+    assert (tmp_path / "unit_part.deck").read_text().splitlines() == ["A", "B", "C"]
+
+
+def test_integral_transform_keeps_integer_precision(tmp_path):
+    path = tmp_path / "unit.dat"
+    path.write_text("A\nB\nC\n")
+    # Line 2 times (2**53 + 1), minus 2**54, lands exactly on line 2.
+    settings = {
+        "key_words": ["B"],
+        "transform": {"scale": np.int64(2**53 + 1), "shift": -(2**54)},
+    }
+    assert FileSplit().get_line_number_by_settings(settings, path) == 2
+
+
+@pytest.mark.parametrize("field", ["line_number", "scale", "shift"])
+@pytest.mark.parametrize("bad", [*INVALID_SCALARS, "bad"])
+def test_invalid_split_number_names_field(tmp_path, field, bad):
+    (tmp_path / "unit.dat").write_text("A\nB\nC\n")
+    cfg = split_config(tmp_path, ["dat"], bad, 3)
+    if field != "line_number":
+        cfg["split_settings"][0]["start"] = {
+            "key_words": ["B"],
+            "transform": {"scale": 1, "shift": 0, field: bad},
+        }
+    with pytest.raises(ValueError, match=field):
+        FileSplit().router(cfg)
+    assert not (tmp_path / "unit_part.deck").exists()
+
+
+def test_fractional_keyword_result_is_not_truncated(tmp_path):
+    (tmp_path / "unit.dat").write_text("A\nB\nC\n")
+    cfg = split_config(tmp_path, ["dat"], 1, 3)
+    cfg["split_settings"][0]["start"] = {
+        "key_words": ["B"],
+        "transform": {"scale": 0.75, "shift": 0},
+    }
+    with pytest.raises(ValueError, match="line_number"):
+        FileSplit().router(cfg)
+    assert not (tmp_path / "unit_part.deck").exists()
 
 
 def test_same_stem_rejected_before_split(tmp_path):

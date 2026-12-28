@@ -8,6 +8,8 @@ import traceback
 
 from loguru import logger
 
+from assetutilities.calculations._checks import require_finite, require_non_negative
+
 if TYPE_CHECKING:
     import pandas as pd
 
@@ -1094,8 +1096,19 @@ class Database:
     def perform_extreme_event_analysis(
         self, cfg_extreme_events: dict[str, Any]
     ) -> list[pd.DataFrame]:
+        """Rank up to number_of_events distinct intervals per primary quantity.
+
+        The count is a nonnegative whole number. Each interval needs both
+        timestamps. Missing measurements do not rank or supply related values.
+        Repeated observations agree or raise for the same primary interval
+        or for a related interval selected by the ranking.
+        """
         result_df_array = []
         for setting in cfg_extreme_events["sets"]:
+            count = setting.get("number_of_events")
+            require_non_negative("number_of_events", count)
+            if count != int(count):
+                raise ValueError("number_of_events must be a whole number")
             df = getattr(self, setting["df"])
             quantities = [setting, *setting["related_quantities"]]
             names = [q["column_name"] + "_" + q["statistic"] for q in quantities]
@@ -1108,20 +1121,20 @@ class Database:
                     qualified = f"{table}.{name}"
                     stats = stats.rename(columns={name: qualified})
                     name = qualified
+                # Appending the same run must not use up a second event slot.
+                stats = stats.dropna(subset=[name]).drop_duplicates().set_index(bounds)
+                if index:
+                    stats = stats[stats.index.isin(result_df.index)]
+                if stats.index.has_duplicates:
+                    raise ValueError(f"Conflicting values for {name} in the same interval")
                 if index == 0:
                     result_df = (
-                        stats.dropna(subset=[name])
-                        .sort_values(by=name, ascending=False)
-                        .head(setting["number_of_events"])
-                        .copy()
+                        stats.sort_values(by=name, ascending=False).head(int(count)).copy()
                     )
-                elif stats.empty or result_df.empty:
-                    result_df[name] = None
                 else:
-                    result_df = result_df.join(
-                        stats.set_index(bounds), on=bounds, validate="many_to_one"
-                    )
-            result_df_array.append(result_df)
+                    # Assignment aligns on both timestamps and leaves gaps missing.
+                    result_df[name] = stats[name]
+            result_df_array.append(result_df.reset_index())
 
         return result_df_array
 
@@ -1164,11 +1177,26 @@ class Database:
     def _statistic_series(
         rows: pd.DataFrame, column: str, statistic: str, bounds: list[str]
     ) -> pd.Series:
+        """Index one statistic by complete timestamp strings or date values.
+
+        Numeric columns accept finite real readings, decimals and numeric
+        text. Nulls and NaNs represent gaps, never observed values.
+        """
+        from datetime import date
+        from decimal import Decimal
+
+        import numpy as np
         import pandas as pd
 
         data = rows[rows.ColumnName == column].copy()
         for bound in bounds:
-            data[bound] = pd.to_datetime(data[bound], format="mixed")
+            if bound not in data or not all(
+                isinstance(value, (str, date, np.datetime64)) for value in data[bound]
+            ):
+                raise ValueError(f"{bound} requires a timestamp for each interval")
+            data[bound] = pd.to_datetime(data[bound], format="mixed", errors="coerce")
+            if data[bound].isna().any():
+                raise ValueError(f"{bound} requires a timestamp for each interval")
         values = data.set_index(bounds)[statistic].rename(column)
         if not data.empty:
             dtype = str(data.ColumnDataType.iloc[0]).lower().split("(")[0].strip()
@@ -1176,7 +1204,18 @@ class Database:
                 "float", "real", "decimal", "numeric", "double", "double precision",
                 "int", "integer", "smallint", "bigint", "tinyint",
             }:
-                values = pd.to_numeric(values.replace(["nan", "NaN"], float("nan")))
+                # Check flags and durations before pandas can turn them into numbers.
+                for value in values.dropna():
+                    if not isinstance(value, (str, Decimal)):
+                        require_finite(statistic, value)
+                # Object conversion keeps an all-NaT column from exposing its
+                # underlying integer sentinel as a measurement.
+                values = values.astype(object)
+                numbers = pd.to_numeric(values, errors="coerce")
+                missing = values.isna() | values.isin(["nan", "NaN"])
+                if (numbers.isna() & ~missing).any() or np.isinf(numbers).any():
+                    raise ValueError(f"{statistic} must contain finite numbers")
+                values = numbers
         return values
 
     def format_table_statistics_df_for_extreme_events(

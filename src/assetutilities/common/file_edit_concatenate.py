@@ -96,9 +96,34 @@ class FileConcatenate:
         return cfg
 
     def concatenate_files_2d_array(self, cfg):
+        """Combine file groups with one text label per file.
+
+        Each label is a filename component. Only the empty string omits it.
+        Validate every group before replacing any destination.
+        """
         jobs = []
         destinations = set()
         for input_set in cfg["input"]:
+            input_file_labels = input_set.get("input_file_labels")
+            input_files_2d = input_set["input_files"]
+            if (
+                not isinstance(input_file_labels, (list, tuple))
+                or len(input_file_labels) != len(input_files_2d)
+            ):
+                raise ValueError("Each input dimension needs one label per file")
+            for files, labels in zip(input_files_2d, input_file_labels):
+                if not isinstance(labels, (list, tuple)) or len(labels) != len(files):
+                    raise ValueError("Each input dimension needs one label per file")
+                for label in labels:
+                    if (
+                        not isinstance(label, str)
+                        or (label != "" and not label.strip())
+                        or any(c in label for c in ("/", "\\", "\0", "\r", "\n"))
+                    ):
+                        raise ValueError(
+                            "input_file_labels must be text filename components"
+                        )
+
             output_files = {"ext": [], "no_ext": []}
             output_dir = input_set.get("output_dir", None)
             if output_dir is None:
@@ -111,17 +136,9 @@ class FileConcatenate:
 
             file_extension = input_set.get("file_extension", "dat")
 
-            input_file_labels = input_set.get("input_file_labels")
-            input_files_2d = input_set["input_files"]
-
-            if input_file_labels is None or [len(group) for group in input_files_2d] != [
-                len(labels) for labels in input_file_labels
-            ]:
-                raise ValueError("Each input dimension needs one label per file")
-
             for labels in itertools.product(*input_file_labels):
                 name = input_set["output_basename"] + "".join(
-                    "_" + label for label in labels if label
+                    "_" + label for label in labels if label != ""
                 )
                 path = os.path.join(output_dir, name + "." + file_extension)
                 destination = Path(path).resolve()

@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import types
 
+import numpy as np
 import pandas as pd
 import pytest
 from assetutilities.common.database import Database, get_db_connection
@@ -405,14 +406,14 @@ def statistics(column, values, table="t"):
     ]
 
 
-def largest_load(db, rows, related=None):
+def largest_load(db, rows, related=None, count=2):
     db.stats = pd.DataFrame(rows)
     setting = {
         "df": "stats",
         "table_name": "t",
         "column_name": "load",
         "statistic": "Maximum",
-        "number_of_events": 2,
+        "number_of_events": count,
         "related_quantities": [] if related is None else [
             {"table_name": "w", "column_name": related, "statistic": "Maximum"}
         ],
@@ -421,6 +422,82 @@ def largest_load(db, rows, related=None):
 
 
 class TestExtremeEvents:
+    @pytest.mark.parametrize("bound", ["StartTime", "EndTime"])
+    @pytest.mark.parametrize("extra_wind", [False, True])
+    def test_missing_bounds_cannot_match(self, db, bound, extra_wind):
+        rows = statistics("load", [100]) + statistics("wind", [55, 5], "w")
+        rows[0][bound] = rows[1][bound] = None
+        with pytest.raises(ValueError, match=bound):
+            largest_load(db, rows if extra_wind else rows[:2], "wind")
+
+    @pytest.mark.parametrize("bad", [
+        np.nan, pd.NaT, np.ma.masked, False, np.bool_(True), np.int32(1),
+        np.timedelta64(1, "ns"), 1j, "", "NaT", "not a time",
+    ])
+    def test_invalid_related_bound_is_rejected(self, db, bad):
+        rows = statistics("load", [100]) + statistics("wind", [55], "w")
+        rows[1]["EndTime"] = bad
+        with pytest.raises(ValueError, match="EndTime"):
+            largest_load(db, rows, "wind")
+
+    def test_absent_bound_column_is_rejected(self, db):
+        rows = statistics("load", [100])
+        del rows[0]["EndTime"]
+        with pytest.raises(ValueError, match="EndTime"):
+            largest_load(db, rows)
+
+    @pytest.mark.parametrize("repeated", [5, 55])
+    def test_unselected_repeated_wind(self, db, repeated):
+        wind = statistics("wind", [5, 55], "w")
+        rows = statistics("load", [100]) + wind + [dict(wind[1], Maximum=str(repeated))]
+        events = largest_load(db, rows, "wind")
+        assert events[["load_Maximum", "wind_Maximum"]].values.tolist() == [[100, 5]]
+
+    def test_appending_same_statistics_does_not_displace_next_event(self, db):
+        rows = statistics("load", [100, 90]) + statistics("wind", [5, 6], "w")
+        events = largest_load(db, rows + rows, "wind", count=np.int32(2))
+        assert events[["load_Maximum", "wind_Maximum"]].values.tolist() == [
+            [100, 5], [90, 6]
+        ]
+
+    @pytest.mark.parametrize("index,field", [(0, "load_Maximum"), (1, "wind_Maximum")])
+    def test_conflicting_event_values(self, db, index, field):
+        rows = statistics("load", [100]) + statistics("wind", [5], "w")
+        rows.append(dict(rows[index], Maximum="55"))
+        with pytest.raises(ValueError, match=f"Conflicting.*{field}"):
+            largest_load(db, rows, "wind")
+
+    @pytest.mark.parametrize("bad", [
+        True, np.bool_(False), np.ma.masked, np.nan, None, np.inf, -1, 1.5,
+        np.timedelta64(1, "ns"), np.datetime64("2020-01-01"), 1j, "bad",
+    ])
+    def test_invalid_event_count(self, db, bad):
+        with pytest.raises(ValueError, match="number_of_events"):
+            largest_load(db, statistics("load", [100]), count=bad)
+
+    @pytest.mark.parametrize("bad", [
+        True, np.bool_(False), np.ma.masked, np.inf, np.timedelta64(1, "ns"),
+        np.datetime64("2020-01-01"), 1j, "bad",
+    ])
+    def test_invalid_numeric_observation(self, db, bad):
+        rows = statistics("load", [100])
+        rows[0]["Maximum"] = bad
+        with pytest.raises(ValueError, match="Maximum"):
+            largest_load(db, rows)
+
+    def test_missing_readings_do_not_conflict_with_an_observation(self, db):
+        rows = statistics("load", [-20]) + statistics("wind", [5], "w")
+        missing = [dict(row, Maximum=None) for row in rows]
+        assert largest_load(db, missing, "wind").empty
+        events = largest_load(db, missing + rows, "wind")
+        assert events[["load_Maximum", "wind_Maximum"]].values.tolist() == [[-20, 5]]
+
+    def test_all_missing_column_never_ranks_a_datetime_sentinel(self, db):
+        rows = statistics("load", [pd.NaT, pd.NaT])
+        for row in rows:
+            row["Maximum"] = pd.NaT
+        assert largest_load(db, rows).empty
+
     def test_same_quantity_in_two_tables(self, db):
         rows = statistics("load", [100, 90]) + statistics("load", [12, 22], "w")
         events = largest_load(db, rows, "load")
