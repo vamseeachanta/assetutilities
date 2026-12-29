@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Optional
@@ -267,22 +268,53 @@ class SaveData:
         with open(file_name, "wb") as f:
             f.write(text.encode())
 
-    def WriteOrcaFlexYMLFile(self, Files: list[Any], output_filename: str) -> None:
-        logger.info(f'Write file: "{output_filename}" .... ')
-        if os.path.exists(output_filename):
-            for file in Files:
-                if isinstance(file, (str, os.PathLike)) and os.path.samefile(
-                    file, output_filename
-                ):
-                    raise ValueError("OrcaFlex output would overwrite an input file")
-        with open(output_filename, "w") as f:
-            for file in Files:
-                if isinstance(file, (str, os.PathLike)):
-                    with open(file) as infile:
-                        fragment = infile.read()
-                    f.write(fragment)
-                    if fragment and not fragment.endswith("\n"):
-                        f.write("\n")
-                else:
-                    yaml.dump(file, f)
+    def WriteOrcaFlexYMLFile(
+        self,
+        Files: Iterable[str | os.PathLike[str] | Mapping[str, Any]],
+        output_filename: str | os.PathLike[str],
+    ) -> None:
+        """Combine a nonempty iterable of YAML mappings and text file paths.
+
+        A one-shot iterator is consumed once. The output must be a nonblank
+        file path distinct from every input, including hard links.
+        """
+        from assetutilities.common.utilities import is_file_valid_func
+
+        if (
+            not isinstance(output_filename, (str, os.PathLike))
+            or not os.path.basename(output_filename).strip()
+        ):
+            raise ValueError("OrcaFlex output must be a nonblank file path")
+        if (
+            not isinstance(Files, Iterable)
+            or isinstance(Files, (str, bytes, Mapping))
+            or np.ma.is_masked(Files)
+        ):
+            raise ValueError("Expected an iterable of OrcaFlex fragments")
+
+        # Prepare the fragments in one pass before opening the destination.
+        destination = Path(output_filename)
+        fragments = []
+        for source in Files:
+            if isinstance(source, Mapping):
+                fragments.append(yaml.dump(dict(source)))
+                continue
+            if (
+                not isinstance(source, (str, os.PathLike))
+                or not os.path.basename(source).strip()
+            ):
+                raise ValueError("OrcaFlex fragment must be a mapping or file path")
+            found, _ = is_file_valid_func(source)
+            if not found:
+                raise FileNotFoundError(source)
+            if destination.exists() and destination.samefile(source):
+                raise ValueError("OrcaFlex output would overwrite an input file")
+            fragment = Path(source).read_text()
+            if fragment and not fragment.endswith("\n"):
+                fragment += "\n"
+            fragments.append(fragment)
+        if not fragments:
+            raise ValueError("OrcaFlex input must not be empty")
+        with destination.open("w") as f:
+            f.writelines(fragments)
         logger.info(f'Write file: "{output_filename}" .... COMPLETE')

@@ -74,6 +74,48 @@ class TestTextFiles:
         save.WriteOrcaFlexYMLFile([str(head), {"Limit_kN": 80}], str(out))
         assert yaml.safe_load(out.read_text()) == {"Load_kN": 100, "Limit_kN": 80}
 
+    @pytest.mark.parametrize("from_file", [False, True])
+    def test_orcaflex_iterator_rerun(self, save, tmp_path, from_file):
+        out = tmp_path / "model.yml"
+        load = {"Load_kN": 100}
+        if from_file:
+            load = tmp_path / "load.yml"
+            load.write_text("Load_kN: 100 # nominal")
+        for _ in range(2):
+            save.WriteOrcaFlexYMLFile(iter([load, {"Limit_kN": 80}]), out)
+            assert yaml.safe_load(out.read_text()) == {"Load_kN": 100, "Limit_kN": 80}
+
+    def test_orcaflex_exhausted_iterator_preserves_output(self, save, tmp_path):
+        out = tmp_path / "model.yml"
+        records = iter([{"Load_kN": 100}])
+        save.WriteOrcaFlexYMLFile(records, out)
+        with pytest.raises(ValueError, match="empty"):
+            save.WriteOrcaFlexYMLFile(records, out)
+        assert out.read_text() == "Load_kN: 100\n"
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            True, np.bool_(False), np.ma.masked, np.nan, None, np.int32(100),
+            np.timedelta64(100, "ns"), np.datetime64("2026-01-01"), 1j, "  ",
+        ],
+    )
+    def test_orcaflex_rejects_invalid_inputs_before_writing(self, save, tmp_path, bad):
+        out = tmp_path / "model.yml"
+        out.write_text("Load_kN: 100\n")
+        with pytest.raises(ValueError, match="fragment"):
+            save.WriteOrcaFlexYMLFile(iter([{"Limit_kN": 80}, bad]), out)
+        with pytest.raises(ValueError, match="iterable"):
+            save.WriteOrcaFlexYMLFile(bad, out)
+        assert out.read_text() == "Load_kN: 100\n"
+
+    @pytest.mark.parametrize("filename", ["  ", np.int32(-1), None])
+    def test_orcaflex_rejects_invalid_destination(self, save, tmp_path, monkeypatch, filename):
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(ValueError, match="output"):
+            save.WriteOrcaFlexYMLFile([{"Load_kN": 100}], filename)
+        assert not list(tmp_path.iterdir())
+
     @pytest.mark.parametrize("linked", [False, True])
     def test_orcaflex_preserves_input(self, save, tmp_path, linked):
         source = tmp_path / "a.yml"
