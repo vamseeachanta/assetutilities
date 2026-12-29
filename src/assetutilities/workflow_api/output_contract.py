@@ -492,25 +492,19 @@ _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
 _NUMBER_TOKEN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _SPACE = r"[^\S\r\n]"  # Includes nonbreaking spaces, without crossing lines.
 _BARE_RATE = re.compile(rf"(?P<value>{_NUMBER_TOKEN}){_SPACE}*(?P<unit>/[^\W\d_]\w*)")
-# Keep the text of a quantity up to a field boundary or an explicit path.
-# Parsing the unit factors here can mistake a grouped denominator for a path.
-_DIRECTORY = r"/[\w.-]+/"
+# Match path contexts directly. A slash after a unit can introduce a
+# denominator anywhere in a diagnostic, including before the first value.
 _VOL_UNIX_PATH = re.compile(
     rf"""
-    (?P<quantity>
-        (?<!\w){_NUMBER_TOKEN}{_SPACE}*
-        (?:
-            (?!{_DIRECTORY})                     # 2 /a/b
-            (?:
-                (?!(?:\(|\bat{_SPACE}+){_DIRECTORY})  # (/a/b) or at /a/b
-                [^/,:;='"\r\n]
-              | / (?!(?:home|mnt|opt|tmp|usr|var)/)
-            )*
-        )?
+    (?P<context>
+        file://
+      | (?<![\w./-]) (?=/(?:home|mnt|opt|tmp|usr|var)/)
+      | (?:^|[(]|\bat\b) {_SPACE}* (?=/[\w.-]+/)
+      | (?<!\w){_NUMBER_TOKEN} {_SPACE}+ (?=/[A-Za-z_.-]+/)
     )
-    | (?:(?<![\w./-])|(?<=file://)) (?:/[\w.-]+)+/?
+    (?:/[\w.-]+)+/?
     """,
-    re.VERBOSE,
+    re.VERBOSE | re.MULTILINE,
 )
 
 # Markers after which the remainder of a file path is an importable module path.
@@ -519,14 +513,14 @@ _STDLIB_RE = re.compile(r"/lib/python\d+\.\d+/")
 
 
 def _strip_volatile(text: str) -> str:
-    if not text:
-        return ""
+    """Normalize an empty or nonblank diagnostic string."""
+    if not isinstance(text, str) or (text and not metrics._present("detail", text)):
+        raise OutputContractError("detail must be empty or nonblank text")
     text = _VOL_TIMESTAMP.sub("<ts>", text)
     text = _VOL_PID.sub("pid=<pid>", text)
     text = _VOL_HOST.sub("host=<host>", text)
     text = _VOL_WIN_PATH.sub("<path>", text)
-    text = _VOL_UNIX_PATH.sub(lambda m: m["quantity"] or "<path>", text)
-    return text
+    return _VOL_UNIX_PATH.sub(r"\g<context><path>", text)
 
 
 def _module_from_file(path: str) -> str:
@@ -584,13 +578,13 @@ def failure_signature(
     Identity validation rejects standalone quantities such as ``2 kN``.
     Bare rates such as ``2 /min`` are split into value and unit for hashing.
 
-    Keeps denominators, groups, qualifiers and spacing as written in
-    ``2 N /m2/s``, ``2 [W /m2.K]``, ``2 (N.m) /s`` and ``2 MPa(g) /s``.
-    Directory paths such as ``at /scratch/job.log`` and ``(/a/b)`` still normalize.
-    Without a numerator, a spaced slash chain such as ``2 /a/b`` is read
-    as a number followed by a path. After a unit, ``/home/``, ``/mnt/``,
-    ``/opt/``, ``/tmp/``, ``/usr/`` and ``/var/`` still start paths. Use a file
-    URI for an ambiguous path.
+    Preserves units before or after the value, including ``stress [N /m2] = 2``,
+    ``units = N /m2`` and ``2 MPa(g) /s``. Unix paths normalize in file URIs,
+    under ``/home/``, ``/mnt/``, ``/opt/``, ``/tmp/``, ``/usr/`` and ``/var/``, or
+    with a directory at line start, after ``at`` or after an opening parenthesis.
+    Immediately after a number and whitespace, a path needs a first directory
+    made of ASCII letters, dots, underscores or hyphens. Thus ``2 /a/b`` denotes
+    a path but ``2 /m²/s`` keeps the units. Use a file URI for ambiguous paths.
 
     Strips volatile paths, timestamps, pids and hosts. Normalizes each stack
     frame to its module and function, dropping file path and line number.
@@ -599,8 +593,7 @@ def failure_signature(
     for key, value in (("phase", phase), ("code", code)):
         if not metrics._present(key, value):
             raise OutputContractError(f"{key} must be nonblank text")
-    if not isinstance(detail, str) or (detail and not metrics._present("detail", detail)):
-        raise OutputContractError("detail must be empty or nonblank text")
+    text = _strip_volatile(detail)
     if isinstance(frames, (str, bytes, dict)):
         raise OutputContractError("frames must be an iterable of frame dicts")
     try:
@@ -608,7 +601,6 @@ def failure_signature(
     except TypeError as exc:
         raise OutputContractError("frames must be an iterable of frame dicts") from exc
     normalized_frames = [_normalize_frame(f) for f in frames]
-    text = _strip_volatile(detail)
     # Identity requires separate value and unit fields for a bare quantity.
     # Keep the original numeric spelling in this diagnostic, without rounding.
     rate = _BARE_RATE.fullmatch(text.strip())
