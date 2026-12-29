@@ -26,9 +26,8 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
     unit (recording provenance), and its magnitude is extracted before the
     function body runs. Declared magnitudes must be finite, unmasked real
     scalars, sequences or arrays. Absolute temperatures must be at least 0 K.
-    Undeclared raw arguments pass through unchanged. Dimensional tracked
-    inputs require declared units. Undeclared dimensionless inputs are
-    converted to plain ratios.
+    Undeclared raw arguments pass through unchanged. Tracked inputs require
+    declared units unless they are unitless ratios, such as percentages.
 
     The return value is wrapped in a ``TrackedQuantity`` if ``_return`` is
     specified **and** at least one input was a ``TrackedQuantity``.
@@ -58,7 +57,8 @@ def unit_checked(**unit_specs: str) -> Callable[[Callable[..., Any]], Callable[.
                 if isinstance(value, TrackedQuantity):
                     had_tracked = True
                     if expected_unit is None:
-                        if value._quantity.dimensionality:
+                        # Angles are dimensionless but retain radians as a root unit.
+                        if not value._quantity.unitless:
                             raise ValueError(f"{name} requires a declared unit")
                         expected_unit = "dimensionless"
                     converted = value.to(expected_unit)

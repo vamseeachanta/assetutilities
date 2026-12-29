@@ -105,3 +105,13 @@ def test_tracked_area_needs_a_declared_unit():
         return force / area
 
     assert simple_stress(1, force, area).magnitude == pytest.approx(100_000)
+
+
+@pytest.mark.parametrize("unit", ["degree", "radian"])
+def test_tracked_angle_needs_a_declared_unit(unit):
+    @unit_checked()
+    def echo(angle):
+        return angle
+
+    with pytest.raises(ValueError, match="angle requires a declared unit"):
+        echo(TrackedQuantity(30, unit))
