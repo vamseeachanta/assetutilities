@@ -78,7 +78,22 @@ class FileConcatenate:
         return cfg, batch_filename
 
     def concatenate_one_set(self, cfg, input_files, output_filename_path):
+        """Replace a destination path from a nonempty list or tuple of file paths."""
+        if not isinstance(input_files, (list, tuple)) or not input_files:
+            raise ValueError("input_files requires at least one file")
         analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
+        for field, paths in (
+            ("analysis_root_folder", [analysis_root_folder]),
+            ("output_filename_path", [output_filename_path]),
+            ("input_files", input_files),
+        ):
+            if any(
+                not isinstance(path, (str, os.PathLike))
+                or not str(path).strip()
+                or "\0" in str(path)
+                for path in paths
+            ):
+                raise ValueError(f"{field} requires nonblank paths")
         # Keep inputs readable even when the destination is one of them.
         temporary = tempfile.NamedTemporaryFile(
             dir=Path(output_filename_path).parent, delete=False
@@ -96,22 +111,28 @@ class FileConcatenate:
         return cfg
 
     def concatenate_files_2d_array(self, cfg):
-        """Combine file groups with one text label per file.
+        """Combine nonempty groups of file paths with one text label per file.
 
         Each label is a filename component. Only the empty string omits it.
         Validate every group before replacing any destination.
         """
         jobs = []
         destinations = set()
+        if not isinstance(cfg["input"], (list, tuple)) or not cfg["input"]:
+            raise ValueError("input requires at least one case definition")
         for input_set in cfg["input"]:
             input_file_labels = input_set.get("input_file_labels")
-            input_files_2d = input_set["input_files"]
+            input_files_2d = input_set.get("input_files")
+            if not isinstance(input_files_2d, (list, tuple)) or not input_files_2d:
+                raise ValueError("input_files requires at least one file group")
             if (
                 not isinstance(input_file_labels, (list, tuple))
                 or len(input_file_labels) != len(input_files_2d)
             ):
                 raise ValueError("Each input dimension needs one label per file")
             for files, labels in zip(input_files_2d, input_file_labels):
+                if not isinstance(files, (list, tuple)) or not files:
+                    raise ValueError("input_files groups must be nonempty lists or tuples")
                 if not isinstance(labels, (list, tuple)) or len(labels) != len(files):
                     raise ValueError("Each input dimension needs one label per file")
                 for label in labels:

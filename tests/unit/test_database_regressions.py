@@ -422,6 +422,64 @@ def largest_load(db, rows, related=None, count=2):
 
 
 class TestExtremeEvents:
+    @pytest.mark.parametrize("field", ["x", "y", "statistic"])
+    @pytest.mark.parametrize("bad", [
+        False, np.bool_(True), np.ma.masked, np.nan, None, np.timedelta64(1, "ns"),
+        np.datetime64("2020-01-01"), 1j, " ",
+    ])
+    def test_invalid_report_field(self, db, field, bad):
+        cfg = {"x": ["StartTime"], "y": ["load"], "statistic": "Maximum"}
+        cfg[field] = bad if field == "statistic" else [bad]
+        with pytest.raises(ValueError, match=field):
+            db.format_table_statistics_df(pd.DataFrame(statistics("load", [100])), cfg)
+
+    @pytest.mark.parametrize("bound", ["StartTime", "EndTime"])
+    @pytest.mark.parametrize("partial", ["2020-01", "2020", "09:30", "January 2020"])
+    def test_partial_date_cannot_match(self, db, bound, partial):
+        rows = statistics("load", [100]) + statistics("wind", [55], "w")
+        rows[1][bound] = partial
+        with pytest.raises(ValueError, match=bound):
+            largest_load(db, rows, "wind")
+
+    @pytest.mark.parametrize("gap", ["NAN", " NaN ", "\tnAn\n"])
+    def test_nan_text_is_a_gap(self, db, gap):
+        rows = statistics("load", [-20, gap])
+        events = largest_load(db, rows, count=np.int32(1))
+        assert events["load_Maximum"].tolist() == [-20]
+        assert largest_load(db, rows[1:]).empty
+        rows[1]["Maximum"] = " NaN? "
+        with pytest.raises(ValueError, match="Maximum"):
+            largest_load(db, rows)
+
+    @pytest.mark.parametrize("repeated", ["100", np.int32(100), np.nan, None])
+    def test_repeated_report_readings_align_once(self, db, repeated):
+        load = statistics("load", [100])[0]
+        rows = [dict(load, Maximum=repeated), load] + statistics("wind", [5, 55])
+        db.stats = pd.DataFrame(rows)
+        cfg = {
+            "df": "stats", "table_name": "t", "statistic": "Maximum",
+            "x": ["StartTime", "EndTime"], "y": ["load", "wind", "absent"],
+        }
+        report = db.prepare_input_statistics(cfg)
+        assert report["StartTime"].dt.day.tolist() == [1, 2]
+        assert report["EndTime"].dt.day.tolist() == [2, 3]
+        assert report["wind"].tolist() == [5, 55]
+        assert report.loc[0, "load"] == 100 and pd.isna(report.loc[1, "load"])
+        assert report["absent"].isna().all()
+
+    @pytest.mark.parametrize("with_end", [True, False])
+    def test_conflicting_report_readings(self, db, with_end):
+        load = statistics("load", [100])[0]
+        if not with_end:
+            del load["EndTime"]
+        db.stats = pd.DataFrame([load, dict(load, Maximum="101")])
+        cfg = {
+            "df": "stats", "table_name": "t", "statistic": "Maximum",
+            "x": ["StartTime"], "y": ["load"],
+        }
+        with pytest.raises(ValueError, match="Conflicting.*load"):
+            db.prepare_input_statistics(cfg)
+
     @pytest.mark.parametrize("bound", ["StartTime", "EndTime"])
     @pytest.mark.parametrize("extra_wind", [False, True])
     def test_missing_bounds_cannot_match(self, db, bound, extra_wind):

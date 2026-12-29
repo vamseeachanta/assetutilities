@@ -16,6 +16,7 @@ class FileSplit:
         self.process_all_files(cfg)
 
     def process_all_files(self, cfg):
+        """Split existing files using nonblank filename suffixes and unique outputs."""
         file_extensions = cfg.file_management["files"]["files_in_current_directory"][
             "file_extensions"
         ]
@@ -24,10 +25,24 @@ class FileSplit:
             for ext in file_extensions
             for path in cfg["file_management"]["input_files"][ext]
         ]
+        sources = {Path(path).resolve() for path in inputs}
+        # Hard links have distinct paths but share the file being truncated.
+        identities = set()
+        for source in sources:
+            info = source.stat()
+            identities.add((info.st_dev, info.st_ino))
         destinations = set()
         for path in inputs:
             for setting in cfg["split_settings"]:
-                output = self._output_path(path, setting["file_suffix"], cfg).resolve()
+                suffix = setting.get("file_suffix")
+                if not isinstance(suffix, str) or not suffix.strip() or any(
+                    c in suffix for c in ("/", "\\", "\0", "\r", "\n")
+                ):
+                    raise ValueError("file_suffix must be a nonblank filename component")
+                output = self._output_path(path, suffix, cfg).resolve()
+                info = output.stat() if output.exists() else None
+                if output in sources or (info and (info.st_dev, info.st_ino) in identities):
+                    raise ValueError(f"Split output would overwrite an input: {output}")
                 if output in destinations:
                     raise ValueError(f"Duplicate split output: {output}")
                 destinations.add(output)

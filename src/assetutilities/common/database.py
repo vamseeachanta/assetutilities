@@ -1148,39 +1148,62 @@ class Database:
     def format_table_statistics_df(
         self, temp_df: pd.DataFrame, data_set_cfg: dict[str, Any]
     ) -> pd.DataFrame:
+        """Align a statistic named by text for lists of x and y column names.
+
+        Each interval may contain gaps and at most one distinct observation
+        per quantity. Keep even intervals with no observed values.
+        """
         import pandas as pd
 
-        if data_set_cfg.__contains__("x") and data_set_cfg.__contains__("y"):
-            statistics_df_column_array = data_set_cfg["x"] + data_set_cfg["y"]
-        else:
+        if "x" not in data_set_cfg or "y" not in data_set_cfg:
             # Raise instead of exiting so the caller can report a misconfigured
             # data set rather than losing the whole run (issue #80).
             raise ValueError(
                 "Data not defined for formatting table statistics: "
                 "data_set_cfg must contain both 'x' and 'y'"
             )
+        columns = []
+        for axis in ("x", "y"):
+            names = data_set_cfg[axis]
+            if not isinstance(names, (list, tuple)) or any(
+                not isinstance(name, str) or not name.strip() for name in names
+            ):
+                raise ValueError(f"{axis} requires a list of nonblank column names")
+            columns.extend(names)
+        statistic = data_set_cfg.get("statistic")
+        if not isinstance(statistic, str) or not statistic.strip():
+            raise ValueError("statistic requires a nonblank column name")
+
         bounds = ["StartTime"]
         if "EndTime" in temp_df:
             bounds.append("EndTime")
-        measurements = [
-            self._statistic_series(temp_df, name, data_set_cfg["statistic"], bounds)
-            for name in statistics_df_column_array
-            if name not in bounds
-        ]
+        measurements = []
+        for name in columns:
+            if name in bounds:
+                continue
+            values = self._statistic_series(temp_df, name, statistic, bounds)
+            if values.index.has_duplicates:
+                intervals = values.groupby(level=bounds, sort=False)
+                if intervals.nunique().gt(1).any():
+                    raise ValueError(f"Conflicting values for {name} in the same interval")
+                # first() skips gaps without discarding all-missing intervals.
+                values = intervals.first()
+            measurements.append(values)
         if not measurements:
-            return pd.DataFrame(columns=statistics_df_column_array)
+            return pd.DataFrame(columns=columns)
         # Outer alignment retains intervals where only one instrument reported.
         aligned = pd.concat(measurements, axis=1).sort_index().reset_index()
-        return aligned[statistics_df_column_array]
+        return aligned[columns]
 
     @staticmethod
     def _statistic_series(
         rows: pd.DataFrame, column: str, statistic: str, bounds: list[str]
     ) -> pd.Series:
-        """Index one statistic by complete timestamp strings or date values.
+        """Index one statistic by dates or full year-month-day timestamps.
 
         Numeric columns accept finite real readings, decimals and numeric
-        text. Nulls and NaNs represent gaps, never observed values.
+        text. Nulls and NaNs (including trimmed, case-insensitive NaN text)
+        represent gaps, never observed values.
         """
         from datetime import date
         from decimal import Decimal
@@ -1189,12 +1212,22 @@ class Database:
         import pandas as pd
 
         data = rows[rows.ColumnName == column].copy()
+        # Pandas fills omitted calendar fields even with format="ISO8601".
+        calendar = re.compile(
+            r"\d{4}(?:-\d{1,2}-\d{1,2}|/\d{1,2}/\d{1,2}|\d{4})(?:$|[T ])"
+        )
         for bound in bounds:
             if bound not in data or not all(
-                isinstance(value, (str, date, np.datetime64)) for value in data[bound]
+                isinstance(value, date)
+                or (
+                    isinstance(value, np.datetime64)
+                    and np.datetime_data(value.dtype)[0] not in {"Y", "M"}
+                )
+                or (isinstance(value, str) and calendar.match(value))
+                for value in data[bound]
             ):
-                raise ValueError(f"{bound} requires a timestamp for each interval")
-            data[bound] = pd.to_datetime(data[bound], format="mixed", errors="coerce")
+                raise ValueError(f"{bound} requires a complete date for each interval")
+            data[bound] = pd.to_datetime(data[bound], format="ISO8601", errors="coerce")
             if data[bound].isna().any():
                 raise ValueError(f"{bound} requires a timestamp for each interval")
         values = data.set_index(bounds)[statistic].rename(column)
@@ -1212,7 +1245,9 @@ class Database:
                 # underlying integer sentinel as a measurement.
                 values = values.astype(object)
                 numbers = pd.to_numeric(values, errors="coerce")
-                missing = values.isna() | values.isin(["nan", "NaN"])
+                missing = values.isna() | values.map(
+                    lambda value: isinstance(value, str) and value.strip().casefold() == "nan"
+                )
                 if (numbers.isna() & ~missing).any() or np.isinf(numbers).any():
                     raise ValueError(f"{statistic} must contain finite numbers")
                 values = numbers

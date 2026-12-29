@@ -177,3 +177,99 @@ def test_relative_output_stays_in_project(tmp_path, monkeypatch):
     FileSplit().router(cfg)
     assert other.read_text() == "LOAD=70\n"
     assert (root / "results" / other.name).read_text().strip() == "LOAD=200"
+
+
+@pytest.mark.parametrize("groups", [[], [[]]])
+def test_empty_case_rejected_before_other_cases(tmp_path, groups):
+    destination = tmp_path / "case.dat"
+    destination.write_text("LOAD=300\n")
+    (tmp_path / "part.deck").write_text("LOAD=50\n")
+    cfg = {
+        "Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"},
+        "input": [
+            {"output_basename": "first", "input_files": [["part.deck"]],
+             "input_file_labels": [[""]]},
+            {"output_basename": "case", "input_files": groups, "input_file_labels": groups},
+        ],
+    }
+    with pytest.raises(ValueError, match="input_files"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert destination.read_text() == "LOAD=300\n"
+    assert not (tmp_path / "first.dat").exists()
+
+
+@pytest.mark.parametrize("files", [[], (), *[[v] for v in INVALID_SCALARS], [" "]])
+def test_invalid_input_set_preserves_output(tmp_path, files):
+    dest = tmp_path / "case.dat"
+    dest.write_text("LOAD=300\n")
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path}}
+    with pytest.raises(ValueError, match="input_files"):
+        FileConcatenate().concatenate_one_set(cfg, files, dest)
+    assert dest.read_text() == "LOAD=300\n"
+    assert set(tmp_path.iterdir()) == {dest}
+
+
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
+def test_split_destination_cannot_replace_input(tmp_path, alias):
+    first = tmp_path / "unit.dat"
+    first.write_text("A\nB\nC\n")
+    other = tmp_path / "unit_part.dat"
+    other.write_text("LOAD=300\n")
+    cfg = split_config(tmp_path, ["dat"])
+    cfg.file_management["output_directory"] = "."
+    cfg["split_settings"][0]["file_suffix"] = "part.dat"
+    if alias != "direct":
+        dest = tmp_path / "unit_part.deck"
+        if alias == "symlink":
+            dest.symlink_to(other)
+        else:
+            dest.hardlink_to(other)
+        cfg["split_settings"][0]["file_suffix"] = "part.deck"
+    cfg = FileManagement().router(cfg)
+    with pytest.raises(ValueError, match="input"):
+        FileSplit().router(cfg)
+    assert first.read_text() == "A\nB\nC\n"
+    assert other.read_text() == "LOAD=300\n"
+    assert not list(tmp_path.glob("unit_part_part.*"))
+
+
+@pytest.mark.parametrize("groups", [None, np.nan, [None], "a", ["a"]])
+def test_malformed_case_groups(tmp_path, groups):
+    (tmp_path / "a").write_text("A\n")
+    cfg = {
+        "Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"},
+        "input": [{
+            "output_basename": "case",
+            "input_files": groups,
+            "input_file_labels": [[""]],
+        }],
+    }
+    with pytest.raises(ValueError, match="input_files"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert not (tmp_path / "case.dat").exists()
+
+
+@pytest.mark.parametrize("suffix", [*INVALID_SCALARS, " ", "part/other", "part\x00"])
+def test_invalid_split_suffix(tmp_path, suffix):
+    (tmp_path / "unit.dat").write_text("A\n")
+    cfg = split_config(tmp_path, ["dat"])
+    cfg["split_settings"][0]["file_suffix"] = suffix
+    with pytest.raises(ValueError, match="file_suffix"):
+        FileSplit().router(cfg)
+
+
+@pytest.mark.parametrize("bad", [*INVALID_SCALARS, " "])
+def test_invalid_concatenation_destination(tmp_path, monkeypatch, bad):
+    monkeypatch.chdir(tmp_path)
+    part = tmp_path / "part.dat"
+    part.write_text("A\n")
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path}}
+    with pytest.raises(ValueError, match="output_filename_path"):
+        FileConcatenate().concatenate_one_set(cfg, [part], bad)
+    assert set(tmp_path.iterdir()) == {part}
+
+
+def test_empty_case_list(tmp_path):
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path}, "input": []}
+    with pytest.raises(ValueError, match="case definition"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
