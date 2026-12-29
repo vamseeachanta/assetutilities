@@ -322,14 +322,17 @@ def test_reproducible_computed_true_on_double_run():
     assert env.determinism["reproducible"] is True
 
 
-def test_yaml_utilities_verifies_unquoted_date():
-    params = yaml.safe_load("placeholder_tests:\n  run_date: 2026-01-01\n")
-    env = run_workflow("yaml_utilities", params=params, verify_reproducible=True)
+@pytest.mark.parametrize(
+    "workflow, key", [("yaml_utilities", "placeholder_tests"), ("file_management", "file_management")]
+)
+def test_in_memory_workflow_verifies_unquoted_date(workflow, key):
+    params = yaml.safe_load(f"{key}:\n  run_date: 2026-01-01\n")
+    env = run_workflow(workflow, params=params, verify_reproducible=True)
     assert env.status == "ok", env.warnings
     assert env.result["value"]["run_date"] == date(2026, 1, 1)
     mapping = run_workflow(
-        "yaml_utilities",
-        params={"placeholder_tests": {"run_date": {"__date__": "2026-01-01"}}},
+        workflow,
+        params={key: {"run_date": {"__date__": "2026-01-01"}}},
         verify_reproducible=True,
     )
     assert mapping.status == "ok", mapping.warnings

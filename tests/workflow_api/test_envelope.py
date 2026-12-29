@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from io import StringIO
+from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from assetutilities.workflow_api import ResultLocator, extract_result
@@ -126,9 +129,12 @@ def test_result_hash_refuses_unsupported_objects():
         (datetime(2026, 1, 1), datetime(2026, 1, 1, microsecond=1), "2026-01-01T00:00:00"),
         (time(12, 30), time(12, 31), "12:30:00"),
         (b"\x00\xff", b"\x00\xfe", "00ff"),
+        (Path("a.csv"), Path("b.csv"), "a.csv"),
+        (Decimal("1.00000000000000001"), Decimal("1"), "1.00000000000000001"),
+        (pd.Timestamp(1), pd.Timestamp(2), "1970-01-01T00:00:00.000000001"),
     ],
 )
-def test_result_hash_distinguishes_yaml_scalars_from_text(value, changed, text):
+def test_result_hash_distinguishes_scalars_from_text(value, changed, text):
     def digest(item):
         return result_hash({"kind": "in_memory", "value": {"x": item}})
 
@@ -137,6 +143,27 @@ def test_result_hash_distinguishes_yaml_scalars_from_text(value, changed, text):
     assert first != digest(changed)
     assert first != digest(text)
     assert first != digest(str(value))
+
+
+def test_result_hash_includes_dataframe_labels_types_and_hidden_rows():
+    def digest(frame):
+        return result_hash({"value": frame})
+
+    frame = pd.DataFrame({"x": range(1200), "when": pd.Timestamp(1)})
+    first = digest(frame)
+    assert first == digest(frame.copy())
+    assert first != digest(frame.rename(columns={"x": "y"}))
+    assert first != digest(frame.rename(index={600: -1}))
+    assert first != digest(frame.astype({"x": "float64"}))
+    frame.loc[600, "x"] = -1
+    assert first != digest(frame)
+
+
+def test_result_hash_preserves_missing_cells_in_duplicate_columns():
+    frame = pd.DataFrame([[pd.NA, pd.NaT]], columns=["x", "x"], dtype=object)
+    first = result_hash({"value": frame})
+    frame.iat[0, 0] = None
+    assert first != result_hash({"value": frame})
 
 
 @pytest.mark.parametrize(

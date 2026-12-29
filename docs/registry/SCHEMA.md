@@ -62,6 +62,9 @@ result:
   date, the same date in quotes and a mapping such as
   `{"__date__": "2026-01-01"}` produce distinct hashes, even inside a list.
   The encoder escapes keys beginning with `__` at every depth.
+  Paths, exact decimals and pandas timestamps also have distinct type tags.
+  DataFrames contribute their ordered row and column labels, axis names,
+  column dtypes and every cell, including rows omitted from display.
   `result_hash` accepts NumPy arrays and scalars without object fields. It hashes
   named fields in selection order, ignoring padding and unselected columns.
   Each field contributes its name, shape, data type and C-order contents.

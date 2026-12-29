@@ -29,6 +29,8 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import PurePath
 
 # Volatile top-level cfg keys excluded from input_hash: they carry absolute
 # paths, resolved folders, timestamps, and per-run scaffolding that would make
@@ -107,7 +109,7 @@ def input_hash(cfg: dict) -> str:
 
 
 def _encode_result(value: object) -> object:
-    """Encode JSON data, YAML scalars and complete non-object NumPy results.
+    """Encode JSON data, YAML scalars, paths, decimals, NumPy and pandas results.
 
     Reserve keys starting with exactly two underscores for type tags. Escape
     every user key beginning with two or more, including already escaped keys.
@@ -123,6 +125,27 @@ def _encode_result(value: object) -> object:
         return {f"__{type(value).__name__}__": value.isoformat()}
     if type(value) is bytes:
         return {"__bytes__": value.hex()}
+    if isinstance(value, PurePath):
+        return {"__path__": value.as_posix()}
+    if isinstance(value, Decimal):
+        return {"__decimal__": str(value)}
+    if type(value).__module__.startswith("pandas."):
+        import pandas as pd
+
+        if value is pd.NaT or value is pd.NA:
+            return {"__missing__": str(value)}
+        if isinstance(value, pd.Timestamp):
+            return {"__timestamp__": value.isoformat()}
+        if isinstance(value, pd.DataFrame):
+            # A mapping can drop duplicate columns and to_dict converts NA to None.
+            return {
+                "__dataframe__": [
+                    (str(column.dtype), _encode_result(column.tolist()))
+                    for _, column in value.items()
+                ],
+                "index": _encode_result((list(value.index.names), value.index.tolist())),
+                "columns": _encode_result((list(value.columns.names), value.columns.tolist())),
+            }
 
     # Keep plain JSON workflows independent of NumPy.
     if hasattr(value, "__array_interface__"):
@@ -168,7 +191,7 @@ def _file_entry(record) -> tuple[str, str]:
 
 
 def result_hash(payload: dict) -> str:
-    """Hash a result dict containing JSON values, YAML scalars or NumPy data.
+    """Hash a result dict containing files or supported in-memory data.
 
     For ``kind == "files"`` the canonical form is
     ``sorted((relative_path, sha256))`` over the per-file content digests already
