@@ -160,6 +160,23 @@ def test_only_{value}():
         self.assertIn("test_only_1", output)
         self.assertIn("test_only_2", output)
 
+    def test_child_python_imports_the_selected_revision(self):
+        self.write("test_child.py", """import subprocess
+import sys
+
+def test_import():
+    subprocess.run([sys.executable, "-c", "import assetutilities"], check=True)
+""")
+        for source in ("", "raise RuntimeError('broken candidate')"):
+            self.write("src/assetutilities/__init__.py", source)
+            self.git("add", "test_child.py", "src/assetutilities/__init__.py")
+            self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                     "commit", "-qm", "child import")
+        self.config.update(targets=["test_child.py"], dependency_paths={})
+        output = self.compare(TESTS)
+        self.assertIn("| new | test_child.py::test_import | call |", output)
+        self.assertIn("| test_child.py::test_import | passed | failed |", output)
+
     def test_time_like_yaml_scalars_are_refused(self):
         head = "baseline: HEAD^\ncandidate: HEAD\ncases:\n"
         case = "  - {{id: t, callable: sample.compute, args: [{}], abs_tol: 0, rel_tol: 0}}\n"

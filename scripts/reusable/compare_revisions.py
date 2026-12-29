@@ -272,7 +272,10 @@ def run_tests(targets, scratch):
 def worker():
     """Start without site startup hooks; the caller's resolved package folders follow."""
     request = json.load(sys.stdin)
-    sys.path[:0] = [str(Path.cwd() / "src"), str(Path.cwd()), *request["roots"]]
+    roots = [str(Path.cwd() / "src"), str(Path.cwd()), *request["roots"]]
+    sys.path[:0] = roots
+    # Child interpreters inherit the environment, not the worker's sys.path.
+    os.environ["PYTHONPATH"] = os.pathsep.join(roots)
     sys.path.extend(p for p in request["site"] if p not in sys.path)
     if "cases" in request:
         result = calculate(request["cases"])
