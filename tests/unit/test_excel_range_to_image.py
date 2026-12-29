@@ -498,3 +498,29 @@ def test_general_preserves_small_search_literals_and_readings(tmp_path, tables):
 def test_malformed_number_sections_are_refused(code):
     with pytest.raises(ValueError, match="number format"):
         excel_utilities._display_value(np.int32(-7), code)
+
+
+@pytest.mark.parametrize("code", ["[>=1]0;[<1]0.00", "[Red][>=1]0;[Blue][<1]0.00"])
+def test_conditional_format_selects_before_rounding(tmp_path, tables, code):
+    book, sheet = _book()
+    for row, value in enumerate([0.49, np.int32(1), 1.01, 0, -0.49], 1):
+        sheet.cell(row, 1, value).number_format = code
+    _export(tmp_path, book, ["A1", "A5"])
+    assert tables[0][0] == [["0.49"], ["1"], ["1"], ["0.00"], ["-0.49"]]
+
+
+@pytest.mark.parametrize("code,expected", [
+    ("[>1]0;0.00", "0.49"),
+    ("[=0]0;[<>0]0.0%", "49.0%"),
+    ("[>1]0;[<=0]0;0.000", "0.490"),
+    ("[>1]0;[<0]0", "0.49"),
+    ("[>1]0;[<0]0;[=0]0", "0.49"),
+])
+def test_conditional_fallback_preserves_reading(code, expected):
+    assert excel_utilities._display_value(0.49, code) == expected
+
+
+@pytest.mark.parametrize("code", ["[>=bad]0", "[><1]0", "[=NaN]0", "[>=]0"])
+def test_malformed_condition_is_refused(code):
+    with pytest.raises(ValueError, match="number format"):
+        excel_utilities._display_value(np.int32(7), code)

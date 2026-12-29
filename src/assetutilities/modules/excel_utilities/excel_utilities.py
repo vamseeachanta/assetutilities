@@ -1,6 +1,7 @@
 import datetime
 import math
 import numbers
+import operator
 import os
 import re
 import shutil
@@ -75,11 +76,22 @@ def _search_text(value, wb):
     return text
 
 
+_COMPARISONS = {
+    "<": operator.lt, "<=": operator.le, "=": operator.eq,
+    ">": operator.gt, ">=": operator.ge, "<>": operator.ne,
+}
+_CONDITION = re.compile(
+    r"(<=|>=|<>|[<>=])\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?)"
+)
+
+
 def _display_value(value, number_format):
     """Format a finite real Excel reading using a text number format.
 
     Accept finite Python and NumPy integers and floats and nonblank Excel
-    format strings. Use the sign-specific section for numeric placeholders.
+    format strings of up to four sections. Test leading numeric conditions
+    before rounding or scaling. Use sign sections only without conditions.
+    Keep the reading if conditions do not identify a section reliably.
     Preserve numeric date/time serials and unsupported fractions/exponents.
     General keeps at least two decimal places without losing precision.
     Accounting padding is ignored and a zero is always visible.
@@ -96,9 +108,19 @@ def _display_value(value, number_format):
         raise ValueError(f"Invalid number format {number_format!r}")
 
     number = Decimal(str(value))
-    index = 1 if number < 0 else 2 if not number else 0
-    code = sections[index] if index < len(sections) else sections[0]
-    for section in sections:
+    conditions = {}
+    for index, section in enumerate(sections):
+        for directive in re.findall(literal, section):
+            if not directive.startswith("["):
+                continue
+            test = directive[1:-1].strip()
+            if not test.startswith(("<", ">", "=")):
+                continue
+            match = _CONDITION.fullmatch(test)
+            if not match or index in conditions:
+                raise ValueError(f"Invalid number format {number_format!r}")
+            comparison, threshold = match.groups()
+            conditions[index] = _COMPARISONS[comparison](number, Decimal(threshold))
         ops = re.sub(literal, "", section).strip()
         if ops.casefold() in ("general", "@"):
             continue
@@ -108,6 +130,19 @@ def _display_value(value, number_format):
         if re.search(r'["\\\[\]_*a-df-z]', ops, re.I):
             raise ValueError(f"Invalid number format {number_format!r}")
 
+    if conditions:
+        # Support one or two leading tests and an optional fallback.
+        # Text sections and uncertain layouts must never choose precision.
+        if list(conditions) not in ([0], [0, 1]):
+            return str(value)
+        index = next((i for i, matches in conditions.items() if matches), len(conditions))
+        if index >= len(sections):
+            return str(value)
+    else:
+        index = 1 if number < 0 else 2 if not number else 0
+        if index >= len(sections):
+            index = 0
+    code = sections[index]
     operators = re.sub(literal, "", code).strip()
     if operators.casefold() in ("general", "@"):
         return f"{number:.2f}" if number.as_tuple().exponent >= -2 else f"{number:f}"

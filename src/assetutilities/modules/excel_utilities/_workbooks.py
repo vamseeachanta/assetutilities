@@ -1,6 +1,7 @@
 """Workbook operations shared by both Excel routers."""
 
 import os
+import re
 import shutil
 from contextlib import contextmanager
 from pathlib import Path
@@ -41,7 +42,10 @@ def _sheet_name(names, name):
 
 
 def _formula_ranges(sheet: Worksheet):
-    """Yield static Excel ranges on an openpyxl worksheet used by workbook formulas."""
+    """Yield static references to an openpyxl worksheet in its parent workbook.
+
+    Refuse ambiguous ranges rather than assume they miss the guarded cells.
+    """
     if not isinstance(sheet, Worksheet):
         raise ValueError("Expected an openpyxl worksheet")
     book = sheet.parent
@@ -62,11 +66,19 @@ def _formula_ranges(sheet: Worksheet):
     while pending:
         origin, formula = pending.pop()
         if not isinstance(formula, str):  # Data tables have no formula text.
-            continue
+            raise ValueError("Cannot verify formula without text")
         for token in Tokenizer(formula).items:
+            # A range endpoint can share a token with the function name
+            # (CA1:OFFSET). Whitespace can separate the opening parenthesis.
+            if token.subtype in ("OPEN", "RANGE") and re.search(
+                r"\b(?:OFFSET|INDIRECT)\(?$", token.value, re.I
+            ):
+                raise ValueError(f"Cannot verify dynamic formula using {token.value}")
             if token.subtype != "RANGE":
                 continue
-            tab, _, ref = token.value.rpartition("!")
+            tab, _, ref = token.value.lstrip("@").rpartition("!")
+            if ":" in tab or "!" in tab or ref.startswith("["):
+                raise ValueError(f"Cannot verify formula reference {token.value}")
             tab = tab.strip("'").replace("''", "'").casefold() or origin
             key = ref.casefold()
             definition = names.get((tab, key), names.get((None, key)))
@@ -85,7 +97,11 @@ def _formula_ranges(sheet: Worksheet):
             try:
                 left, top, right, bottom = range_boundaries(ref)
             except ValueError:
-                continue  # RANGE tokens also include non-coordinate names.
+                # Bare identifiers include LET variables. Do not silently
+                # discard more complex expressions such as range operators.
+                if re.fullmatch(r"[\w.]+", ref):
+                    continue
+                raise ValueError(f"Cannot verify formula reference {token.value}")
             if ":" not in ref and (left is None or top is None):
                 continue  # A local variable such as LET's x is not column X.
             if left is not None and left > right:
@@ -101,12 +117,13 @@ def import_csv_sheets(target, template, imports):
     Workbook and CSV paths are nonblank text or text path-like objects.
     The template must exist unless it is the new target itself (parallel
     creation). Imports are a list or tuple of CSV path and sheet name pairs.
-    Sheet names must be nonblank Excel titles.
+    Sheet names must be nonblank Excel titles. Headers and data must not
+    produce Excel formulas. Missing CSV fields are written as blanks.
 
     Replace A1:BZ1000 and the incoming CSV rectangle. Outside both, clear
-    unreferenced numbers and retain other cells. Keep standalone merged
-    titles right of the CSV. Refuse a labelled title or a static formula
-    reference to a retained title or a number that would be cleared outside.
+    numeric cells and retain other cells. Keep standalone merged titles
+    right of the CSV. Refuse labelled titles, detected references to these
+    titles or numbers, and ambiguous formulas during this check.
     """
     if not isinstance(imports, (list, tuple)) or not imports:
         raise ValueError("imports must contain CSV path and sheet name pairs")
@@ -135,9 +152,9 @@ def import_csv_sheets(target, template, imports):
             for csv_path, name in imports:
                 data = pd.read_csv(Path(csv_path))
                 name = _sheet_name(list(writer.sheets), name)
+                width = len(data.columns)
                 if name in writer.sheets:
                     sheet = writer.sheets[name]
-                    width = len(data.columns)
                     headings = {
                         area.start_cell for area in sheet.merged_cells.ranges
                         if area.min_row == 1 and area.min_col > width
@@ -174,6 +191,14 @@ def import_csv_sheets(target, template, imports):
                         if cell in outside or (cell.row <= 1000 and cell.column <= last_col):
                             cell.value = None
                 data.to_excel(writer, sheet_name=name, index=False)
+                # Check what the writer actually stored, including the header,
+                # while the workbook is still staged and can be discarded.
+                for cell in writer.sheets[name]._cells.values():
+                    if (
+                        cell.data_type == "f" and cell.row <= len(data) + 1
+                        and cell.column <= width
+                    ):
+                        raise ValueError(f"CSV formula at {name}!{cell.coordinate}")
 
 
 def copy_reference(files):

@@ -524,6 +524,53 @@ def test_csv_refuses_to_change_formula_inputs(tmp_path, parallel, case, address)
     assert report.read_bytes() == before
 
 
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("case", [
+    "span", "table column", "offset", "range offset", "indirect", "csv", "header",
+])
+def test_ambiguous_factor_preserves_report(tmp_path, parallel, case):
+    book = openpyxl.Workbook()
+    loads = book.active
+    loads.title = "Loads"
+    loads["A2"], loads["CA1"], loads["CA2"] = 90, "Factor", 2
+    book.create_sheet("Extras")
+    summary = book.create_sheet("Summary")
+    reading = "Loads!CB2"
+    content = "kN\n10\n"
+    if case == "span":
+        reading = "SUM(Loads:Extras!CA2)*Loads!A2"
+    elif case == "table column":
+        loads["CB1"], loads["CB2"] = "Adjusted", "=[@Factor]*A2"
+        loads.add_table(Table(displayName="Factors", ref="CA1:CB2"))
+    elif case == "offset":
+        loads["CB2"] = "=OFFSET(CA1,1,0)*A2"
+    elif case == "range offset":
+        loads["CB2"] = "=SUM(CA1:OFFSET(CA1,1,0))*A2"
+    elif case == "indirect":
+        loads["CB2"] = '=INDIRECT("CA2")*A2'
+    else:
+        reading = "Loads!A2" if case == "csv" else "Loads!A1"
+        content = "kN\n=CA2*10\n" if case == "csv" else "=CA2*10\n10\n"
+    summary["A1"] = f'=IF({reading}>15,"FAIL","PASS")'
+    report = tmp_path / "report.xlsx"
+    template = report if parallel else tmp_path / "template.xlsx"
+    _workbook(report, previous=[[123]])
+    book.save(template)
+    before = report.read_bytes()
+    (tmp_path / "new.csv").write_text(content)
+    csv = _group("new", report.name, "Loads")
+    if parallel:
+        result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(_cfg(tmp_path, [csv]))
+        outcome, = result["processing_results"]
+        assert not outcome["success"]
+        assert "formula" in outcome["message"].lower()
+    else:
+        group = {"target": {"template": template, "filename": report.name}, "csvs": [csv]}
+        with pytest.raises(ValueError, match="(?i)formula"):
+            ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+    assert report.read_bytes() == before
+
+
 def test_csv_replaces_referenced_reading_inside_the_new_data(tmp_path):
     template = tmp_path / "template.xlsx"
     report = tmp_path / "report.xlsx"
