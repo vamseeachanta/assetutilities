@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
@@ -128,7 +129,7 @@ def _identity_context(input_records):
     )
 
 
-def _build_projection(**overrides):
+def _build_projection(*, omit_store=False, **overrides):
     input_records = [_input_record()]
     outputs = [_output_record()]
     oe = oc.output_equality_digest(outputs)
@@ -148,6 +149,8 @@ def _build_projection(**overrides):
         evidence={"envelope_input_hash": "e" * 64},
     )
     kwargs.update(overrides)
+    if omit_store:
+        del kwargs["metric_store"]
     return projection_mod.build_projection(**kwargs)
 
 
@@ -240,7 +243,7 @@ def test_projection_retains_one_shot_records(field):
     assert getattr(projection, field) == records
 
 
-def test_artifact_iterator_cannot_hide_corruption():
+def test_corrupt_artifact_from_iterator_blocks_candidate():
     projection = _build_projection(artifacts=iter([_artifact_record()]))
     machine, port, _ = _machine(projection=projection)
     _drive(machine, "reviewed")
@@ -390,8 +393,8 @@ def test_projection_preserves_nested_records():
 
 def test_projection_requires_a_definition_for_observations():
     with pytest.raises(projection_mod.ProjectionError, match="definition"):
-        _build_projection(metric_store=None)
-    _build_projection(metric_store=None, metric_observations=[])
+        _build_projection(omit_store=True)
+    _build_projection(omit_store=True, metric_observations=[])
 
 
 def test_recovery_rule_includes_zero_and_one():
@@ -980,6 +983,135 @@ def test_projection_retains_validated_observations_from_an_iterator():
     observations = _build_projection().metric_observations
     projection = _build_projection(metric_observations=iter(observations))
     assert projection.metric_observations == observations
+
+
+def test_artifact_iterator_cannot_hide_corruption():
+    projection = _build_projection(artifacts=iter([_artifact_record()]))
+    machine, port, ledger = _machine(projection=projection)
+    port.corrupt_objects.add(OBJ_DIGEST)
+    with pytest.raises(artifact.IntegrityError, match="content_digest"):
+        _drive(machine, "accepted")
+    assert machine.state == "reviewed"
+    assert not ledger.is_eligible(projection.run_id)
+
+
+def test_publication_retains_records_from_one_shot_iterators():
+    projection = _build_projection(
+        input_records=iter([_input_record()]),
+        artifacts=iter([_artifact_record()]),
+        outputs=iter([_output_record()]),
+    )
+    machine, _, ledger = _machine(projection=projection)
+    _drive(machine, "accepted")
+    assert projection.input_records == (_input_record(),)
+    expected = _output_record()
+    expected["artifact_refs"] = tuple(expected["artifact_refs"])
+    assert projection.outputs == (expected,)
+    assert projection.object_digests() == (OBJ_DIGEST,)
+    assert machine.journal.proof_for("hf_candidate")["object_integrity"] == {
+        OBJ_DIGEST: "verified", "card": "verified",
+    }
+    assert ledger.is_eligible(projection.run_id)
+
+
+def test_projection_rejects_unreferenced_upload():
+    with pytest.raises(projection_mod.ProjectionError, match="object_bytes"):
+        _build_projection(artifacts=iter(()), outputs=[])
+
+
+@pytest.mark.parametrize("extra", [True, False])
+def test_candidate_refuses_mismatched_objects_before_commit(extra):
+    machine, port, ledger = _machine()
+    _drive(machine, "reviewed")
+    # Bypass the read-only projection to exercise the independent promotion check.
+    objects = dict(machine.projection.object_bytes) if extra else {}
+    if extra:
+        objects[hashlib.sha256(b"").hexdigest()] = b""
+    object.__setattr__(machine.projection, "object_bytes", objects)
+    with pytest.raises(promotion_mod.PromotionError, match="object_bytes"):
+        machine.promote_to_hf_candidate()
+    assert port.commit_count == 0
+    assert not ledger.records()
+
+
+def test_card_only_proof_requires_a_genuinely_empty_upload():
+    projection = _build_projection(
+        artifacts=iter(()), outputs=[], output_equality_digest=oc.output_equality_digest([]),
+        object_bytes={},
+    )
+    machine, _, ledger = _machine(projection=projection)
+    _drive(machine, "report_pinned")
+    assert machine.journal.proof_for("hf_candidate")["object_integrity"] == {"card": "verified"}
+    object.__setattr__(projection, "object_bytes", {OBJ_DIGEST: OBJ_BYTES})
+    with pytest.raises(ledger_mod.LedgerError, match="object_integrity"):
+        machine.accept()
+    assert not ledger.records()
+    object.__setattr__(projection, "object_bytes", {})
+    machine.accept()
+    assert ledger.is_eligible(projection.run_id)
+
+
+def test_ledger_refuses_artifact_using_the_card_proof_key():
+    machine, _, ledger = _machine()
+    _drive(machine, "report_pinned")
+    # A hand-built journal can have consistent hashes and still claim that a
+    # single card entry covers both the dataset card and an invalid object.
+    projection = machine.projection
+    object.__setattr__(projection, "artifacts", (dict(projection.artifacts[0], content_digest="card"),))
+    object.__setattr__(projection, "object_bytes", {"card": OBJ_BYTES})
+    machine.journal.entries[0] = promotion_mod.PromotionJournal(projection).entry_for("emitted")
+    _replace_proof(machine.journal, "hf_candidate", object_integrity={"card": "verified"})
+    with pytest.raises(ledger_mod.LedgerError, match="object_integrity"):
+        ledger.append_publication(
+            projection=projection,
+            journal_entries=machine.journal.entries,
+            accepted_proof={
+                "verified_hf_revision": machine.candidate_revision,
+                "verified_report_commit": machine.journal.proof_for("report_pinned")["source_report_commit"],
+                "cross_system_verification": True,
+            },
+        )
+    assert not ledger.records()
+
+
+_INVALID_RECORD_VALUES = (
+    True, np.bool_(False), np.ma.masked, np.nan, None, np.int32(1),
+    np.timedelta64(1, "D"), np.datetime64("2026-01-01"), 1j, "bad", "",
+    datetime(2026, 1, 1), timedelta(days=1),
+)
+
+
+@pytest.mark.parametrize("field", [
+    "identity_context", "input_records", "artifacts", "outputs", "output_equality_digest",
+    "metric_observations", "object_bytes", "terminal_status", "metric_store", "evidence",
+])
+def test_projection_refuses_scalar_arguments(field):
+    for value in _INVALID_RECORD_VALUES:
+        with pytest.raises(projection_mod.ProjectionError, match=field):
+            _build_projection(**{field: value})
+
+
+@pytest.mark.parametrize("digest", _INVALID_RECORD_VALUES)
+def test_projection_refuses_invalid_artifact_digests(digest):
+    with pytest.raises(projection_mod.ProjectionError, match="content_digest"):
+        _build_projection(artifacts=[dict(_artifact_record(), content_digest=digest)])
+
+
+def test_projection_refuses_missing_digest_field():
+    with pytest.raises(projection_mod.ProjectionError, match="content_digest"):
+        _build_projection(artifacts=iter([{}, {}]))
+
+
+@pytest.mark.parametrize("field", ["state", "proof", "projection"])
+def test_cross_check_refuses_invalid_arguments(field):
+    machine, _, _ = _machine()
+    _drive(machine, "hf_candidate")
+    args = dict(state="hf_candidate", proof=machine.journal.proof_for("hf_candidate"),
+                projection=machine.projection)
+    for value in _INVALID_RECORD_VALUES:
+        args[field] = value
+        with pytest.raises(promotion_mod.PromotionError, match=field):
+            promotion_mod._cross_check(**args)
 
 
 def test_recovery_refuses_unchanged_revision(monkeypatch):
