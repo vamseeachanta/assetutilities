@@ -1,6 +1,8 @@
 """End-to-end comparisons in a disposable repository with a dirty checkout."""
 
+from contextlib import chdir
 import csv
+from datetime import datetime, timedelta
 import io
 import json
 import os
@@ -208,6 +210,48 @@ def test_calc():
         self.assertIn("| shared | test_demo.py::test_calc | call |", output)
         self.assertIn("RuntimeWarning", output)
 
+    def test_sibling_targets_use_local_policy_until_common_setup(self):
+        self.write("a/pytest.ini", "[pytest]\nfilterwarnings = error::RuntimeWarning\n")
+        self.write("a/test_demo.py", """import warnings
+
+def test_calc():
+    warnings.warn("invalid value encountered in divide", RuntimeWarning)
+""")
+        self.write("b/test_b.py", "def test_b(): pass\n")
+        self.git("add", "a", "b")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                 "commit", "-qm", "sibling targets")
+        # A common setup.py takes priority over per-target configuration.
+        self.write("setup.py", "")
+        self.git("add", "setup.py")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                 "commit", "-qm", "common setup")
+        self.config.update(targets=["b/test_b.py", "a/test_demo.py"], dependency_paths={})
+        output = self.compare(TESTS)
+        self.assertIn("Selected nodes: 2 baseline, 2 candidate", output)
+        self.assertIn("| resolved | a/test_demo.py::test_calc | call | RuntimeWarning", output)
+        self.assertIn("| a/test_demo.py::test_calc | failed | passed |", output)
+        self.assertNotIn("b/test_b.py", output)
+
+    def test_cache_fixture_reports_new_failure_with_private_cache(self):
+        self.write("pytest.ini", (ROOT / "pytest.ini").read_text(encoding="utf-8"))
+        for expected in (0, 1):
+            self.write("test_rate.py", f"""from pathlib import Path
+
+def test_rate(cache, pytestconfig):
+    assert Path(pytestconfig.getini("cache_dir")).parent == Path.cwd().parent
+    assert cache.get("rates/default", 0) == {expected}
+    cache.set("rates/default", 1)
+""")
+            self.git("add", "pytest.ini", "test_rate.py")
+            self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                     "commit", "-qm", "cache expectation")
+        self.config.update(targets=["test_rate.py"], dependency_paths={})
+        output = self.compare(TESTS)
+        self.assertIn("| new | test_rate.py::test_rate | call |", output)
+        self.assertIn("| test_rate.py::test_rate | passed | failed |", output)
+        self.assertNotIn("| setup |", output)
+
     @unittest.skipIf(pytest.version_tuple < (8, 1), "pyproject fallback requires pytest 8.1")
     def test_snapshot_pyproject_fallback_stays_inside_nested_target(self):
         self.write("nested/pyproject.toml", '[project]\nname = "demo"\n')
@@ -243,19 +287,24 @@ def test_calc():
             with unittest.mock.patch.object(Path, "cwd", return_value=source), \
                     unittest.mock.patch.object(tempfile, "gettempdir", return_value=str(scratch)):
                 for root in (source, scratch):
-                    path = str(root / "missing.csv")
-                    error = FileNotFoundError(2, "No such file or directory", path)
-                    crash = SimpleNamespace(message=f"FileNotFoundError: {error}")
-                    report = SimpleNamespace(nodeid="test_demo.py::test_read",
-                                             longrepr=SimpleNamespace(reprcrash=crash))
-                    evidence.record(report, "call")
+                    path = root / "missing.csv"
+                    error = FileNotFoundError(2, "No such file or directory", str(path))
+                    for message in (f"FileNotFoundError: {error}", f"ValueError: {path}",
+                                    f"ValueError: {path.as_posix()}",
+                                    f"assert WindowsPath('{path.as_posix()}').is_file()"):
+                        crash = SimpleNamespace(message=message)
+                        report = SimpleNamespace(nodeid="test_demo.py::test_read",
+                                                 longrepr=SimpleNamespace(reprcrash=crash))
+                        evidence.record(report, "call")
             runs.append(vars(evidence))
         output = module["failure_report"](["old", "new"], {}, *runs)
-        self.assertEqual(output.count("| shared |"), 2, output)
+        self.assertEqual(output.count("| shared |"), 8, output)
         self.assertNotIn("| new |", output)
         self.assertNotIn("| resolved |", output)
         self.assertIn(r".\\\\missing.csv", output)
         self.assertIn(r"&lt;tmp>\\\\missing.csv", output)
+        self.assertIn("WindowsPath('./missing.csv')", output)
+        self.assertIn("WindowsPath('&lt;tmp>/missing.csv')", output)
 
     def test_parent_pytest_config_does_not_change_node_ids(self):
         parent = self.root / "parent"
@@ -309,6 +358,42 @@ def test_calc():
         self.config.update(targets=["test_numbers.py"],
                            dependency_paths={"digitalmodel": "missing"})
         self.compare(TESTS, ok=False)
+
+    def test_worker_rejects_invalid_paths_targets_and_reports(self):
+        import numpy as np
+
+        module = runpy.run_path(str(SCRIPT))
+        options = module["pytest_options"]
+        record = module["Evidence"]().record
+        report = SimpleNamespace(nodeid="test_numbers.py::test_same", longrepr="failed")
+        source = self.root / "export"
+        self.write("export/sample.py", "")
+        targets = ["sample.py"]
+        for bad in (True, np.bool_(False), np.ma.masked, np.nan, None, np.int32(1),
+                    timedelta(seconds=1), datetime(2026, 12, 27),
+                    np.timedelta64(1, "ns"), np.datetime64("2026-12-27"), 1j,
+                    np.ma.masked_all((3, 1)), "bad\ntext"):
+            with self.subTest(value=repr(bad)), chdir(source):
+                for args in ((bad, self.root, targets), (source, bad, targets),
+                             (source, self.root, bad), (source, self.root, [bad])):
+                    with self.assertRaises(ValueError):
+                        options(*args)
+                with self.assertRaises(ValueError):
+                    record(bad, "call")
+                with self.assertRaises(ValueError):
+                    record(report, bad)
+                with self.assertRaises(ValueError):
+                    record(SimpleNamespace(nodeid=bad, longrepr="failed"), "call")
+                with self.assertRaises(ValueError):
+                    module["run_tests"](targets, bad)
+                with self.assertRaises(ValueError):
+                    module["run_tests"]([bad], self.root)
+        for target in ("::test_same", "sample.py::"):
+            with chdir(source), self.assertRaises(ValueError):
+                options(source, self.root, [target])
+        for detail in (None, True, np.nan, "", "   "):
+            with self.assertRaises(ValueError):
+                record(SimpleNamespace(nodeid=report.nodeid, longrepr=detail), "call")
 
 
 if __name__ == "__main__":

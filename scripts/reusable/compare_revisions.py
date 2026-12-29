@@ -7,10 +7,10 @@ Use deterministic functions in src/ or the repository root with JSON-compatible
 arguments and results. Snapshots omit symlinks and untracked files. Supply
 abs_tol and rel_tol per case. Neither tolerance hides the underlying values.
 For pytest, map dependency names to import directories in dependency_paths.
-Use {} for no extra packages. Pytest discovers configuration within the snapshot
-using the installed version's rules. The snapshot root fixes node IDs and limits
-conftest lookup. Failure signatures replace literal and escaped snapshot and
-temporary paths with stable prefixes.
+Use {} for no extra packages. Pytest selects configuration inside the snapshot
+before the worker fixes the node ID root and limits conftest lookup. Each run
+has a private pytest cache outside the export. Failure signatures replace the
+snapshot and scratch roots in native, escaped and forward-slash paths.
 Unquoted YAML times such as 12:30 are refused (YAML 1.1
 reads them as base-60 numbers); quote them to pass text.
 Resolved means a failure signature disappeared.
@@ -193,17 +193,22 @@ class Evidence:
         self.nodes = {item.nodeid: "unrun" for item in session.items}
 
     def record(self, report, phase):
-        """Record a failed pytest collection, setup, call or teardown report."""
+        """Take a failed pytest report with a printable node ID and its pytest phase."""
         require(isinstance(phase, str) and phase in ("collection", "setup", "call", "teardown"),
                 "invalid pytest phase")
-        require(isinstance(getattr(report, "nodeid", None), str) and hasattr(report, "longrepr"),
+        require(isinstance(getattr(report, "nodeid", None), str) and report.nodeid.isprintable(),
                 "invalid pytest report")
-        crash = getattr(report.longrepr, "reprcrash", None)
-        message = crash.message if crash else str(report.longrepr).strip().splitlines()[-1]
-        # OSError formats filenames with repr(), doubling Windows separators.
+        detail = getattr(report, "longrepr", None)
+        crash = getattr(detail, "reprcrash", None)
+        message = getattr(crash, "message", None) if crash else getattr(report, "longreprtext", detail)
+        require(isinstance(message, str) and message.strip(), "missing pytest failure detail")
+        if not crash:
+            message = message.strip().splitlines()[-1]
+        # OSError escapes backslashes, while WindowsPath repr uses slashes.
         # Replace the snapshot first because it lies under the temporary root.
         for root, label in ((str(Path.cwd()), "."), (tempfile.gettempdir(), "<tmp>")):
-            message = message.replace(repr(root)[1:-1], label).replace(root, label)
+            for spelling in (repr(root)[1:-1], root, root.replace("\\", "/")):
+                message = message.replace(spelling, label)
         message = re.sub(r" at 0x[0-9a-fA-F]+>", ">", message)
         self.failures.append((report.nodeid, phase, " ".join(message.split())))
 
@@ -219,7 +224,7 @@ class Evidence:
 
 
 def pytest_options(source, scratch, targets):
-    """Take the export and private parent Paths and validated relative pytest targets."""
+    """Take the export and private parent Paths and a nonempty list of relative targets."""
     import pytest
     from _pytest.config import findpaths
 
@@ -229,27 +234,27 @@ def pytest_options(source, scratch, targets):
     for target in targets:
         require(isinstance(target, str) and target.isprintable() and target.strip()
                 and not target.startswith(("-", "@")), "invalid pytest target")
-        path = Path(target.split("::")[0])
-        require(not path.is_absolute() and ".." not in path.parts and (source / path).exists(),
+        base = target.split("::", 1)[0]
+        path = Path(base)
+        require(base and "\\" not in base and ":" not in base and not target.endswith("::")
+                and not path.is_absolute() and ".." not in path.parts and (source / path).exists(),
                 "expected a target in the snapshot")
-    options = [f"--rootdir={source}", f"--confcutdir={source}"]
-    # Stop pytest's own discovery before it reaches the host.
-    boundary = source.parent / "pytest.ini"
-    boundary.touch(exist_ok=False)
-    if pytest.version_tuple >= (8, 1):
-        # A bare pyproject is pytest's last resort. The boundary would outrank
-        # it, so restore the nearest one only if pytest found no real match.
-        start = findpaths.get_common_ancestor(source, findpaths.get_dirs_from_args(targets))
-        require(start.is_relative_to(source), "pytest target outside snapshot")
-        for directory in (start, *start.parents):
-            if directory == source.parent:
-                break
-            project = directory / "pyproject.toml"
-            if project.is_file():
-                if findpaths.locate_config(source, [start])[1] == boundary:
-                    options.extend(["-c", str(project)])
-                break
-    return options
+    # Relative Path.parents stops at ".". Let pytest do its entire search
+    # (including setup.py and sibling targets) before setting --rootdir.
+    setup = findpaths.determine_setup
+    overrides = {"override_ini": None} if "override_ini" in inspect.signature(setup).parameters else {}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(source)
+        patch.setattr(findpaths, "absolutepath", Path)
+        config = setup(inifile=None, args=targets, rootdir_cmd_arg=None,
+                       invocation_dir=Path("."), **overrides)[1]
+    if config is None:
+        config = scratch / "empty.ini"
+        config.touch(exist_ok=False)
+    else:
+        config = source / config
+    return [f"--rootdir={source}", f"--confcutdir={source}", "-c", str(config),
+            "-o", f"cache_dir={scratch / '.pytest_cache'}"]
 
 
 def run_tests(targets, scratch):
@@ -257,7 +262,7 @@ def run_tests(targets, scratch):
     import pytest
 
     evidence = Evidence()
-    code = pytest.main(["-p", "no:cacheprovider", "--color=no", "--continue-on-collection-errors",
+    code = pytest.main(["--color=no", "--continue-on-collection-errors",
                         *pytest_options(Path.cwd(), scratch, targets), "--", *targets], plugins=[evidence])
     require(code == 0 or (code == 1 and evidence.failures), f"pytest exited {code}")
     require("unrun" not in evidence.nodes.values(), "pytest left selected tests unrun")
