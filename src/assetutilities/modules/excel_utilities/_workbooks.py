@@ -18,7 +18,11 @@ from assetutilities.devtools._validation import _blank
 
 @contextmanager
 def _staged_output(target):
-    """Publish a finished workbook with a single same-filesystem replacement."""
+    """Publish a finished file at a nonblank text or text path-like target."""
+    if isinstance(target, os.PathLike):
+        target = os.fspath(target)
+    if _blank(target) or "\x00" in target:
+        raise ValueError("Expected a nonblank output path")
     target = Path(target)
     with TemporaryDirectory(dir=target.parent) as folder:
         staged = Path(folder) / target.name
@@ -44,7 +48,8 @@ def _sheet_name(names, name):
 def _formula_ranges(sheet: Worksheet):
     """Yield static references to an openpyxl worksheet in its parent workbook.
 
-    Refuse ambiguous ranges rather than assume they miss the guarded cells.
+    Refuse dependencies that cannot be bounded by static cell references.
+    Charts and conditional formatting can read cells on any worksheet.
     """
     if not isinstance(sheet, Worksheet):
         raise ValueError("Expected an openpyxl worksheet")
@@ -55,7 +60,14 @@ def _formula_ranges(sheet: Worksheet):
     tables = {key.casefold(): ref for key, ref in sheet.tables.items()}
     names = {(None, key.casefold()): v.attr_text for key, v in book.defined_names.items()}
     pending = []
+    # Cell formulas alone cannot establish what these workbook features read.
+    if book.chartsheets:
+        raise ValueError("Cannot verify chartsheet references")
     for ws in book.worksheets:
+        if ws._charts:
+            raise ValueError(f"Cannot verify chart references on {ws.title}")
+        if ws.conditional_formatting:
+            raise ValueError(f"Cannot verify conditional formatting on {ws.title}")
         scope = ws.title.casefold()
         for key, definition in ws.defined_names.items():
             names[scope, key.casefold()] = definition.attr_text
@@ -68,8 +80,10 @@ def _formula_ranges(sheet: Worksheet):
         if not isinstance(formula, str):  # Data tables have no formula text.
             raise ValueError("Cannot verify formula without text")
         for token in Tokenizer(formula).items:
-            # A range endpoint can share a token with the function name
-            # (CA1:OFFSET). Whitespace can separate the opening parenthesis.
+            # A token such as CA2:INDEX( hides one range endpoint. Never
+            # infer a range from the function's arguments alone.
+            if token.subtype == "OPEN" and ":" in token.value:
+                raise ValueError(f"Cannot verify formula range {token.value}")
             if token.subtype in ("OPEN", "RANGE") and re.search(
                 r"\b(?:OFFSET|INDIRECT)\(?$", token.value, re.I
             ):
@@ -123,7 +137,8 @@ def import_csv_sheets(target, template, imports):
     Replace A1:BZ1000 and the incoming CSV rectangle. Outside both, clear
     numeric cells and retain other cells. Keep standalone merged titles
     right of the CSV. Refuse labelled titles, detected references to these
-    titles or numbers, and ambiguous formulas during this check.
+    titles or numbers, and unresolved references during this check, including
+    charts, conditional formatting and function-based range endpoints.
     """
     if not isinstance(imports, (list, tuple)) or not imports:
         raise ValueError("imports must contain CSV path and sheet name pairs")

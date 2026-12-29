@@ -5,6 +5,8 @@ import operator
 import os
 import re
 import shutil
+from collections.abc import Mapping
+from contextlib import closing
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from fractions import Fraction
 import io as io_module
@@ -15,7 +17,8 @@ import matplotlib.colors as mcolors
 import numpy as np
 
 from loguru import logger
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.utils import get_column_letter, column_index_from_string
 from openpyxl.utils.cell import coordinate_from_string
 from openpyxl.utils.datetime import WINDOWS_EPOCH, to_excel
@@ -32,7 +35,7 @@ from assetutilities.calculations._checks import require_finite
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
 from assetutilities.devtools._validation import _blank
-from ._workbooks import copy_reference, import_csv_sheets
+from ._workbooks import _staged_output, copy_reference, import_csv_sheets
 
 rfe = ReadFromExcel()
 
@@ -125,7 +128,9 @@ def _display_value(value, number_format):
         if ops.casefold() in ("general", "@"):
             continue
         # The date detector alone also matches arbitrary words containing m or d.
-        if is_date_format(section) and re.fullmatch(r"(?:am/pm|a/p|[ymdhs0:.,/ -])+", ops, re.I):
+        if is_date_format(section) and re.fullmatch(
+            r"(?:am/pm|a/p|[ymdhs0:.,/ ()-])+", ops, re.I
+        ):
             continue
         if re.search(r'["\\\[\]_*a-df-z]', ops, re.I):
             raise ValueError(f"Invalid number format {number_format!r}")
@@ -403,60 +408,47 @@ class ExcelUtilities:
                     logger.debug(f"Excel did not close cleanly: {e}")
     
     def _export_with_openpyxl(self, io, file, io_basename, cfg):
-        """Export Excel ranges using openpyxl (no Excel required)"""
+        """Export configured A1 ranges, propagating formatting and write failures.
+
+        Accept a nonblank text workbook path or text path-like object, a
+        nonblank text basename and file and analysis configuration mappings.
+        Missing sheets and unreadable input workbooks are logged and skipped.
+        """
+        if isinstance(io, os.PathLike):
+            io = os.fspath(io)
+        if _blank(io) or "\x00" in io or _blank(io_basename) or "\x00" in io_basename:
+            raise ValueError("Expected a workbook path and basename")
+        if not isinstance(file, Mapping) or not isinstance(cfg, Mapping):
+            raise ValueError("Expected file and analysis configuration mappings")
+
         try:
-            # Load both versions - one for data, one for formulas
-            wb_data = load_workbook(io, data_only=True)  # This has calculated values where available
-            wb_formulas = load_workbook(io, data_only=False)  # This has formulas
-            
-            # Also keep a reference to both workbooks for cross-referencing
-            self.wb_data = wb_data
-            self.wb_formulas = wb_formulas
+            wb_data = load_workbook(io, data_only=True)
+            wb_formulas = load_workbook(io, data_only=False)
         except Exception as e:
             logger.error(f"Failed to load workbook {io}: {e}")
             return
-        
-        for sheetname in file["sheet_name"]:
-            if sheetname not in wb_data.sheetnames:
-                logger.warning(f"Sheet {sheetname} not found in {io}, skipping...")
-                continue
-            
-            ws_data = wb_data[sheetname]
-            ws_formulas = wb_formulas[sheetname]
-            
-            for array_range in file["range"]:
-                start_cell = array_range[0]
-                end_cell = array_range[1]
-                
-                output_basename = (
-                    io_basename + "_" + sheetname + "_" + 
-                    array_range[0] + array_range[1]
-                )
-                
-                for ext in file["output_extension"]:
-                    output_filename = output_basename + "." + ext
-                    if file["output_dir"] is not None and os.path.isdir(
-                        file["output_dir"]
-                    ):
-                        output_filename = os.path.join(
-                            file["output_dir"], output_filename
-                        )
-                    else:
-                        output_filename = os.path.join(
-                            cfg["Analysis"]["result_folder"], output_filename
-                        )
-                    
-                    try:
+
+        with closing(wb_data), closing(wb_formulas):
+            self.wb_data = wb_data
+            self.wb_formulas = wb_formulas
+            for sheetname in file["sheet_name"]:
+                if sheetname not in wb_data.sheetnames:
+                    logger.warning(f"Sheet {sheetname} not found in {io}, skipping...")
+                    continue
+
+                folder = file["output_dir"]
+                if folder is None or not os.path.isdir(folder):
+                    folder = cfg["Analysis"]["result_folder"]
+                for start, end in file["range"]:
+                    for ext in file["output_extension"]:
+                        name = f"{io_basename}_{sheetname}_{start}{end}.{ext}"
+                        output = os.path.join(folder, name)
                         self._export_range_as_image_openpyxl(
-                            ws_data, ws_formulas, wb_data, wb_formulas, start_cell, end_cell, output_filename
+                            wb_data[sheetname], wb_formulas[sheetname],
+                            wb_data, wb_formulas, start, end, output,
                         )
-                        logger.info(f"Exported {sheetname}!{start_cell}:{end_cell} to {output_filename}")
-                    except Exception as e:
-                        logger.error(f"Failed to export range to image: {e}")
-        
-        wb_data.close()
-        wb_formulas.close()
-    
+                        logger.info(f"Exported {sheetname}!{start}:{end} to {output}")
+
     def _evaluate_simple_formula(self, formula, wb, depth=0):
         """Evaluate simple Excel formulas for data extraction"""
         # Prevent infinite recursion
@@ -545,15 +537,22 @@ class ExcelUtilities:
     def _export_range_as_image_openpyxl(self, worksheet_data, worksheet_formulas, wb_data, wb_formulas, start_cell, end_cell, output_path):
         """Render an A1 range from the paired data and formula sheets to a file.
 
+        Accept openpyxl worksheets with their workbooks, ordered A1 cell
+        addresses and a nonblank text or text path-like output filename.
         Blank, logical, text and date/time cells bypass numeric formatting.
         """
-        
-        # Parse cell coordinates
+        for sheet, book in ((worksheet_data, wb_data), (worksheet_formulas, wb_formulas)):
+            if not isinstance(sheet, Worksheet) or not isinstance(book, Workbook) or sheet.parent is not book:
+                raise ValueError("Expected an openpyxl worksheet and its workbook")
+        if _blank(start_cell) or _blank(end_cell):
+            raise ValueError("Expected two A1 cell addresses")
         start_col_letter, start_row = coordinate_from_string(start_cell)
         end_col_letter, end_row = coordinate_from_string(end_cell)
         start_col = column_index_from_string(start_col_letter)
         end_col = column_index_from_string(end_col_letter)
-        
+        if start_col > end_col or start_row > end_row:
+            raise ValueError("Expected an ordered cell range")
+
         # Get actual column widths from Excel
         col_widths = []
         for col in range(start_col, end_col + 1):
@@ -801,6 +800,9 @@ class ExcelUtilities:
                 cell.set_linewidth(0.5)
         
         # Adjust layout and save
-        plt.tight_layout(pad=0.05)
-        plt.savefig(output_path, dpi=200, bbox_inches='tight', pad_inches=0.05)
-        plt.close(fig)
+        try:
+            plt.tight_layout(pad=0.05)
+            with _staged_output(output_path) as staged:
+                plt.savefig(staged, dpi=200, bbox_inches='tight', pad_inches=0.05)
+        finally:
+            plt.close(fig)

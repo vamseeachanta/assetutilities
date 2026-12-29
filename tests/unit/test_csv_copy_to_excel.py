@@ -12,6 +12,9 @@ import openpyxl
 import pandas as pd
 import pytest
 import yaml
+from openpyxl.chart import LineChart, Reference
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import PatternFill
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.table import Table
@@ -21,7 +24,7 @@ from assetutilities.modules.excel_utilities import (
     ExcelUtilities,
     ExcelUtilitiesParallel,
 )
-from assetutilities.modules.excel_utilities._workbooks import _formula_ranges, import_csv_sheets
+from assetutilities.modules.excel_utilities._workbooks import _formula_ranges, _staged_output, import_csv_sheets
 from assetutilities.modules.excel_utilities.excel_utilities_parallel import (
     ParallelProcessingConfig,
 )
@@ -526,7 +529,7 @@ def test_csv_refuses_to_change_formula_inputs(tmp_path, parallel, case, address)
 
 @pytest.mark.parametrize("parallel", [False, True])
 @pytest.mark.parametrize("case", [
-    "span", "table column", "offset", "range offset", "indirect", "csv", "header",
+    "span", "table column", "offset", "range offset", "indirect", "range index", "csv", "header",
 ])
 def test_ambiguous_factor_preserves_report(tmp_path, parallel, case):
     book = openpyxl.Workbook()
@@ -546,6 +549,8 @@ def test_ambiguous_factor_preserves_report(tmp_path, parallel, case):
         loads["CB2"] = "=OFFSET(CA1,1,0)*A2"
     elif case == "range offset":
         loads["CB2"] = "=SUM(CA1:OFFSET(CA1,1,0))*A2"
+    elif case == "range index":
+        loads["CB2"] = "=SUM(CA2:INDEX(CA3:CA10,1))*A2"
     elif case == "indirect":
         loads["CB2"] = '=INDIRECT("CA2")*A2'
     else:
@@ -567,6 +572,44 @@ def test_ambiguous_factor_preserves_report(tmp_path, parallel, case):
     else:
         group = {"target": {"template": template, "filename": report.name}, "csvs": [csv]}
         with pytest.raises(ValueError, match="(?i)formula"):
+            ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+    assert report.read_bytes() == before
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("dependency", ["conditional formatting", "chart", "chartsheet"])
+def test_csv_refuses_to_discard_warning_inputs(tmp_path, parallel, dependency):
+    book = openpyxl.Workbook()
+    loads = book.active
+    loads.title = "Loads"
+    loads["A2"] = 90
+    if dependency == "conditional formatting":
+        loads["CA1"], loads["CA2"] = "Load factor", 2
+        red = PatternFill("solid", fgColor="FF0000")
+        loads.conditional_formatting.add("A2", FormulaRule(formula=["$CA$2*A2>15"], fill=red))
+    else:
+        loads["CA1"] = "Allowable load (kN)"
+        loads["CA2"] = loads["CA3"] = 15
+        chart = LineChart()
+        chart.add_data(Reference(loads, min_col=loads["CA2"].column, min_row=2, max_row=3))
+        summary = (book.create_sheet if dependency == "chart" else book.create_chartsheet)("Summary")
+        summary.add_chart(chart)
+
+    report = tmp_path / "report.xlsx"
+    template = report if parallel else tmp_path / "template.xlsx"
+    _workbook(report, previous=[[123]])
+    book.save(template)
+    before = report.read_bytes()
+    (tmp_path / "new.csv").write_text("kN\n10\n")
+    csv = _group("new", report.name, "Loads")
+    if parallel:
+        result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(_cfg(tmp_path, [csv]))
+        outcome, = result["processing_results"]
+        assert not outcome["success"]
+        assert dependency in outcome["message"]
+    else:
+        group = {"target": {"template": template, "filename": report.name}, "csvs": [csv]}
+        with pytest.raises(ValueError, match=dependency):
             ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
     assert report.read_bytes() == before
 
@@ -631,6 +674,8 @@ def test_csv_import_refuses_invalid_arguments_before_writing(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match="worksheet"):
         list(_formula_ranges(invalid))
+    with pytest.raises(ValueError), _staged_output(invalid):
+        pytest.fail("invalid output path was accepted")
     report = tmp_path / "report.xlsx"
     _workbook(report, Loads=[[99]])
     before = report.read_bytes()

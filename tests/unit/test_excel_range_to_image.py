@@ -437,6 +437,35 @@ def test_serial_dates_and_times_refresh_the_entire_image(tmp_path, tables):
     assert (tmp_path / "book_data_A1A5.png").stat().st_size > 0
 
 
+@pytest.mark.parametrize("code", ["yyyy-mm-dd (ddd)", "dd-mmm-yyyy (ddd)", "h:mm (AM/PM)"])
+def test_parenthesized_date_refreshes_png(tmp_path, tables, code):
+    book, sheet = _book()
+    days = (datetime.date(2026, 1, 1) - datetime.date(1899, 12, 30)).days
+    book.create_sheet("inputs")["A1"] = np.int32(days)
+    sheet["A1"], sheet["B1"] = "=inputs!A1", 100
+    _export(tmp_path, book, ["A1", "B1"])
+    png = tmp_path / "book_data_A1B1.png"
+    before = png.read_bytes()
+    sheet["A1"].number_format = code
+    sheet["B1"] = np.int32(250)
+    _export(tmp_path, book, ["A1", "B1"])
+    assert tables[-1][0] == [["46023", "250.00"]]
+    assert png.read_bytes() != before
+
+
+def test_failed_image_export_raises_with_previous_png_intact(tmp_path):
+    book, sheet = _book()
+    sheet["A1"] = 100
+    _export(tmp_path, book, ["A1", "A1"])
+    png = tmp_path / "book_data_A1A1.png"
+    before = png.read_bytes()
+    sheet["A1"] = 250
+    sheet["A1"].number_format = "[>=oops]0"
+    with pytest.raises(ValueError, match="number format"):
+        _export(tmp_path, book, ["A1", "A1"])
+    assert png.read_bytes() == before
+
+
 @pytest.mark.parametrize("format_id", [41, 42, 43])
 def test_accounting_zero_refreshes_the_entire_image(tmp_path, tables, format_id):
     book, sheet = _book()
@@ -524,3 +553,54 @@ def test_conditional_fallback_preserves_reading(code, expected):
 def test_malformed_condition_is_refused(code):
     with pytest.raises(ValueError, match="number format"):
         excel_utilities._display_value(np.int32(7), code)
+
+
+@pytest.mark.parametrize("invalid", [
+    True, np.bool_(False), np.ma.masked, np.nan, None, 1j, datetime.timedelta(days=1),
+    datetime.datetime(2026, 1, 1), np.timedelta64(1, "ns"), np.datetime64("2026-01-01"), " ",
+])
+def test_image_export_rejects_invalid_arguments(tmp_path, invalid):
+    path = tmp_path / "book.xlsx"
+    openpyxl.Workbook().save(path)
+    for index in range(4):
+        args = [path, {}, "book", {}]
+        args[index] = invalid
+        with pytest.raises(ValueError):
+            ExcelUtilities()._export_with_openpyxl(*args)
+
+
+def test_image_write_error_propagates_without_publishing_partial_png(tmp_path, monkeypatch):
+    book, sheet = _book()
+    sheet["A1"] = 100
+    png = tmp_path / "book_data_A1A1.png"
+    png.write_bytes(b"previous image")
+
+    def fail_write(path, **kwargs):
+        with open(path, "wb") as stream:
+            stream.write(b"partial")
+        raise OSError("write failed")
+
+    monkeypatch.setattr(excel_utilities.plt, "savefig", fail_write)
+    with pytest.raises(OSError, match="write failed"):
+        _export(tmp_path, book, ["A1", "A1"])
+    assert png.read_bytes() == b"previous image"
+
+
+@pytest.mark.parametrize("invalid", [
+    True, np.bool_(False), np.ma.masked, np.nan, None, 1j, datetime.timedelta(days=1),
+    datetime.datetime(2026, 1, 1), np.timedelta64(1, "ns"), np.datetime64("2026-01-01"), " ",
+])
+def test_render_rejects_invalid_arguments(tmp_path, monkeypatch, invalid):
+    monkeypatch.chdir(tmp_path)
+    book, sheet = _book()
+    for index in range(7):
+        args = [sheet, sheet, book, book, "A1", "A1", tmp_path / "out.png"]
+        args[index] = invalid
+        with pytest.raises(ValueError):
+            ExcelUtilities()._export_range_as_image_openpyxl(*args)
+    assert not (tmp_path / "out.png").exists()
+
+
+def test_malformed_date_text_is_refused():
+    with pytest.raises(ValueError, match="number format"):
+        excel_utilities._display_value(np.int32(7), "hey")
