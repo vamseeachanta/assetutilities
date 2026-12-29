@@ -414,3 +414,60 @@ def test_numeric_formatting_rejects_invalid_inputs(invalid):
 def test_invalid_format_text_is_refused():
     with pytest.raises(ValueError, match="number format"):
         excel_utilities._display_value(np.int32(7), "not a format")
+
+
+def test_serial_dates_and_times_refresh_the_entire_image(tmp_path, tables):
+    book, sheet = _book()
+    inputs = book.create_sheet("inputs")
+    inputs["A1"] = datetime.time(12)
+    inputs["A2"] = (datetime.date(2026, 1, 1) - datetime.date(1899, 12, 30)).days
+    sheet["A1"] = 100
+    for row, code in enumerate(["h:mm", "[h]:mm:ss", "d-mmm-yy", "mm:ss.00"], 2):
+        cell = sheet.cell(row, 1, "=inputs!A2" if row == 4 else "=inputs!A1")
+        cell.number_format = code
+    _export(tmp_path, book, ["A1", "A5"])
+    sheet["A1"] = 250
+    inputs["A1"] = 12 / 24
+    inputs["A1"].number_format = "General"
+    _export(tmp_path, book, ["A1", "A5"])
+    assert len(tables) == 2
+    assert tables[0][0][1] == ["12:00:00"]
+    assert tables[1][0] == [["250.00"], ["0.5"], ["0.5"], ["46023"], ["0.5"]]
+    assert (tmp_path / "book_data_A1A5.png").stat().st_size > 0
+
+
+def test_image_selects_numeric_section_before_rounding(tmp_path, tables):
+    book, sheet = _book()
+    for row, (value, code) in enumerate([
+        (-0.49, "0;[Red]-0.00"),
+        (-0.004, "0%;[Red]-0.0%"),
+        (-0.49, '0";";-0.00'),
+        (-0.49, r"0\;;-0.00"),
+        (-0.004, "0;[Red]-0.0%"),
+        (np.int32(0), "0;[Red]-0.00;0.000;@"),
+        (np.int32(7), "0;[Red]-0.00;0.000;@"),
+    ], 1):
+        sheet.cell(row, 1, value).number_format = code
+    _export(tmp_path, book, ["A1", "A7"])
+    assert tables[0][0] == [
+        ["-0.49"], ["-0.4%"], ["-0.49"], ["-0.49"], ["-0.4%"], ["0.000"], ["7"]
+    ]
+
+
+def test_general_preserves_small_search_literals_and_readings(tmp_path, tables):
+    book, sheet = _book()
+    inputs = book.create_sheet("inputs")
+    for row, label in enumerate(["x", "y"], 1):
+        inputs[f"A{row}"] = label
+        sheet[f"A{row}"] = f'=IF(ISNUMBER(SEARCH("x",inputs!A{row})),0.0032,-0.00001)'
+    sheet["A3"] = 1.23456
+    sheet["A4"] = 0.0032
+    sheet["A4"].number_format = "0.00"
+    _export(tmp_path, book, ["A1", "A4"])
+    assert tables[0][0] == [["0.0032"], ["-0.00001"], ["1.23456"], ["0.00"]]
+
+
+@pytest.mark.parametrize("code", ["0;0;0;@;0", '0;"unclosed', "0;malformed", "bad0"])
+def test_malformed_number_sections_are_refused(code):
+    with pytest.raises(ValueError, match="number format"):
+        excel_utilities._display_value(np.int32(-7), code)

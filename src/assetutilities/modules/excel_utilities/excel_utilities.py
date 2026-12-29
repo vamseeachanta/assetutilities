@@ -18,6 +18,7 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter, column_index_from_string
 from openpyxl.utils.cell import coordinate_from_string
 from openpyxl.utils.datetime import WINDOWS_EPOCH, to_excel
+from openpyxl.styles.numbers import is_date_format
 from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
 
 try:
@@ -76,19 +77,32 @@ def _search_text(value, wb):
 def _display_value(value, number_format):
     """Format a finite real Excel reading using a text number format.
 
-    Accept Python and NumPy integers and floats. Use the first section of
-    a nonblank Excel format (General, text or numeric placeholders). Keep
-    the number for unsupported fractions and exponents instead of rounding
-    just one part.
+    Accept finite Python and NumPy integers and floats and nonblank Excel
+    format strings. Use the sign-specific section for numeric placeholders.
+    Preserve numeric date/time serials and unsupported fractions/exponents.
+    General keeps at least two decimal places without losing precision.
     """
     require_finite("value", value)
     if not isinstance(number_format, str) or not number_format.strip():
         raise ValueError(f"number_format must be non-empty text, got {number_format!r}")
 
-    # Quoted and escaped characters are literals, including percent signs.
-    code = number_format.split(";")[0]
-    operators = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", code).strip()
+    # Quoted and escaped semicolons do not start a new format section.
+    literal = r'"[^"]*"|\\.|\[[^\]]*\]'
+    sections = re.sub(literal, lambda m: m[0].replace(";", " "), number_format).split(";")
+    if len(sections) > 4 or re.search(r'["\\\[\]]', re.sub(literal, "", number_format)):
+        raise ValueError(f"Invalid number format {number_format!r}")
+
     number = Decimal(str(value))
+    index = 1 if number < 0 else 2 if not number else 0
+    code = sections[index] if index < len(sections) else sections[0]
+    operators = re.sub(literal, "", code).strip()
+    if operators.casefold() in ("general", "@", ""):
+        return f"{number:.2f}" if number.as_tuple().exponent >= -2 else f"{number:f}"
+    # openpyxl's date detector alone also matches arbitrary words containing m or d.
+    if is_date_format(code) and re.fullmatch(r"(?:am/pm|a/p|[ymdhs0:.,/ -])+", operators, re.I):
+        return str(value)
+    if re.search(r"[a-df-z]", operators, re.I):
+        raise ValueError(f"Invalid number format {number_format!r}")
     if "/" in operators:
         mixed = re.fullmatch(r"#\s+(\?+)/(\?+)", operators)
         if not mixed:
@@ -121,9 +135,7 @@ def _display_value(value, number_format):
 
     numeric = re.search(r"[0#?,]*\.?[0#?]+|[0#?,]*[0#?]", operators)
     if not numeric:
-        if operators.casefold() not in ("general", "@", ""):
-            raise ValueError(f"Invalid number format {number_format!r}")
-        return f"{float(value):.2f}"
+        raise ValueError(f"Invalid number format {number_format!r}")
     whole, _, fraction = numeric[0].partition(".")
     required = len(fraction) - len(fraction.lstrip("0"))
     places = len(fraction)

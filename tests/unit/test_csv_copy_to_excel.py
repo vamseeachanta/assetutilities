@@ -380,3 +380,80 @@ def test_path_template_imports_readings_and_blank_columns(tmp_path):
     ]
     assert _rows(report, "Notes") == [["keep"]]
     assert template.read_bytes() == before
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_csv_keeps_template_calculations_and_notes(tmp_path, parallel):
+    path = tmp_path / "report.xlsx"
+    book = openpyxl.Workbook()
+    loads = book.active
+    loads.title = "Loads"
+    loads["CA1"] = "Factored kN"
+    loads["CA2"] = "=2*A2"
+    loads["CB2"] = "Manual note"
+    loads["CC2"] = True
+    loads["A1001"] = "=SUM(A2:A1000)"
+    formula = '=IF(Loads!CA2>15,"FAIL","PASS")'
+    book.create_sheet("Summary")["A1"] = formula
+    book.save(path)
+    (tmp_path / "new.csv").write_text("kN\n10\n")
+    csv = _group("new", path.name, "Loads")
+    if parallel:
+        result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(_cfg(tmp_path, [csv]))
+        assert result["processing_results"][0]["success"]
+    else:
+        group = {"target": {"template": path.name, "filename": "out.xlsx"}, "csvs": [csv]}
+        ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+        path = tmp_path / "out.xlsx"
+    output = openpyxl.load_workbook(path)
+    loads = output["Loads"]
+    assert loads["CA2"].value == "=2*A2"
+    assert 2 * loads["A2"].value == 20 > 15
+    assert loads["A1001"].value == "=SUM(A2:A1000)"
+    assert loads["CB2"].value == "Manual note"
+    assert loads["CC2"].value is True
+    assert output["Summary"]["A1"].value == formula
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("reference", ["Loads!D1", "'loads'!$D$1", "C1:E1", None])
+def test_csv_refuses_ambiguous_merged_status(tmp_path, parallel, reference):
+    path = tmp_path / "report.xlsx"
+    book = openpyxl.Workbook()
+    loads = book.active
+    loads.title = "Loads"
+    loads["A2"] = 10
+    loads.merge_cells("D1:E1")
+    loads["D1"] = "PASS"
+    if reference == "C1:E1":
+        loads["A1001"] = '=COUNTIF(C1:E1,"PASS")'
+    else:
+        if reference in ("Loads!D1", None):
+            loads["C1"] = "Status"
+        if reference:
+            book.create_sheet("Summary")["A1"] = f'=IF({reference}="PASS","PASS","CHECK")'
+    book.save(path)
+    before = path.read_bytes()
+    (tmp_path / "new.csv").write_text("kN\n90\n")
+    csv = _group("new", path.name, "Loads")
+    if parallel:
+        result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(_cfg(tmp_path, [csv]))
+        assert not result["processing_results"][0]["success"]
+        assert "D1" in result["processing_results"][0]["message"]
+    else:
+        group = {"target": {"template": path.name, "filename": "out.xlsx"}, "csvs": [csv]}
+        with pytest.raises(ValueError, match="D1"):
+            ExcelUtilities().csv_copy_to_excel(_cfg(tmp_path, [group]))
+        assert not (tmp_path / "out.xlsx").exists()
+    assert path.read_bytes() == before
+
+
+def test_blank_sheet_name_preserves_the_template(tmp_path):
+    report = tmp_path / "report.xlsx"
+    _workbook(report, Loads=[[10]])
+    before = report.read_bytes()
+    _csv(tmp_path, "new", [90])
+    cfg = _cfg(tmp_path, [_group("new", report.name, "   ")])
+    result = ExcelUtilitiesParallel().csv_copy_to_excel_parallel(cfg)
+    assert not result["processing_results"][0]["success"]
+    assert report.read_bytes() == before
