@@ -38,8 +38,8 @@ rfe = ReadFromExcel()
 # need a cached value from Excel.
 _BRANCH = r'(?:"(?:[^"]|"")*"|[+-]?(?:\d+(?:\.\d*)?|\.\d+))'
 _SEARCH_IF = re.compile(
-    r'=IF\(ISNUMBER\(SEARCH\("([^"*?~]+)",\s*(\w+)!(\$?[A-Z]+\$?\d+)\)\),'
-    rf'\s*({_BRANCH}),\s*({_BRANCH})\)', re.IGNORECASE,
+    r'IF\(ISNUMBER\(SEARCH\("([^"*?~]+)",\s*(\w+)!(\$?[A-Z]+\$?\d+)\)\),'
+    rf'\s*({_BRANCH}),\s*', re.IGNORECASE,
 )
 
 
@@ -235,7 +235,9 @@ class ExcelUtilities:
 
         Each template must be an existing workbook named by nonblank text
         or a path-like object returning text, relative to the root or absolute.
+        Report missing CSVs after processing the other workbook groups.
         """
+        missing = []
         groups = cfg["data"]["groups"]
         for group in groups:
             analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
@@ -271,11 +273,13 @@ class ExcelUtilities:
                     csv["input"]["filename"], analysis_root_folder
                 )
                 if not found:
-                    logger.warning(f"File {path} not found. Skipping {target_file}")
+                    missing.append(str(path))
                     break
                 imports.append((path, csv["target"]["sheet_name"]))
             else:
                 import_csv_sheets(target_file, template_file, imports)
+        if missing:
+            raise FileNotFoundError(f"CSV not found: {', '.join(missing)}")
 
     def _export_with_xlwings(self, io, file, io_basename, cfg):
         """Export Excel ranges using xlwings (requires Excel)"""
@@ -452,22 +456,31 @@ class ExcelUtilities:
                 # This is a same-sheet reference, return it as-is to be handled later
                 return formula
             
-            match = _SEARCH_IF.fullmatch(formula)
-            if match:
-                pattern, sheet, address, yes, no = match.groups()
+            # Each false branch can be another SEARCH-based IF. Validate the
+            # entire chain before using a literal, even if the first test hits.
+            tests = []
+            pos = 1
+            while match := _SEARCH_IF.match(formula, pos):
+                tests.append(match.groups())
+                pos = match.end()
+            if not tests or not formula.endswith(")" * len(tests)):
+                return ""
+            branch = formula[pos:-len(tests)]
+            if not re.fullmatch(_BRANCH, branch):
+                return ""
+            for pattern, sheet, address, yes in tests:
                 cell = wb[sheet][address]
                 if cell.value is None or cell.data_type in ("f", "e"):
                     return None
                 text = _search_text(cell.value, wb)
                 if text is None:
                     return None  # Needs a value calculated by Excel.
-                branch = yes if pattern.casefold() in text.casefold() else no
-                if branch.startswith('"'):
-                    return branch[1:-1].replace('""', '"')
-                return float(branch)
-
-            # If we can't evaluate, return empty string instead of [Formula]
-            return ""
+                if pattern.casefold() in text.casefold():
+                    branch = yes
+                    break
+            if branch.startswith('"'):
+                return branch[1:-1].replace('""', '"')
+            return float(branch)
         except Exception as e:
             logger.debug(f"Could not evaluate formula {formula}: {e}")
             return ""

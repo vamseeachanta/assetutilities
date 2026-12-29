@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils import column_index_from_string
 
 
 @contextmanager
@@ -38,8 +39,8 @@ def import_csv_sheets(target, template, imports):
     """Replace the requested sheets as one transaction per workbook group.
 
     ``target`` is a workbook path and ``imports`` pairs CSV paths with nonempty
-    sheet names. Row one holds headers. Only merged text headings to the
-    right of the CSV survive replacement, along with the merge layout.
+    sheet names. Row one keeps merged text headings to the right of the CSV
+    and template labels and formulas beyond the original A1:BZ1000 block.
     ``template`` is ``None`` for a new workbook, or the path of an existing
     workbook to start from (the target itself is allowed: it is copied first).
     """
@@ -65,9 +66,16 @@ def import_csv_sheets(target, template, imports):
                         for area in sheet.merged_cells.ranges
                         if area.min_row == 1 and area.min_col > len(data.columns)
                     }
+                    last_header = max(len(data.columns), column_index_from_string("BZ"))
                     for cell in sheet._cells.values():
                         # Merged placeholders are read-only and always empty.
                         if cell.value is None:
+                            continue
+                        if (
+                            cell.row == 1
+                            and cell.column > last_header
+                            and cell.data_type in ("s", "f")
+                        ):
                             continue
                         if cell.data_type == "s" and cell.coordinate in headings:
                             continue

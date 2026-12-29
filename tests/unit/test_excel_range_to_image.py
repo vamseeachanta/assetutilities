@@ -229,6 +229,19 @@ def test_search_displays_the_selected_factor(tmp_path, tables):
     assert tables[0][0] == [["85%"], ["50%"]]
 
 
+def test_nested_search_displays_first_matching_literal(tmp_path, tables):
+    book, sheet = _book()
+    inputs = book.create_sheet("inputs")
+    for row, label in enumerate(["l015_l095", "case_L095", "other"], start=1):
+        inputs[f"A{row}"] = label
+        sheet[f"A{row}"] = (
+            f'=IF(ISNUMBER(SEARCH("l015",inputs!A{row})),0.15,'
+            f'IF(ISNUMBER(SEARCH("l095",inputs!A{row})),0.95,""))'
+        )
+    _export(tmp_path, book, ["A1", "A3"])
+    assert tables[0][0] == [["0.15"], ["0.95"], [""]]
+
+
 @pytest.mark.parametrize(
     "value,code,expected",
     [
@@ -241,6 +254,11 @@ def test_search_displays_the_selected_factor(tmp_path, tables):
         (0.49, "#.00", ".49"),
         (0.85, "#.00", ".85"),
         (1234.5, "#,##0.00", "1,234.50"),
+        (1234.56, "[$$-409]#,##0.00", "1,234.56"),
+        (0.45, "[$$-409]#,##0.00", "0.45"),
+        (12.34, "00.00", "12.34"),
+        (12.34, "#.00", "12.34"),
+        (12.34, "#.0", "12.3"),
         (0.125, "#%", "13%"),
         (0.125, "0.0%", "12.5%"),
         (2.5, "0.##", "2.5"),
@@ -349,9 +367,11 @@ def test_reference_keeps_an_excel_error(tmp_path, utility, error):
 
 
 @pytest.mark.parametrize("utility", [ExcelUtilities, ExcelUtilitiesParallel])
-def test_uncached_formula_preserves_the_target(tmp_path, utility):
+@pytest.mark.parametrize("formula", ["=40+2", "=B1+2"])
+def test_uncached_formula_preserves_the_target(tmp_path, utility, formula):
     book, sheet = _book("Loads")
-    sheet["B2"] = "=40+2"  # openpyxl saves no calculated result
+    sheet["B1"] = 40
+    sheet["B2"] = formula  # openpyxl saves no calculated result
     book.save(tmp_path / "loads.xlsx")
     target, summary = _book("Summary")
     summary["A3"] = 99

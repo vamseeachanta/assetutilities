@@ -107,7 +107,7 @@ def test_sequential_copy_replaces_old_values_and_leaves_other_sheets(tmp_path):
     assert _rows(tmp_path / "out.xlsx", "notes") == [["keep"]]
 
 
-def test_sequential_copy_skips_a_workbook_with_a_missing_csv(tmp_path):
+def test_sequential_copy_reports_missing_csv_after_other_groups(tmp_path):
     new = _csv(tmp_path, "new", [1])
     _workbook(tmp_path / "t.xlsx", data=[["old"]])
     csvs = [
@@ -119,7 +119,8 @@ def test_sequential_copy_skips_a_workbook_with_a_missing_csv(tmp_path):
         {"target": {"template": "t.xlsx", "filename": "bad.xlsx"}, "csvs": csvs},
         {"target": {"template": "t.xlsx", "filename": "good.xlsx"}, "csvs": csvs[1:]},
     ]
-    ExcelUtilities().excel_utility_router(cfg)
+    with pytest.raises(FileNotFoundError, match="absent.csv"):
+        ExcelUtilities().excel_utility_router(cfg)
     assert not (tmp_path / "bad.xlsx").exists()
     assert _rows(tmp_path / "good.xlsx", "data") == new
 
@@ -218,7 +219,8 @@ def test_sequential_failed_second_csv_preserves_report(tmp_path, missing):
     }
     cfg = _cfg(tmp_path, [group])
     if missing:
-        ExcelUtilities().csv_copy_to_excel(cfg)
+        with pytest.raises(FileNotFoundError, match="bad.csv"):
+            ExcelUtilities().csv_copy_to_excel(cfg)
     else:
         (tmp_path / "bad.csv").touch()
         with pytest.raises(pd.errors.EmptyDataError):
@@ -236,6 +238,8 @@ def test_replacement_clears_old_rows_and_columns(tmp_path, parallel, merged):
     if merged:
         book.active.merge_cells("A1001:B1001")
     book.active["CA2"] = 50
+    book.active["CB1"] = "Total kN"
+    book.active["CC1"] = "=SUM(A2:A1000)"
     book.save(path)
     (tmp_path / "new.csv").write_text("kN\n10\n")
     csv = _group("new", path.name, "data")
@@ -249,6 +253,8 @@ def test_replacement_clears_old_rows_and_columns(tmp_path, parallel, merged):
     sheet = openpyxl.load_workbook(path)["data"]
     assert sum(c.value or 0 for c in sheet["A"][1:]) == 10
     assert sheet["CA2"].value is None
+    assert sheet["CB1"].value == "Total kN"
+    assert sheet["CC1"].value == "=SUM(A2:A1000)"
 
 
 def test_merged_heading_survives_import(tmp_path):
