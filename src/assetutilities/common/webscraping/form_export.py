@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from io import StringIO
 from numbers import Integral
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 from loguru import logger
@@ -81,6 +81,7 @@ def request_data(cfg, item, step):
 def parse_export(body, item):
     """Accept rectangular UTF-8, comma-separated bytes with named columns.
 
+    Allow a trailing comma when the final field is empty in every record.
     Require data outside well/API numbers, well names and suffixes. Return
     these identifiers as text and parse decimals with round-trip precision.
     Headers containing semicolons, tabs or pipes are ambiguous. If an
@@ -131,6 +132,9 @@ def parse_export(body, item):
         source = StringIO(text, newline="")
         rows = (row for row in csv.reader(source, strict=True) if row)
         header = next(rows, [])
+        trailing_comma = header[-1:] == [""]
+        if trailing_comma:
+            header.pop()
         if not header or any(
             not name.strip() or name.startswith("Unnamed:") for name in header
         ):
@@ -152,6 +156,8 @@ def parse_export(body, item):
                 text_columns[i] = str
         observed = False
         for row in rows:
+            if trailing_comma and row.pop() != "":
+                raise ValueError("expected an empty trailing field")
             if len(row) != len(header):
                 raise ValueError("record width differs from header")
             for i, cell in enumerate(row):
@@ -168,19 +174,23 @@ def parse_export(body, item):
         if not observed:
             raise ValueError("expected at least one observation")
         source.seek(0)
-        frame = pd.read_csv(source, dtype=text_columns, float_precision="round_trip")
+        frame = pd.read_csv(
+            source,
+            dtype=text_columns,
+            float_precision="round_trip",
+            usecols=range(len(header)) if trailing_comma else None,
+        )
     except (ValueError, csv.Error) as exc:
         logger.error("Invalid CSV export for {}: {}", label, exc)
         return None
 
     if save:
         path = Path(directory) / f"{label}.csv"
-        temp = NamedTemporaryFile(dir=path.parent, delete=False)
-        pending = Path(temp.name)
-        try:
-            with temp:
-                temp.write(body)
+        # A private staging directory lets new files respect the caller's umask.
+        with TemporaryDirectory(dir=path.parent) as staging:
+            pending = Path(staging) / path.name
+            pending.write_bytes(body)
+            if path.is_file():
+                pending.chmod(path.stat().st_mode & 0o777)
             pending.replace(path)
-        finally:
-            pending.unlink(missing_ok=True)
     return frame

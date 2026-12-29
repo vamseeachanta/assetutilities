@@ -385,14 +385,17 @@ class TransformData:
     def linear(self, cfg: dict[str, Any]) -> dict[str, Any]:
         """Scale and shift finite real data using finite real scalar coefficients.
 
-        Accept a scalar, flat list, NumPy array or Series. Validate measurements
-        before arithmetic and widen integer arrays to avoid wraparound.
+        Accept a scalar, flat list, NumPy array, Series or DataFrame. Validate
+        measurements before arithmetic and widen integers to avoid wraparound.
         """
         scale = require_finite("scale", cfg["scale"])
         shift = require_finite("shift", cfg["shift"])
         data = cfg["data"]
         if isinstance(data, list):
             result = [require_finite("data", item) * scale + shift for item in data]
+        elif isinstance(data, pd.DataFrame):
+            values = data.astype(object).map(lambda item: require_finite("data", item))
+            result = values * scale + shift
         elif isinstance(data, (np.ndarray, pd.Series)):
             if data.dtype.kind in "iuf" and not np.ma.is_masked(data):
                 values = data.astype(float, copy=False)

@@ -1,5 +1,6 @@
 """Offline form submissions and CSV replacement for both scraping clients."""
 
+import os
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -133,6 +134,10 @@ def test_save_flag_respects_item_override(tmp_path, config, monkeypatch):
         b"well,depth\n101\n",
         b"well,depth\n101,42\n102\n",
         b"well,depth\n101,42,extra\n",
+        b"API,Depth,\n101,42,\n101,43,extra\n",
+        b"API,Depth,\n101,42\n",
+        b"API,,Depth\n101,,42\n",
+        b"API,Depth,\n101,,\n",
         b"well,depth\n,\n",
         b"well,depth\n101,\n",
         b"depth\n NaN \n",
@@ -149,6 +154,32 @@ def test_bad_records_cannot_replace_saved_measurements(tmp_path, body):
     frame = parse_export(body, {"label": "101", "output_dir": tmp_path})
     assert path.read_bytes() == original
     assert frame is None
+
+
+def test_trailing_commas_preserve_measurements_and_original_bytes(tmp_path):
+    body = b"API,Depth,\r\n00101,42,\r\n00101,43,\r\n"
+    item = {"label": "sample", "output_dir": tmp_path, "input_box": {"value": "00101"}}
+    frame = parse_export(body, item)
+    assert frame.columns.tolist() == ["API", "Depth"]
+    assert frame["API"].tolist() == ["00101", "00101"]
+    assert frame["Depth"].tolist() == [42, 43]
+    assert (tmp_path / "sample.csv").read_bytes() == body
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@pytest.mark.parametrize("existing_mode", [None, 0o640])
+def test_csv_permissions_follow_umask_or_existing_file(tmp_path, existing_mode):
+    path = tmp_path / "sample.csv"
+    if existing_mode is not None:
+        path.touch()
+        path.chmod(existing_mode)
+    previous = os.umask(0o002)
+    try:
+        parse_export(b"depth\n42\n", {"label": "sample", "output_dir": tmp_path})
+    finally:
+        os.umask(previous)
+    assert path.read_bytes() == b"depth\n42\n"
+    assert path.stat().st_mode & 0o777 == (existing_mode or 0o664)
 
 
 def test_quoted_records_and_an_empty_column_survive_export(tmp_path):

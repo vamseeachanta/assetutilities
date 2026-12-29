@@ -16,9 +16,19 @@ def test_linear_widens_integer_arrays_before_multiplication():
     np.testing.assert_array_equal(TransformData().linear(cfg)["data"], [40001, 60001])
 
 
+def test_linear_widens_dataframe_before_scaling_and_preserves_labels():
+    frame = pd.DataFrame(
+        [[20000, 30000]], index=["a"], columns=["P", "Q"], dtype="int16"
+    )
+    result = TransformData().linear({"data": frame, "scale": 2, "shift": 1})["data"]
+    expected = pd.DataFrame([[40001.0, 60001.0]], index=["a"], columns=["P", "Q"])
+    pd.testing.assert_frame_equal(result, expected)
+    assert frame.loc["a", "P"] == 20000
+
+
 @pytest.mark.parametrize("columns", [["v"], ["v", "v"]])
 def test_small_velocities_survive_export(columns):
-    velocities = [1.4e-10, 1.2e-11]
+    velocities = [1.4e-10, 1.2e-11, 1.4e-15, 2.6e-15]
     df = pd.DataFrame([[v] * len(columns) for v in velocities], columns=columns)
     rows = json.loads(Transform().dataframe_to_json(df, {"index": False}))
     assert [row["v"] for row in rows] == velocities
@@ -169,6 +179,8 @@ def test_linear_requires_finite_real_inputs(field, bad):
         np.ma.array([10, 20], mask=[False, True]),
         np.array([10, 20], dtype="timedelta64[ns]"),
         pd.Series([np.nan, np.nan]),
+        pd.DataFrame({"P": [1], "Q": [True]}),
+        pd.DataFrame({"P": [1], "Q": [np.inf]}),
         [np.int32(1), np.ma.masked],
         np.array([10, 2j], dtype=object),
     ],
