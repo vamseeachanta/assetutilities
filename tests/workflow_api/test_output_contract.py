@@ -873,10 +873,13 @@ def test_failure_signature_keeps_spaced_denominators(left, right):
     )
 
 
-def test_failure_signature_normalizes_paths_alongside_units():
+@pytest.mark.parametrize("left, right", [
+    ("cannot read file:///home/user-1/m.yml", "cannot read file:///home/user-2/m.yml"),
+    ("stress = 2 N /m2 in file:///tmp/a and /opt/results/a",
+     "stress = 2 N /m2 in file:///home/user/b and /var/log/b"),
+])
+def test_failure_signature_normalizes_paths(left, right):
     args = dict(phase="solve", code="overload")
-    left = "stress = 2 N /m2 in file:///tmp/a and /opt/results/a"
-    right = "stress = 2 N /m2 in file:///home/user/b and /var/log/b"
     assert output_contract.failure_signature(**args, detail=left) == (
         output_contract.failure_signature(**args, detail=right)
     )
