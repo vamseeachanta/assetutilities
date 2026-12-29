@@ -148,15 +148,12 @@ class ExcelUtilitiesParallel:
         return [self._process_single_group(group, cfg) for group in groups]
 
     def _process_single_group(self, group: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple[bool, str]:
-        """
-        Process a single group of CSV to Excel operations.
-        
-        Args:
-            group: Group configuration containing input and target information
-            cfg: Main configuration dictionary
-            
-        Returns:
-            Tuple of (success, message)
+        """Return success and a message for one CSV import.
+
+        The group and configuration are mappings. The group specifies a CSV
+        input and workbook target by nonblank text or text path-like filename,
+        and an optional nonblank sheet name (default Sheet1). The analysis
+        root in the configuration defaults to the working directory.
         """
         try:
             # Get analysis root folder or use current directory
@@ -189,8 +186,8 @@ class ExcelUtilitiesParallel:
                 return False, f"Input file {input_csv} not found"
 
             sheet_name = target_info.get("sheet_name", "Sheet1")
-            template = target_file if os.path.exists(target_file) else None
-            import_csv_sheets(target_file, template, [(input_csv, sheet_name)])
+            # Create a new workbook or stage a copy of the existing report.
+            import_csv_sheets(target_file, target_file, [(input_csv, sheet_name)])
 
             logger.info(f"Successfully copied {input_csv} to {target_file}:{sheet_name}")
             return True, f"Processed {input_csv} -> {target_file}:{sheet_name}"

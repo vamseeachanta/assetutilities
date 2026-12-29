@@ -19,6 +19,7 @@ from assetutilities.modules.excel_utilities import (
 )
 from assetutilities.modules.excel_utilities.excel_utilities import ExcelUtilities
 from openpyxl.styles import Font, PatternFill
+from openpyxl.styles.numbers import BUILTIN_FORMATS
 
 
 @pytest.fixture
@@ -434,6 +435,32 @@ def test_serial_dates_and_times_refresh_the_entire_image(tmp_path, tables):
     assert tables[0][0][1] == ["12:00:00"]
     assert tables[1][0] == [["250.00"], ["0.5"], ["0.5"], ["46023"], ["0.5"]]
     assert (tmp_path / "book_data_A1A5.png").stat().st_size > 0
+
+
+@pytest.mark.parametrize("format_id", [41, 42, 43])
+def test_accounting_zero_refreshes_the_entire_image(tmp_path, tables, format_id):
+    book, sheet = _book()
+    for row, value in enumerate([1250, 300], 1):
+        sheet.cell(row, 1, value).number_format = BUILTIN_FORMATS[format_id]
+    _export(tmp_path, book, ["A1", "A2"])
+    png = tmp_path / "book_data_A1A2.png"
+    before = png.read_bytes()
+    suffix = ".00" if format_id == 43 else ""
+    assert tables[0][0] == [["1,250" + suffix], ["300" + suffix]]
+    sheet["A2"] = np.int32(0)
+    _export(tmp_path, book, ["A1", "A2"])
+    assert len(tables) == 2
+    assert tables[1][0] == [["1,250" + suffix], ["0"]]
+    assert png.read_bytes() != before
+
+
+def test_numeric_zero_is_visible_for_a_literal_dash_section():
+    assert excel_utilities._display_value(np.int32(0), "0;0;-") == "0"
+
+
+def test_malformed_inactive_format_is_refused():
+    with pytest.raises(ValueError, match="number format"):
+        excel_utilities._display_value(np.int32(0), "0;bad;0")
 
 
 def test_image_selects_numeric_section_before_rounding(tmp_path, tables):

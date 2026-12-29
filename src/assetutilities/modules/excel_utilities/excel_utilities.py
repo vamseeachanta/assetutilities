@@ -30,6 +30,7 @@ except ImportError:
 from assetutilities.calculations._checks import require_finite
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
+from assetutilities.devtools._validation import _blank
 from ._workbooks import copy_reference, import_csv_sheets
 
 rfe = ReadFromExcel()
@@ -81,28 +82,37 @@ def _display_value(value, number_format):
     format strings. Use the sign-specific section for numeric placeholders.
     Preserve numeric date/time serials and unsupported fractions/exponents.
     General keeps at least two decimal places without losing precision.
+    Accounting padding is ignored and a zero is always visible.
     """
     require_finite("value", value)
-    if not isinstance(number_format, str) or not number_format.strip():
+    if _blank(number_format):
         raise ValueError(f"number_format must be non-empty text, got {number_format!r}")
 
-    # Quoted and escaped semicolons do not start a new format section.
-    literal = r'"[^"]*"|\\.|\[[^\]]*\]'
+    # Ignore quoted text, escapes, spacing (_) and fill (*) when looking
+    # for placeholders and section breaks, including the Accounting dash.
+    literal = r'"[^"]*"|[\\_*].|\[[^\]]*\]'
     sections = re.sub(literal, lambda m: m[0].replace(";", " "), number_format).split(";")
-    if len(sections) > 4 or re.search(r'["\\\[\]]', re.sub(literal, "", number_format)):
+    if len(sections) > 4:
         raise ValueError(f"Invalid number format {number_format!r}")
 
     number = Decimal(str(value))
     index = 1 if number < 0 else 2 if not number else 0
     code = sections[index] if index < len(sections) else sections[0]
+    for section in sections:
+        ops = re.sub(literal, "", section).strip()
+        if ops.casefold() in ("general", "@"):
+            continue
+        # The date detector alone also matches arbitrary words containing m or d.
+        if is_date_format(section) and re.fullmatch(r"(?:am/pm|a/p|[ymdhs0:.,/ -])+", ops, re.I):
+            continue
+        if re.search(r'["\\\[\]_*a-df-z]', ops, re.I):
+            raise ValueError(f"Invalid number format {number_format!r}")
+
     operators = re.sub(literal, "", code).strip()
-    if operators.casefold() in ("general", "@", ""):
+    if operators.casefold() in ("general", "@"):
         return f"{number:.2f}" if number.as_tuple().exponent >= -2 else f"{number:f}"
-    # openpyxl's date detector alone also matches arbitrary words containing m or d.
-    if is_date_format(code) and re.fullmatch(r"(?:am/pm|a/p|[ymdhs0:.,/ -])+", operators, re.I):
+    if is_date_format(code):
         return str(value)
-    if re.search(r"[a-df-z]", operators, re.I):
-        raise ValueError(f"Invalid number format {number_format!r}")
     if "/" in operators:
         mixed = re.fullmatch(r"#\s+(\?+)/(\?+)", operators)
         if not mixed:
@@ -135,7 +145,7 @@ def _display_value(value, number_format):
 
     numeric = re.search(r"[0#?,]*\.?[0#?]+|[0#?,]*[0#?]", operators)
     if not numeric:
-        raise ValueError(f"Invalid number format {number_format!r}")
+        return str(value)  # Literal-only section, e.g. a dash for zero.
     whole, _, fraction = numeric[0].partition(".")
     required = len(fraction) - len(fraction.lstrip("0"))
     places = len(fraction)
@@ -156,7 +166,7 @@ def _display_value(value, number_format):
         body = text.lstrip("-")
         if body == "0" or body.startswith("0."):
             body = body[1:]
-        text = sign + body if body else ""
+        text = sign + body if body else "0"
     return text + ("%" if "%" in code else "")
 
 

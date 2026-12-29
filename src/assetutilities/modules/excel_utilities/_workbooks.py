@@ -1,5 +1,6 @@
 """Workbook operations shared by both Excel routers."""
 
+import os
 import shutil
 from contextlib import contextmanager
 from pathlib import Path
@@ -9,6 +10,9 @@ import pandas as pd
 from openpyxl import Workbook, load_workbook
 from openpyxl.formula import Tokenizer
 from openpyxl.utils import column_index_from_string, range_boundaries
+from openpyxl.worksheet.worksheet import Worksheet
+
+from assetutilities.devtools._validation import _blank
 
 
 @contextmanager
@@ -36,82 +40,139 @@ def _sheet_name(names, name):
     return matches[0] if matches else name
 
 
+def _formula_ranges(sheet: Worksheet):
+    """Yield static Excel ranges on an openpyxl worksheet used by workbook formulas."""
+    if not isinstance(sheet, Worksheet):
+        raise ValueError("Expected an openpyxl worksheet")
+    book = sheet.parent
+    target = sheet.title.casefold()
+    # A local name shadows a workbook name. Expand each used definition once
+    # so aliases and cycles need no recursion or formula evaluation.
+    tables = {key.casefold(): ref for key, ref in sheet.tables.items()}
+    names = {(None, key.casefold()): v.attr_text for key, v in book.defined_names.items()}
+    pending = []
+    for ws in book.worksheets:
+        scope = ws.title.casefold()
+        for key, definition in ws.defined_names.items():
+            names[scope, key.casefold()] = definition.attr_text
+        for cell in ws._cells.values():
+            if cell.data_type == "f":
+                pending.append((scope, getattr(cell.value, "text", cell.value)))
+    expanded = set()
+    while pending:
+        origin, formula = pending.pop()
+        if not isinstance(formula, str):  # Data tables have no formula text.
+            continue
+        for token in Tokenizer(formula).items:
+            if token.subtype != "RANGE":
+                continue
+            tab, _, ref = token.value.rpartition("!")
+            tab = tab.strip("'").replace("''", "'").casefold() or origin
+            key = ref.casefold()
+            definition = names.get((tab, key), names.get((None, key)))
+            if definition is not None:
+                if (tab, key) not in expanded:
+                    expanded.add((tab, key))
+                    pending.append((tab, "=" + definition))
+                continue
+            # A structured reference can use part of a table from any
+            # sheet. Bound it by that table, without evaluating selectors.
+            table = tables.get(key.partition("[")[0])
+            if table:
+                ref = table
+            elif tab != target:
+                continue
+            try:
+                left, top, right, bottom = range_boundaries(ref)
+            except ValueError:
+                continue  # RANGE tokens also include non-coordinate names.
+            if ":" not in ref and (left is None or top is None):
+                continue  # A local variable such as LET's x is not column X.
+            if left is not None and left > right:
+                left, right = right, left
+            if top is not None and top > bottom:
+                top, bottom = bottom, top
+            yield left, top, right, bottom
+
+
 def import_csv_sheets(target, template, imports):
     """Replace the requested sheets as one transaction per workbook group.
 
-    ``target`` is an Excel file path. Each import pairs a local CSV path
-    with a nonblank text sheet name. Paths may be strings or path-like.
-    Outside both A1:BZ1000 and the incoming CSV, clear only old numeric
-    readings. Keep standalone merged titles right of the CSV. A preceding
-    label or an A1 formula reference makes a merged title ambiguous.
-    ``template`` is ``None`` for a new workbook, or the path of an existing
-    workbook to start from (the target itself is allowed: it is copied first).
+    Workbook and CSV paths are nonblank text or text path-like objects.
+    The template must exist unless it is the new target itself (parallel
+    creation). Imports are a list or tuple of CSV path and sheet name pairs.
+    Sheet names must be nonblank Excel titles.
+
+    Replace A1:BZ1000 and the incoming CSV rectangle. Outside both, clear
+    unreferenced numbers and retain other cells. Keep standalone merged
+    titles right of the CSV. Refuse a labelled title or a static formula
+    reference to a retained title or a number that would be cleared outside.
     """
-    if template is not None and not Path(template).is_file():
+    if not isinstance(imports, (list, tuple)) or not imports:
+        raise ValueError("imports must contain CSV path and sheet name pairs")
+    for pair in imports:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError("each import requires a CSV path and a sheet name")
+        _sheet_name((), pair[1])
+    for path in (target, template, *(csv for csv, _ in imports)):
+        if isinstance(path, os.PathLike):
+            path = os.fspath(path)
+        if _blank(path) or "\x00" in path:
+            raise ValueError(f"Expected a nonblank file path, got {path!r}")
+    target, template = Path(target), Path(template)
+    existing = template.is_file()
+    if not existing and template != target:
         raise FileNotFoundError(f"Template workbook {template!r} not found")
     with _staged_output(target) as staged:
-        if template is not None:
+        if existing:
             shutil.copy(template, staged)
         with pd.ExcelWriter(
             staged,
             engine="openpyxl",
-            mode="a" if template is not None else "w",
-            if_sheet_exists="overlay" if template is not None else None,
+            mode="a" if existing else "w",
+            if_sheet_exists="overlay" if existing else None,
         ) as writer:
             for csv_path, name in imports:
                 data = pd.read_csv(Path(csv_path))
                 name = _sheet_name(list(writer.sheets), name)
                 if name in writer.sheets:
                     sheet = writer.sheets[name]
-                    # iter_rows would allocate every gap in a sparse template.
+                    width = len(data.columns)
                     headings = {
-                        area.min_col: area.start_cell.coordinate
-                        for area in sheet.merged_cells.ranges
-                        if area.min_row == 1 and area.min_col > len(data.columns)
+                        area.start_cell for area in sheet.merged_cells.ranges
+                        if area.min_row == 1 and area.min_col > width
                         and area.start_cell.data_type == "s"
                     }
-                    if headings:
-                        # A label and its merged value can be a status field.
-                        # Never discard the label while publishing the value.
-                        for col, address in headings.items():
-                            if (
-                                col > len(data.columns) + 1
-                                and sheet.cell(1, col - 1).value is not None
-                            ):
-                                raise ValueError(f"Ambiguous merged text at {name}!{address}")
+                    for cell in headings:
+                        if (
+                            cell.column > width + 1
+                            and sheet.cell(1, cell.column - 1).value is not None
+                        ):
+                            raise ValueError(f"Ambiguous merged text at {name}!{cell.coordinate}")
 
-                        # A formula input could be a result, even in a title row.
-                        references = (
-                            (ws.title, token.value)
-                            for ws in writer.book.worksheets
-                            for cell in ws._cells.values() if cell.data_type == "f"
-                            for token in Tokenizer(cell.value).items if token.subtype == "RANGE"
-                        )
-                        for title, reference in references:
-                            tab, _, ref = reference.rpartition("!")
-                            tab = tab.strip("'").replace("''", "'") or title
-                            if tab.casefold() != name.casefold():
-                                continue
-                            left, top, right, _ = range_boundaries(ref)
-                            if top is not None and top > 1:
-                                continue
-                            for col, address in headings.items():
-                                if left is None or left <= col <= right:
-                                    raise ValueError(
-                                        f"Formula uses merged text at {name}!{address}"
-                                    )
-
+                    # Inspect only populated cells, even for very sparse templates.
+                    # Numbers inside the new CSV will be replaced, not discarded.
                     last_col = column_index_from_string("BZ")
+                    outside = {
+                        cell for cell in sheet._cells.values()
+                        if cell.value is not None and cell.data_type == "n"
+                        and (cell.row > 1000 or cell.column > last_col)
+                        and (cell.row > len(data) + 1 or cell.column > width)
+                    }
+                    guarded = headings | outside
+                    if guarded:
+                        for left, top, right, bottom in _formula_ranges(sheet):
+                            for cell in guarded:
+                                if (left is None or left <= cell.column <= right) and (
+                                    top is None or top <= cell.row <= bottom
+                                ):
+                                    raise ValueError(f"Formula uses {name}!{cell.coordinate}")
+
                     for cell in sheet._cells.values():
-                        # Merged placeholders are read-only and always empty.
-                        if cell.value is None:
+                        if cell.value is None or cell in headings:
                             continue
-                        if cell.row == 1 and cell.column in headings:
-                            continue
-                        outside = cell.row > 1000 or cell.column > last_col
-                        if outside and cell.data_type != "n":
-                            continue
-                        cell.value = None
+                        if cell in outside or (cell.row <= 1000 and cell.column <= last_col):
+                            cell.value = None
                 data.to_excel(writer, sheet_name=name, index=False)
 
 
