@@ -100,6 +100,43 @@ def test_nanosecond_interpolation(epoch_ns):
     assert mh.log_linear_interp(t + 5000, t, 1, t + 10000, 4) == pytest.approx(2.0)
 
 
+@pytest.mark.parametrize("fn", [mh.linear_interp, mh.table_interp_1d, mh.log_linear_interp])
+def test_float_midpoint_between_integer_nanoseconds(epoch_ns, fn):
+    a, b = epoch_ns - 5000, epoch_ns + 5000
+    x = (a + b) / 2
+    # The midpoint is representable. Rounding either endpoint first costs 120 ns.
+    assert int(x) == int(epoch_ns)
+    if fn is mh.table_interp_1d:
+        assert fn(x, [a, b], [0, 100]) == 50.0
+    elif fn is mh.log_linear_interp:
+        # 4 ** (log(x/a) / log(b/a)), evaluated with 65 decimal digits.
+        assert fn(x, a, 1, b, 4) == pytest.approx(2.000000000000002, rel=1e-15)
+    else:
+        assert fn(x, a, 0, b, 100) == 50.0
+
+
+@pytest.mark.parametrize("integrate", [mh.trapezoidal, mh.simpsons])
+@pytest.mark.parametrize("step", [100, -100])
+def test_float_midpoint_on_integer_grid(epoch_ns, integrate, step):
+    a, b = epoch_ns - step, epoch_ns + step
+    # NIST DLMF §3.5(i)–(ii). Integrating one gives the signed span.
+    assert integrate([a, (a + b) / 2, b], [1, 1, 1]) == 2 * step
+
+
+def test_integer_query_between_float_nanoseconds(epoch_ns):
+    # Each float endpoint is exact, but the query is only one ns from the left.
+    a, b = float(epoch_ns), float(epoch_ns + 256)
+    assert mh.linear_interp(epoch_ns + 1, a, 0, b, 256) == 1.0
+
+
+@pytest.mark.parametrize("integrate", [mh.trapezoidal, mh.simpsons])
+def test_integrate_across_large_signed_integers(integrate):
+    # Half the span is representable even though the full span exceeds float range.
+    bound = 10**308
+    xs = [-bound, bound] if integrate is mh.trapezoidal else [-bound, 0, bound]
+    assert integrate(xs, [0.5] * len(xs)) == pytest.approx(1e308)
+
+
 @pytest.mark.parametrize("fn", [mh.linear_interp, mh.log_linear_interp, mh.table_interp_1d])
 def test_query_before_first_nanosecond_rejected(epoch_ns, fn):
     t = epoch_ns
