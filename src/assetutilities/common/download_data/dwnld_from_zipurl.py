@@ -26,6 +26,15 @@ def _url_list(urls: Any) -> list[str]:
     return addresses
 
 
+def _read_member(archive, member):
+    with archive.open(member) as stream:
+        try:
+            return pd.read_csv(stream, sep=",", encoding="ISO-8859-1", low_memory=False)
+        except Exception as exc:
+            logger.warning(f"Could not read {member.filename} as CSV: {exc}")
+            return None
+
+
 class DownloadDataFromURL:
     def __init__(self):
         pass
@@ -49,31 +58,26 @@ class DownloadDataFromURL:
         r = requests.get(url, timeout=(5, 30))
         r.raise_for_status()  # Check if the download was successful
 
-        z = zipfile.ZipFile(io.BytesIO(r.content))
-
         output_dir = cfg["input_data"]["out_directory"]
-        outputs = {}
-        for file in z.namelist():
-            if file.endswith("/"):
-                continue
-            stem = os.path.splitext(os.path.basename(file))[0]
-            csv_filename = f"{base_name}_{stem}.csv"
-            key = os.path.normcase(csv_filename)
-            if key in outputs:
-                raise ValueError(f"Duplicate ZIP output: {csv_filename}")
-            outputs[key] = (file, csv_filename)
-
-        for file, csv_filename in outputs.values():
-            with z.open(file) as file:
-                try:
-                    df = pd.read_csv(
-                        file,
-                        sep=",",
-                        encoding="ISO-8859-1",
-                        low_memory=False,
-                    )
-                except Exception as e:
-                    logger.warning(f"Could not read {file.name} as CSV: {e}")
+        with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
+            outputs = {}
+            for member in archive.infolist():
+                stem, ext = os.path.splitext(os.path.basename(member.filename))
+                if member.is_dir() or ext.lower() == ".pdf":
                     continue
+                csv_filename = f"{base_name}_{stem}.csv"
+                key = os.path.normcase(csv_filename)
+                # Probe only potential collisions before writing any output.
+                # Keep member references, not all the decompressed tables.
+                if key in outputs:
+                    previous, _ = outputs[key]
+                    if _read_member(archive, member) is None:
+                        continue
+                    if _read_member(archive, previous) is not None:
+                        raise ValueError(f"Duplicate ZIP output: {csv_filename}")
+                outputs[key] = (member, csv_filename)
 
-                df.to_csv(os.path.join(output_dir, csv_filename), index=False)
+            for member, csv_filename in outputs.values():
+                df = _read_member(archive, member)
+                if df is not None:
+                    df.to_csv(os.path.join(output_dir, csv_filename), index=False)

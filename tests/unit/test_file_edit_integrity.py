@@ -1,6 +1,8 @@
 """File edits must preserve inputs and unrelated results."""
 
+import os
 from datetime import datetime, timedelta
+from stat import S_IMODE
 
 import numpy as np
 import pytest
@@ -25,6 +27,23 @@ def test_concatenate_into_input(tmp_path):
     cfg = {"Analysis": {"analysis_root_folder": tmp_path}}
     FileConcatenate().concatenate_one_set(cfg, [first, last], first)
     assert first.read_text() == "LOAD=50\nEND\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@pytest.mark.parametrize("existing_mode", [None, 0o640])
+def test_concatenation_preserves_permissions(tmp_path, existing_mode):
+    source, dest = tmp_path / "part.dat", tmp_path / "out.dat"
+    source.write_text("LOAD=50\n")
+    if existing_mode is not None:
+        dest.touch()
+        dest.chmod(existing_mode)
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path}}
+    previous = os.umask(0o002)
+    try:
+        FileConcatenate().concatenate_one_set(cfg, [source], dest)
+    finally:
+        os.umask(previous)
+    assert S_IMODE(dest.stat().st_mode) == (existing_mode or 0o664)
 
 
 def test_missing_input_preserves_destination(tmp_path):

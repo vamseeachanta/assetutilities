@@ -72,8 +72,27 @@ def test_all_depths_are_written(monkeypatch, tmp_path):
     assert (tmp_path / "wells_log.csv").read_text() == data
 
 
+@pytest.mark.parametrize("name,data", [
+    ("well.pdf", b"%PDF-1.7\n%%EOF\n"),
+    ("well.prj", b""),
+    ("well.txt", b'depth\n"unterminated\n'),
+])
+@pytest.mark.parametrize("sidecar_first", [True, False])
+def test_unreadable_sidecar_does_not_claim_csv(monkeypatch, tmp_path, name, data, sidecar_first):
+    csv = "depth\n50\n"
+    members = {name: data, "well.csv": csv}
+    if not sidecar_first:
+        members = dict(reversed(members.items()))
+    download_members(monkeypatch, tmp_path, members)
+    assert (tmp_path / "wells_well.csv").read_text() == csv
+
+
 def test_duplicate_outputs_rejected_before_extraction(monkeypatch, tmp_path):
-    members = {"A/log.csv": "depth\n50\n", "B/log.csv": "depth\n200\n"}
+    members = {
+        "other.csv": "x\n1\n",
+        "A/log.csv": "depth\n50\n",
+        "B/log.csv": "depth\n200\n",
+    }
     with pytest.raises(ValueError, match="wells_log.csv"):
         download_members(monkeypatch, tmp_path, members)
     assert not list(tmp_path.iterdir())

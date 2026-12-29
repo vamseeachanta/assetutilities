@@ -95,18 +95,18 @@ class FileConcatenate:
             ):
                 raise ValueError(f"{field} requires nonblank paths")
         # Keep inputs readable even when the destination is one of them.
-        temporary = tempfile.NamedTemporaryFile(
-            dir=Path(output_filename_path).parent, delete=False
-        )
-        try:
-            with temporary as wfd:
+        destination = Path(output_filename_path)
+        # A private staging directory lets new files inherit the normal umask.
+        with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+            temporary = Path(staging) / "output"
+            with temporary.open("wb") as wfd:
                 for f in input_files:
                     _, valid_file = is_file_valid_func(f, analysis_root_folder)
                     with open(valid_file, "rb") as fd:
                         shutil.copyfileobj(fd, wfd)
-            os.replace(temporary.name, output_filename_path)
-        finally:
-            Path(temporary.name).unlink(missing_ok=True)
+            if destination.is_file():
+                temporary.chmod(destination.stat().st_mode & 0o777)
+            os.replace(temporary, destination)
 
         return cfg
 
