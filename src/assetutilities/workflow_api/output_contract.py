@@ -492,19 +492,18 @@ _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
 _NUMBER_TOKEN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _SPACE = r"[^\S\r\n]"  # Includes nonbreaking spaces, without crossing lines.
 _BARE_RATE = re.compile(rf"(?P<value>{_NUMBER_TOKEN}){_SPACE}*(?P<unit>/[^\W\d_]\w*)")
-# Keep the product as written up to the slash or field boundary. Path
-# removal need not parse the multiplication notation inside a numerator.
-_NUMERATOR = r"(?![\d_])[\w°%][^/,:;=()'\"\r\n]*"
-# A path immediately after a unit can look like another denominator.
-# Reserve common Unix directory roots when another slash follows.
-_DENOMINATOR = r"/(?!(?:home|mnt|opt|tmp|usr|var)/)\w+"
-# A numerator allows adjacent denominators ("2 N /m2/s"). After a number
-# alone, keep spaced rates ("2 /s") but treat "exit 2 /tmp/log" as a path.
+# Preserve whole unit tokens. A dot or hyphen can join factors on either
+# side of the slash. Treat "at" as a location cue only before a directory.
+_DIRECTORY = r"/[\w.-]+/"
+_NUMERATOR = rf"(?!at{_SPACE}+{_DIRECTORY})(?![\d_])[\w°%][^/,:;=()'\"\r\n]*"
+# After a unit, keep chains like /m2/s except for common directory roots.
+# After a number alone, a spaced /a/b is a path, while /s is a rate.
+_DENOMINATOR = r"/(?!(?:home|mnt|opt|tmp|usr|var)/)[^\s,:;=()'\"]+"
 _VOL_UNIX_PATH = re.compile(
     rf"(?P<quantity>(?<!\w){_NUMBER_TOKEN}"
-    rf"(?:{_SPACE}*{_NUMERATOR}(?:{_DENOMINATOR}{_SPACE}*)*|(?:{_SPACE}+/\w+)*))"
-    r"(?![\w/-]|\.\w)"
-    r"|(?:(?<![\w./-])|(?<=file://))(?:/[\w.\-]+)+/?"
+    rf"(?:{_SPACE}*{_NUMERATOR}(?:{_DENOMINATOR}{_SPACE}*)*"
+    rf"|(?:{_SPACE}+(?!{_DIRECTORY})/[\w.-]+)*))"
+    r"|(?:(?<![\w./-])|(?<=file://))(?:/[\w.-]+)+/?"
 )
 
 # Markers after which the remainder of a file path is an importable module path.
@@ -555,7 +554,7 @@ def _normalize_frame(frame: Any) -> str:
     if not isinstance(frame, dict):
         raise OutputContractError("each frame must be a dict")
     for key in ("module", "file", "filename", "func", "name"):
-        if key in frame and (not isinstance(frame[key], str) or not frame[key].strip()):
+        if key in frame and not metrics._present(key, frame[key]):
             raise OutputContractError(f"frame {key} must be nonblank text")
     func = frame.get("func") or frame.get("name") or "<unknown>"
     module = frame.get("module")
@@ -579,8 +578,9 @@ def failure_signature(
     Bare rates such as ``2 /min`` are split into value and unit for hashing.
 
     Preserves denominators in ``2 m² /s``, ``2 kg m /s`` and ``2 N /m2/s``.
-    Products such as ``N.m`` and ``kN*m`` and nonbreaking spaces retain
-    their original spelling in the signature input.
+    Keeps the spelling of products such as ``N.m``, ``kN*m``, ``/m2.K`` and
+    ``/m-s``, including any nonbreaking spaces.
+    In ``code 2 at /scratch/job.log``, ``at`` introduces a path.
     Without a numerator, a spaced slash chain such as ``2 /a/b`` is read
     as a number followed by a path. After a unit, ``/home/``, ``/mnt/``,
     ``/opt/``, ``/tmp/``, ``/usr/`` and ``/var/`` still start paths. Use a file
@@ -591,9 +591,9 @@ def failure_signature(
     The result is versioned (``fsig-1:<hex>``).
     """
     for key, value in (("phase", phase), ("code", code)):
-        if not isinstance(value, str) or not value.strip():
+        if not metrics._present(key, value):
             raise OutputContractError(f"{key} must be nonblank text")
-    if not isinstance(detail, str) or (detail and not detail.strip()):
+    if not isinstance(detail, str) or (detail and not metrics._present("detail", detail)):
         raise OutputContractError("detail must be empty or nonblank text")
     if isinstance(frames, (str, bytes, dict)):
         raise OutputContractError("frames must be an iterable of frame dicts")

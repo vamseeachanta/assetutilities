@@ -865,6 +865,12 @@ def test_numeric_fields_require_finite_scalars_and_accept_numpy_integers(kind):
     ("D = 2 m²\u202f/s", "D = 2 m²\u202f/h"),
     ("M = 2\u00a0kN * m /s", "M = 2\u00a0kN * m /h"),
     ("2\u00a0/s", "2\u00a0/h"),
+    ("k = 2 W /m.K", "k = 2 W /mm.K"),
+    ("h = 2 W /m2.K", "h = 2 W /mm2.K"),
+    ("mu = 2 kg /m.s", "mu = 2 kg /m.h"),
+    ("q = 2 m3 /s.m", "q = 2 m3 /h.m"),
+    ("2 kg /m-s", "2 kg /m-h"),
+    ("2 at /s", "2 at /h"),
 ])
 def test_failure_signature_keeps_spaced_denominators(left, right):
     args = dict(phase="solve", code="overload")
@@ -874,6 +880,7 @@ def test_failure_signature_keeps_spaced_denominators(left, right):
 
 
 @pytest.mark.parametrize("left, right", [
+    ("code 2 at /scratch/u1/job.log", "code 2 at /scratch/u2/job.log"),
     ("cannot read file:///home/user-1/m.yml", "cannot read file:///home/user-2/m.yml"),
     ("stress = 2 N /m2 in file:///tmp/a and /opt/results/a",
      "stress = 2 N /m2 in file:///home/user/b and /var/log/b"),

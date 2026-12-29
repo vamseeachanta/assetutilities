@@ -930,6 +930,25 @@ def test_failed_projection_cannot_publish_metric_observations():
         _build_projection(terminal_status="reproducible_failure")
 
 
+def test_ledger_rejects_a_changed_area_unit_on_failure_replay():
+    projection = _build_projection(
+        terminal_status="reproducible_failure", metric_observations=[]
+    )
+    machine, _, ledger = _machine(projection=projection)
+    machine.validate()
+    args = dict(phase="solve", code="overload")
+    recorded = oc.failure_signature(**args, detail="h = 2 W /m2.K")
+    observed = oc.failure_signature(**args, detail="h = 2 W /mm2.K")
+    machine.replay(failure_evidence={
+        "failure_signature_equality": recorded == observed,
+        "curated_diagnostic_equality": True,
+    })
+    _drive(machine, "report_pinned")
+    with pytest.raises(ledger_mod.LedgerError, match="failure_signature_equality"):
+        machine.accept()
+    assert not ledger.records()
+
+
 def test_published_failure_cannot_be_relabelled_for_analysis():
     from assetutilities.workflow_api import report
 
