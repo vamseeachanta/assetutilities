@@ -45,9 +45,9 @@ from assetutilities.workflow_api import output_contract as oc
 from assetutilities.workflow_api import report as report_mod
 from assetutilities.workflow_api.report import is_exact_revision
 from assetutilities.workflow_api.publication import hf_port as hf_port_mod
+from assetutilities.workflow_api.publication.projection import RunProjection
 
 if TYPE_CHECKING:
-    from assetutilities.workflow_api.publication.projection import RunProjection
     from assetutilities.workflow_api.publication.ledger import Ledger
     from assetutilities.workflow_api.publication.egress import EgressGate
     from assetutilities.workflow_api.publication.hf_port import HfPort
@@ -225,6 +225,13 @@ def verify_journal(
 
 
 def _cross_check(state: str, proof: dict[str, Any], projection: RunProjection) -> None:
+    """Check a promotion state's proof dictionary against its run projection."""
+    if not isinstance(state, str) or state not in PROMOTION_STATES:
+        raise PromotionError("unknown promotion state")
+    if not isinstance(proof, dict):
+        raise PromotionError("proof must be a dictionary")
+    if not isinstance(projection, RunProjection):
+        raise PromotionError("expected a run projection")
     if state == "emitted":
         if proof.get("run_id") != projection.run_id:
             raise PromotionError("emitted proof run_id disagrees with the projection")
@@ -249,8 +256,11 @@ def _cross_check(state: str, proof: dict[str, Any], projection: RunProjection) -
             if not _is_approval(proof.get(channel)):
                 raise PromotionError(f"reviewed proof: {channel} is not an approval")
     if state == "hf_candidate":
-        expected = dict.fromkeys((*projection.object_digests(), "card"), "verified")
-        if proof["object_integrity"] != expected:
+        objects = projection.object_bytes.keys()
+        if not all(artifact._digest_ok(key) for key in objects):
+            raise PromotionError("hf_candidate proof: invalid object_integrity digest")
+        expected = dict.fromkeys(objects | {"card"}, "verified")
+        if objects != set(projection.object_digests()) or proof["object_integrity"] != expected:
             raise PromotionError("hf_candidate proof: object_integrity not fully verified")
         if not proof.get("captured_revision"):
             raise PromotionError("hf_candidate proof: no captured_revision")
@@ -399,9 +409,11 @@ class PromotionMachine:
         self.state = "reviewed"
 
     def promote_to_hf_candidate(self) -> None:
-        """reviewed -> hf_candidate. Gate C (before commit), commit, re-hash EVERY byte."""
+        """Upload a reviewed run with exactly its projected objects and verify every byte."""
         self._require_state("reviewed")
         objects = dict(self.projection.object_bytes)
+        if objects.keys() != set(self.projection.object_digests()):
+            raise PromotionError("object_bytes keys must match the projected artifact digests")
         card = self.projection.dataset_card()
         # Gate C fires BEFORE the commit so no un-scanned byte ever leaves.
         self.egress.gate_hf_upload(card=card, objects=objects)  # fail-closed
