@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
+from assetutilities.calculations._checks import require_finite
+
 
 class Transform:
     def numpy_interp(
@@ -253,15 +255,47 @@ class Transform:
     def get_transformed_df(
         self, cfg_transform: list[dict[str, Any]], df: pd.DataFrame
     ) -> pd.DataFrame:
+        """Replace each named column by ``value * scale + shift``.
+
+        Accepted inputs: ``scale`` and ``shift`` are finite real numbers,
+        NumPy integers and floats included. A cell is a finite real number or
+        text that pandas reads as one (a column keeps text when another row,
+        such as ``-``, is not a number, even after a filter removes that row).
+        A blank cell (float NaN, as ``read_csv`` gives it) stays missing.
+        Booleans, NumPy booleans, masked entries, None, durations, dates,
+        complex values, infinity and malformed text raise ``ValueError``
+        naming the field, or the column and row.
+        """
         transformed_df = df.copy()
         df_columns = list(df.columns)
         for transform_item in cfg_transform:
             column = transform_item["column"]
             if column in df_columns:
-                scale = transform_item["scale"]
-                shift = transform_item["shift"]
-                data = list(transformed_df[column])
-                transformed_df[column] = [item * scale + shift for item in data]
+                scale = require_finite("scale", transform_item["scale"])
+                shift = require_finite("shift", transform_item["shift"])
+                original = list(transformed_df[column])
+                parsed = list(
+                    pd.to_numeric(
+                        pd.Series(original, dtype=object).map(
+                            lambda v: v if isinstance(v, str) else np.nan
+                        ),
+                        errors="coerce",
+                    )
+                )
+                values = []
+                for row, (item, number) in enumerate(zip(original, parsed)):
+                    if isinstance(item, float) and np.isnan(item):
+                        values.append(np.nan)  # blank cell: no value to scale
+                        continue
+                    if isinstance(item, str):
+                        if np.isnan(number):
+                            raise ValueError(
+                                f"{column} row {row} must be a number, got {item!r}"
+                            )
+                        item = number
+                    value = require_finite(f"{column} row {row}", item)
+                    values.append(value * scale + shift)
+                transformed_df[column] = values
 
         return transformed_df
 

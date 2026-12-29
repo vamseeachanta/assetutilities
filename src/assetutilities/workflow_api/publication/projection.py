@@ -276,25 +276,47 @@ class RunProjection:
 # builder (strict identity + object integrity)
 # ---------------------------------------------------------------------------
 
+_OMITTED: Any = object()
+
+
 def build_projection(
     *,
     identity_context: dict[str, Any],
     input_records: Iterable[dict[str, Any]],
     artifacts: Iterable[dict[str, Any]],
-    outputs: Any,
+    outputs: Iterable[dict[str, Any]],
     output_equality_digest: dict[str, Any],
     metric_observations: Iterable[dict[str, Any]],
     object_bytes: Mapping[str, bytes],
-    terminal_status: str | None,
-    metric_store: Any = None,
-    evidence: dict[str, Any] | None = None,
+    terminal_status: str,
+    metric_store: Any = _OMITTED,
+    evidence: dict[str, Any] = _OMITTED,
 ) -> RunProjection:
-    """Build a strict-identity-bound :class:`RunProjection` from the five records."""
-    if terminal_status not in identity.IDENTITY_BEARING_STATUSES:
+    """Bind a clean identity context and output digest to a terminal run.
+
+    Records may be one-shot iterables of dictionaries. The object mapping must
+    contain exactly the artifacts' lowercase SHA-256 keys and matching raw bytes.
+    The status must be succeeded or reproducible_failure. Omit the optional
+    evidence dictionary or store with an is_registered method when unused.
+    """
+    if not isinstance(terminal_status, str) or not identity.mints_identity(terminal_status):
         raise ProjectionError(
             f"terminal_status {terminal_status!r} is not identity-bearing "
             f"{sorted(identity.IDENTITY_BEARING_STATUSES)}"
         )
+
+    if not isinstance(identity_context, dict):
+        raise ProjectionError("identity_context must be a dictionary")
+    if not isinstance(output_equality_digest, dict):
+        raise ProjectionError("output_equality_digest must be a dictionary")
+    if not isinstance(object_bytes, Mapping):
+        raise ProjectionError("object_bytes must map artifact digests to bytes")
+    if evidence is _OMITTED:
+        evidence = {}
+    elif not isinstance(evidence, dict):
+        raise ProjectionError("evidence must be a dictionary")
+    if metric_store is not _OMITTED and not callable(getattr(metric_store, "is_registered", None)):
+        raise ProjectionError("metric_store must provide is_registered")
 
     try:
         ident = identity.derive_run_identity(**identity_context)
@@ -302,6 +324,26 @@ def build_projection(
         raise ProjectionError(f"identity derivation failed: {exc}") from exc
 
     algorithm_id = identity_context["algorithm_id"]
+
+    # Validate and publish the same records, even for one-shot iterators.
+    snapshots = {}
+    for name, records in (
+        ("input_records", input_records), ("artifacts", artifacts),
+        ("outputs", outputs), ("metric_observations", metric_observations),
+    ):
+        if isinstance(records, (str, bytes, Mapping)):
+            raise ProjectionError(f"{name} must be an iterable of records")
+        try:
+            snapshots[name] = tuple(records)
+        except TypeError as exc:
+            raise ProjectionError(f"{name} must be an iterable of records") from exc
+        if not all(isinstance(record, dict) for record in snapshots[name]):
+            raise ProjectionError(f"{name} entries must be dictionaries")
+    input_records = snapshots["input_records"]
+    artifacts = snapshots["artifacts"]
+    outputs = snapshots["outputs"]
+    metric_observations = snapshots["metric_observations"]
+    object_bytes = dict(object_bytes)
 
     # strict bind: the input RECORDS must reproduce the identity's input_set_id
     records_digest = inputs.canonical_input_set_digest(input_records)
@@ -315,6 +357,8 @@ def build_projection(
     # object integrity: re-hash every artifact against the supplied bytes
     digests = set()
     for art in artifacts:
+        if not artifact._digest_ok(art.get("content_digest")):
+            raise ProjectionError("artifact must contain a valid SHA-256 content_digest")
         digest = art["content_digest"]
         digests.add(digest)
         if digest not in object_bytes:
@@ -326,6 +370,9 @@ def build_projection(
                 f"artifact {digest!r} bytes fail integrity at projection time: {exc}"
             ) from exc
 
+    if object_bytes.keys() != digests:
+        raise ProjectionError("object_bytes contains objects outside the projected artifacts")
+
     # every output artifact_ref must resolve to a projected artifact
     for out in outputs:
         for ref in out.get("artifact_refs", ()):
@@ -336,8 +383,6 @@ def build_projection(
                     "not present in the projection"
                 )
 
-    # Validate and publish the same observations even for a one-shot iterator.
-    metric_observations = tuple(metric_observations)
     for obs in metric_observations:
         if obs.get("run_id") != ident["run_id"]:
             raise ProjectionError(
@@ -349,7 +394,7 @@ def build_projection(
                 f"metric observation algorithm_id {obs.get('algorithm_id')!r} != "
                 f"{algorithm_id!r}"
             )
-        if metric_store is not None and not metric_store.is_registered(
+        if metric_store is not _OMITTED and not metric_store.is_registered(
             obs.get("metric_definition_id")
         ):
             raise ProjectionError(
