@@ -116,8 +116,10 @@ def test_limit_counts_quoted_blanks_and_multiline_fields(tmp_path, nrows):
 
 
 @pytest.mark.parametrize("delimiter,data", [
+    (",", "t,P\n0,130\n1,140\n   \n"),
     (None, "t,P\n0,130\n1,140\n"),
     (r"\s+", "t P\n0 130\n1 140\n"),
+    (r"\|\|", "t||P\n0||130\n1||140\n"),
     (r"\|+", "t||P\n0|130\n1||140\n"),
 ])
 def test_supported_delimiters(tmp_path, delimiter, data):
