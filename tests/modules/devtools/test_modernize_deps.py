@@ -129,6 +129,42 @@ def test_interpreter_constraint(tmp_path, pin):
     assert version.read_text() == pin + "\n"
 
 
+@pytest.mark.parametrize("constraint", [">=3.12.4", ">3.12.4,!=3.12.5,<3.12.7", "==3.12.15"])
+def test_minor_pin_allows_compatible_patch(tmp_path, constraint):
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nrequires-python = "{constraint}"\n')
+    pin = tmp_path / ".python-version"
+    pin.write_text("3.12\n")
+    assert migrate(tmp_path)["requires-python"] == constraint
+    assert pin.read_text() == "3.12\n"
+
+
+@pytest.mark.parametrize("pin, constraint", [
+    ("3.12.0", ">=3.12.4"), ("3.12", "!=3.12.*"), ("3.12", ">3.12.4,<3.12.5"),
+    ("3.12", "===3.11.1"),
+])
+def test_incompatible_python_pin_stops_before_writes(tmp_path, pin, constraint):
+    project = tmp_path / "pyproject.toml"
+    original = f'[project]\nrequires-python = "{constraint}"\n'
+    project.write_text(original)
+    (tmp_path / ".python-version").write_text(pin)
+    report = modernize_repository(tmp_path, backup=False)
+    assert not report["success"] and "conflicts" in report["errors"][0]
+    assert project.read_text() == original
+
+
+def test_mixed_dependency_group_survives_rerun(tmp_path):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        '[project]\nname = "demo"\nversion = "1"\n[dependency-groups]\n'
+        't = ["pytest"]\ndev = ["ruff", {include-group = "t"}, "black"]\n'
+    )
+    groups = tomllib.loads(path.read_text())["dependency-groups"]
+    (tmp_path / "requirements.txt").write_text("numpy\n")
+    for _ in range(2):
+        assert migrate(tmp_path)["dependencies"] == ["numpy"]
+        assert tomllib.loads(path.read_text())["dependency-groups"] == groups
+
+
 def test_conditional_dependency_round_trips(tmp_path):
     marker = 'tomli; python_version < "3.11"'
     (tmp_path / "requirements.txt").write_text(marker + "\n")

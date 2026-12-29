@@ -10,7 +10,7 @@ from typing import List, Dict, Tuple
 import tempfile
 import logging
 
-import toml
+import tomli_w
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import InvalidName, canonicalize_name
@@ -28,6 +28,24 @@ logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger(__name__)
 
 DEFAULT_PYTHON = "3.11"
+
+
+def _pin_matches(pin: str, constraint: SpecifierSet) -> bool:
+    """A major.minor request lets uv choose any compatible patch release."""
+    version = Version(pin)
+    if version in constraint:
+        return True
+    if not re.fullmatch(r"\d+\.\d+", pin):
+        return False
+
+    # Between constraint boundaries all final patches have the same result.
+    # Test zero, each boundary and its successor (strict bounds and exclusions).
+    patches = {0}
+    for spec in constraint:
+        boundary = Version(spec.version.removesuffix(".*"))
+        if boundary.release[:2] == version.release:
+            patches.update((boundary.micro, boundary.micro + 1))
+    return any(Version(f"{pin}.{patch}") in constraint for patch in patches)
 
 
 class DependencyModernizer:
@@ -186,7 +204,7 @@ class DependencyModernizer:
         version_file = self.repo_path / ".python-version"
         if version_file.exists():
             pin = version_file.read_text(encoding="utf-8").strip()
-            if Version(pin) not in constraint:
+            if not _pin_matches(pin, constraint):
                 raise ValueError(f".python-version {pin} conflicts with requires-python {constraint}")
         else:
             # Leave interpreter selection to uv and the project's requires-python.
@@ -226,7 +244,7 @@ class DependencyModernizer:
         elif not path.exists():
             extras[dev_key] = ["pytest>=7.0", "ruff", "black>=23.0"]
 
-        content = toml.dumps(config)
+        content = tomli_w.dumps(config)
         if tomllib.loads(content) != config:
             raise ValueError("Generated TOML did not preserve the project configuration")
         path.write_text(content, encoding="utf-8")

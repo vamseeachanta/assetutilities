@@ -1,6 +1,7 @@
 """Unit conversions refuse booleans and complex numbers (#369)."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from assetutilities.constants import conversions as c
@@ -25,6 +26,27 @@ def test_real_numbers_unchanged():
     assert c.psi_to_mpa(10.0) == pytest.approx(0.06894757293168361, rel=1e-15)
     assert c.ft_to_m(np.int64(2)) == pytest.approx(0.6096, rel=1e-15)
     np.testing.assert_allclose(c.ft_to_m(np.array([1.0, 2.0])), [0.3048, 0.6096], rtol=1e-15)
+
+
+@pytest.mark.parametrize("container", [pd.Series, pd.Index, pd.DataFrame])
+def test_pandas_lengths_keep_labels_and_promote_before_conversion(container):
+    # NIST SP 811 B.7.2 defines the international foot as exactly 0.3048 m.
+    feet = container([1, 2], dtype="float32")
+    if isinstance(feet, pd.DataFrame):
+        feet.columns = ["length"]
+    else:
+        feet.name = "length"
+    expected = feet.astype("float64") * 0.3048
+    assert c.ft_to_m(feet).equals(expected)
+
+
+@pytest.mark.parametrize("value", [
+    pd.Series([True]), pd.Index([1j]), pd.DataFrame({"a": [1], "b": [False]}),
+    pd.Series([pd.NA], dtype="Int64"), pd.DataFrame([np.inf]),
+])
+def test_pandas_invalid_magnitudes_refused_before_cast(value):
+    with pytest.raises(ValueError, match="^ft"):
+        c.ft_to_m(value)
 
 
 @pytest.mark.parametrize("convert, value, expected", [

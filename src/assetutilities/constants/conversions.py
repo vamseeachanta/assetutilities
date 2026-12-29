@@ -4,8 +4,9 @@
 """Finite conversions. Forces, distances and gauge pressures may be signed.
 
 Mass is non-negative. Temperatures are absolute readings with a lower limit
-of 0 K, -273.15 °C or -459.67 °F. Supply real scalars or numeric NumPy
-arrays. Invalid inputs raise ValueError.
+of 0 K, -273.15 °C or -459.67 °F. Supply real scalars, numeric NumPy
+arrays or numeric pandas Series, Index or DataFrame inputs. Invalid inputs
+raise ValueError.
 """
 from numbers import Number
 
@@ -24,12 +25,20 @@ def _magnitude(name, value, minimum=None):
     else:
         import numpy as np
 
-        if isinstance(value, np.ndarray) and value.dtype.kind in "iuf":
-            value = value.astype(np.result_type(value.dtype, np.float64), copy=False)
+        if isinstance(value, np.ndarray):
+            if value.dtype.kind in "iuf":
+                value = value.astype(np.result_type(value.dtype, np.float64), copy=False)
         else:
-            # Preserve the indexed errors for invalid elements.
-            _check_magnitude(name, value, minimum)
-            raise ValueError(f"{name} must be a real number or NumPy array")
+            import pandas as pd
+
+            if not isinstance(value, (pd.Series, pd.Index, pd.DataFrame)):
+                _check_magnitude(name, value, minimum)
+                raise ValueError(f"{name} must be a real scalar or numeric array")
+            # Check each column before casting can turn flags or dates into numbers.
+            dtypes = value.dtypes if isinstance(value, pd.DataFrame) else [value.dtype]
+            if any(dtype.kind not in "iuf" for dtype in dtypes):
+                raise ValueError(f"{name} must hold real numbers")
+            value = value.astype(np.float64)
     _check_magnitude(name, value, minimum)
     return value
 
