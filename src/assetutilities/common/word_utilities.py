@@ -48,13 +48,14 @@ class WordUtilities:
 
         df = pd.read_csv(input_csv, dtype=str, keep_default_na=False)
 
-        # Retain decimal rounding only for numeric columns without padded IDs.
+        # Large integer IDs lose digits if converted through a float.
         for col in df.columns:
-            if df[col].str.match(r"[+-]?0\d").any():
+            decimals = df[col].str.contains(r"[.eE]")
+            if not decimals.any() or df[col].str.match(r"[+-]?0\d").any():
                 continue
             numbers = pd.to_numeric(df[col], errors="coerce")
-            if numbers.dtype.kind == "f" and numbers.notna().all():
-                df[col] = numbers.round(2)
+            if (numbers.notna() | df[col].eq("")).all():
+                df.loc[decimals, col] = numbers[decimals].round(2).astype(str)
 
         doc = Document()
 

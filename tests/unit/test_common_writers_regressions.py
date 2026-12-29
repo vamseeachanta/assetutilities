@@ -174,7 +174,8 @@ class TestWorkbooks:
             (2, ["Load"]),
             (1, ["Load", "Other"]),
             (1, [""]),
-            (1, ["Load/Limit"]),
+            (1, ["Load/A"]),
+            (2, ["Load", "Case[1]"]),
             (2, ["Load", "Limit\\kN"]),
             (1, ["x" * 32]),
             (1, ["'Load"]),
@@ -187,11 +188,13 @@ class TestWorkbooks:
     def test_invalid_sheets_preserve_workbook(self, save, tmp_path, count, names):
         path = tmp_path / "loads.xlsx"
         pd.DataFrame({"kN": [55]}).to_excel(path, sheet_name="Old")
+        original = path.read_bytes()
         frames = [pd.DataFrame({"kN": values}) for values in ([100, 200], [80])]
         with pytest.raises(ValueError):
             save.DataFrameArray_To_xlsx_openpyxl(
                 frames[:count], {"FileName": str(path), "SheetNames": names}
             )
+        assert path.read_bytes() == original
         assert sheets(path) == {"Old": {"kN": [55]}}
 
     def test_invalid_frame_preserves_workbook(self, save, df, tmp_path):
