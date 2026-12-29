@@ -44,9 +44,15 @@ or multiple calls, `**kwargs`, `python_requires` and `extras_require`. Move Pyth
 constraints and extras to `[project]` before migrating. Review other package
 metadata separately. TOML formatting and comments may change.
 
-Existing project dependencies, extras, uv settings, compatible Python pins and
-custom setup scripts survive migration. By default, the migrator backs up
-discovered inputs before removing redundant requirements files.
+Use arrays of requirement strings for project dependencies and each extra.
+The migrator compares extra names under [PEP 685](https://peps.python.org/pep-0685/#specification).
+It adds development requirements to an existing `Dev` extra under that spelling.
+Invalid names or names that compare equal, such as `test_tools` and `test-tools`,
+stop migration before any project file changes.
+
+Existing uv settings, compatible Python pins and custom setup scripts survive
+migration. By default, the migrator backs up discovered inputs before removing
+redundant requirements files.
 
 **Usage:**
 ```bash

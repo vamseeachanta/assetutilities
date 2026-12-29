@@ -67,6 +67,53 @@ def test_existing_dependencies_are_merged(tmp_path):
     assert project["optional-dependencies"]["plot"] == ["matplotlib"]
 
 
+def test_migration_reuses_existing_dev_extra_on_rerun(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "1"\n'
+        '[project.optional-dependencies]\nDev = ["pytest"]\n'
+    )
+    (tmp_path / "requirements-dev.txt").write_text("ruff\n")
+    for _ in range(2):
+        assert migrate(tmp_path)["optional-dependencies"] == {"Dev": ["pytest", "ruff"]}
+
+
+@pytest.mark.parametrize("extras", [
+    'Dev = ["pytest"]\ndev = ["black"]',
+    'Test__Tools = ["pytest"]\n"test.-tools" = ["black"]',
+    '"bad name" = ["pytest"]',
+    '"Dev\\n" = ["pytest"]',
+    '"K" = ["pytest"]',
+])
+def test_invalid_extra_names_stop_before_writes(tmp_path, extras):
+    project = tmp_path / "pyproject.toml"
+    original = f"[project.optional-dependencies]\n{extras}\n".encode()
+    project.write_bytes(original)
+    requirements = tmp_path / "requirements-dev.txt"
+    requirements.write_bytes(b"ruff\n")
+
+    report = modernize_repository(tmp_path, backup=False)
+
+    assert not report["success"]
+    assert "extra" in report["errors"][0].lower()
+    assert set(tmp_path.iterdir()) == {project, requirements}
+    assert project.read_bytes() == original
+    assert requirements.read_bytes() == b"ruff\n"
+
+
+@pytest.mark.parametrize("value, message", [
+    ('[]', "table of extras"),
+    ('{Dev = [nan, nan, nan]}', "requirement strings"),
+    ('{Dev = ["pytest", false]}', "requirement strings"),
+])
+def test_invalid_extra_values_are_rejected_at_source(tmp_path, value, message):
+    path = tmp_path / "pyproject.toml"
+    original = f"[project]\noptional-dependencies = {value}\n"
+    path.write_text(original)
+    with pytest.raises(ValueError, match=message):
+        DependencyModernizer(tmp_path).create_pyproject_toml()
+    assert path.read_text() == original
+
+
 @pytest.mark.parametrize("pin", ["3.12", "3.11"])
 def test_interpreter_constraint(tmp_path, pin):
     project = tmp_path / "pyproject.toml"

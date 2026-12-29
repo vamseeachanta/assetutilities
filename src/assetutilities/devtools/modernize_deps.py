@@ -13,6 +13,7 @@ import logging
 import toml
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
+from packaging.utils import InvalidName, canonicalize_name
 from packaging.version import Version
 
 from ._validation import _blank
@@ -152,7 +153,11 @@ class DependencyModernizer:
         self.report["dependencies_found"] = len(self.dependencies) + len(self.dev_dependencies)
     
     def create_pyproject_toml(self):
-        """Merge project requirements and verify the complete document before writing."""
+        """Merge static arrays of requirement strings into a UTF-8 project.
+
+        Extra names must be valid and unique under PEP 685 normalization.
+        Keep the original TOML key when adding development requirements.
+        """
         if self.report["errors"]:
             raise ValueError(self.report["errors"][0])
 
@@ -188,20 +193,38 @@ class DependencyModernizer:
             self.use_default_pin = Version(DEFAULT_PYTHON) in constraint
 
         extras = project.setdefault("optional-dependencies", {})
+        if not isinstance(extras, dict):
+            raise ValueError("Project optional-dependencies must be a table of extras")
+        extra_names = {}
+        for name in extras:
+            # Some packaging versions accept Unicode case equivalents or a final newline.
+            if not name.isascii() or name != name.strip():
+                raise ValueError(f"Invalid extra name {name!r}")
+            try:
+                normalized = canonicalize_name(name, validate=True)
+            except InvalidName as exc:
+                raise ValueError(f"Invalid extra name {name!r}") from exc
+            if normalized in extra_names:
+                raise ValueError(f"Conflicting extras {extra_names[normalized]!r} and {name!r}")
+            extra_names[normalized] = name
+
+        dev_key = extra_names.get("dev", "dev")
         runtime = project.get("dependencies", [])
         for items in [runtime, *extras.values()]:
             if not isinstance(items, list):
                 raise ValueError("Project dependencies must be arrays")
             for item in items:
+                if _blank(item):
+                    raise ValueError("Project dependencies must be nonblank requirement strings")
                 Requirement(item)
         self.dependencies.update(runtime)
-        self.dev_dependencies.update(extras.get("dev", []))
+        self.dev_dependencies.update(extras.get(dev_key, []))
         self.report["dependencies_found"] = len(self.dependencies) + len(self.dev_dependencies)
         project["dependencies"] = sorted(self.dependencies)
         if self.dev_dependencies:
-            extras["dev"] = sorted(self.dev_dependencies)
+            extras[dev_key] = sorted(self.dev_dependencies)
         elif not path.exists():
-            extras["dev"] = ["pytest>=7.0", "ruff", "black>=23.0"]
+            extras[dev_key] = ["pytest>=7.0", "ruff", "black>=23.0"]
 
         content = toml.dumps(config)
         if tomllib.loads(content) != config:
