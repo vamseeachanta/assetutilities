@@ -276,6 +276,46 @@ def test_rate(cache, pytestconfig):
         else:
             self.assertIn("No failures observed.", output)
 
+    def test_both_commands_resolve_a_temporary_directory_alias(self):
+        scratch = self.root / "long temp name"
+        scratch.mkdir()
+        alias = self.root / "alias"
+        if os.name == "nt":
+            subprocess.check_call(["cmd", "/c", "mklink", "/J", alias.name, scratch.name],
+                                  cwd=self.root)
+        else:
+            alias.symlink_to(scratch, target_is_directory=True)
+        self.env.update(TMPDIR=str(alias), TEMP=str(alias), TMP=str(alias))
+        for factor in (1, 2):
+            self.write("test_alias.py", f"""import os
+from pathlib import Path
+
+def calculate(x):
+    for key in ("TMPDIR", "TEMP", "TMP"):
+        assert Path(os.environ[key]) == Path.cwd().resolve().parent
+    return x * {factor}
+
+def test_source():
+    assert (Path.cwd() / "missing.csv").is_file()
+
+def test_scratch(tmp_path):
+    (tmp_path / "missing.csv").read_text()
+""")
+            self.git("add", "test_alias.py")
+            self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                     "commit", "-qm", "temporary paths")
+        self.config["cases"] = [dict(self.cases[0], callable="test_alias.calculate")]
+        row, = csv.DictReader(io.StringIO(self.compare(CALCULATIONS)))
+        self.config.pop("cases")
+        self.config.update(targets=["test_alias.py"], dependency_paths={})
+        output = self.compare(TESTS)
+        for node in ("test_source", "test_scratch"):
+            self.assertIn(f"| shared | test_alias.py::{node} | call |", output)
+        self.assertNotIn("| new |", output)
+        self.assertNotIn("| resolved |", output)
+        self.assertEqual((row["status"], row["baseline_value"], row["candidate_value"]),
+                         ("changed", "1", "2"))
+
     def test_windows_file_errors_keep_relative_path_in_shared_signature(self):
         module = runpy.run_path(str(SCRIPT))
         runs = []
@@ -363,6 +403,8 @@ def test_rate(cache, pytestconfig):
         import numpy as np
 
         module = runpy.run_path(str(SCRIPT))
+        sha = self.git("rev-parse", "HEAD")
+        data = dict(self.config, cases=self.cases)
         options = module["pytest_options"]
         record = module["Evidence"]().record
         report = SimpleNamespace(nodeid="test_numbers.py::test_same", longrepr="failed")
@@ -374,6 +416,12 @@ def test_rate(cache, pytestconfig):
                     np.timedelta64(1, "ns"), np.datetime64("2026-12-27"), 1j,
                     np.ma.masked_all((3, 1)), "bad\ntext"):
             with self.subTest(value=repr(bad)), chdir(source):
+                with unittest.mock.patch.object(tempfile, "TemporaryDirectory",
+                                                side_effect=AssertionError("unexpected export")):
+                    for args in ((bad, data, []), (sha, bad, []), (sha, data, bad),
+                                 (sha, data, [bad]), (sha, {"cases": bad}, [])):
+                        with self.assertRaises(ValueError):
+                            module["run_revision"](*args)
                 for args in ((bad, self.root, targets), (source, bad, targets),
                              (source, self.root, bad), (source, self.root, [bad])):
                     with self.assertRaises(ValueError):

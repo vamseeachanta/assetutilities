@@ -306,14 +306,26 @@ def site_dirs():
 
 
 def run_revision(sha, data, roots):
+    """Run a full Git commit ID with read_config's selection and absolute import directories."""
+    require(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha),
+            "expected a full Git commit ID")
+    require(isinstance(data, dict) and ("cases" in data) != ("targets" in data),
+            "expected cases or targets")
+    key = "cases" if "cases" in data else "targets"
+    require(isinstance(data[key], list) and data[key], f"expected nonempty {key} list")
+    require(isinstance(roots, list) and all(
+        isinstance(p, str) and p.isprintable() and Path(p).is_absolute() and Path(p).is_dir()
+        for p in roots
+    ), "invalid import roots")
     with tempfile.TemporaryDirectory() as directory:
+        # Expand Windows short names and directory aliases before deriving any worker paths.
+        directory = os.path.realpath(directory)
         source = Path(directory) / "source"
         result = Path(directory) / "result.json"
         with tarfile.open(fileobj=io.BytesIO(git(".", "archive", "--format=tar", sha))) as archive:
             # Old revisions can contain links to unrelated external workspaces.
             members = (m for m in archive if m.isfile() or m.isdir())
             archive.extractall(source, members=members, filter="data")
-        key = "cases" if "cases" in data else "targets"
         request = {key: data[key], "roots": roots, "site": package_dirs(sys.path, Path.cwd(), site_dirs()),
                    "result": str(result)}
         env = {k: v for k, v in os.environ.items()
