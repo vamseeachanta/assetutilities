@@ -9,8 +9,8 @@
 - Keep local registry settings and distinguish numbered slash commands.
   Discover the local `/git-sync` and multi-repository `/git-manager` separately.
   The CLI reports duplicate declarations before writing to any target.
-- Preserve unity when the decimal damage fractions sum to one and their
-  floating-point sum is one step below it. Rounding of the individual cycle
-  ratios can still affect the result.
+- Sum wellhead fatigue damage from exact cycle ratios before rounding.
+  A full life returns 1.0, and damage just below or above failure stays on
+  the correct side of the threshold.
 - Preserve NumPy bid decimals. Reject non-finite range bounds, missing bid
   mappings, durations and non-string item codes.

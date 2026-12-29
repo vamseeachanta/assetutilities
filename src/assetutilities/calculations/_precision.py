@@ -24,18 +24,16 @@ def at_limit(value: Fraction, limit: float = 1.0, *other_limits: float) -> float
     return result
 
 
-def damage_sum(fractions: list[float]) -> float:
-    """Accumulate Miner fractions independent of bin order.
-
-    Retain an excess smaller than half a float step above unity. Do not
-    downgrade a failure at unity based on already divided fractions.
-    """
-    total = math.fsum(fractions)
-    if total in (math.nextafter(1.0, 0.0), 1.0):
-        exact = sum(map(decimal_fraction, fractions))
-        if exact >= 1:
-            return at_limit(exact)
-    return total
+def damage_sum(
+    blocks: list[tuple[float, float]], service_years: float = 1.0
+) -> float:
+    """Sum Palmgren-Miner cycle ratios exactly before rounding at failure."""
+    # A rounded quotient can lose the distinction between D < 1 and D = 1.
+    total = sum(
+        decimal_fraction(cycles) / decimal_fraction(life)
+        for cycles, life in blocks
+    )
+    return at_limit(total * decimal_fraction(service_years))
 
 
 @lru_cache(maxsize=1)

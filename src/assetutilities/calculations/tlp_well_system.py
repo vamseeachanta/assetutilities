@@ -100,13 +100,13 @@ def wellhead_fatigue_accumulation(
     _checks.require_non_negative("service_years", service_years)
     for i, n_annual in enumerate(annual_cycles):
         _checks.require_non_negative(f"annual_cycles[{i}]", n_annual)
-    fractions = []
+    blocks = []
     for i, (sigma, n_annual) in enumerate(zip(stress_ranges, annual_cycles)):
         _checks.require_positive(f"stress_ranges[{i}]", sigma)
-        n_total = n_annual * service_years
         n_f = sn_cycles_to_failure(sigma, SNCurve(a_param, m_param))
-        fractions.append(n_total / n_f)
-    return damage_sum(fractions)
+        if n_f != math.inf:  # An infinite S-N life contributes zero damage.
+            blocks.append((n_annual, n_f))
+    return damage_sum(blocks, service_years)
 
 
 def platform_set_down(
