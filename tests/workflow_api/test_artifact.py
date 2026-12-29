@@ -338,6 +338,7 @@ def test_structured_content_digest_is_plain_hash_of_stored_bytes():
     [
         True, "  ", " Ambiguous ", "UNKNOWN", "NONE", "NOASSERTION", " none ",
         " NoAssertion ", "NaN", "null", "???", "MIT\x00",
+        "UNLICENSED", "N/A", "TBD", " Unlicensed ", " n/a ", " tBd ",
     ],
 )
 def test_invalid_license_is_excluded(license_id):

@@ -15,6 +15,7 @@ import types
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import yaml
 
@@ -337,6 +338,19 @@ def test_in_memory_workflow_verifies_unquoted_date(workflow, key):
     )
     assert mapping.status == "ok", mapping.warnings
     assert env.determinism["result_hash"] != mapping.determinism["result_hash"]
+    assert env.determinism["result_hash"]
+    assert env.determinism["reproducible"] is True
+
+
+@pytest.mark.parametrize("frame", [
+    pd.DataFrame({"bin": pd.cut([1, 2, 3], [0, 2, 4])}),
+    pd.DataFrame({"month": pd.period_range("2026-01", periods=2, freq="M")}),
+], ids=["bins", "months"])
+def test_in_memory_workflow_verifies_pandas_frame(frame):
+    env = run_workflow(
+        "yaml_utilities", params={"placeholder_tests": {"data": frame}}, verify_reproducible=True
+    )
+    assert env.status == "ok", env.warnings
     assert env.determinism["result_hash"]
     assert env.determinism["reproducible"] is True
 

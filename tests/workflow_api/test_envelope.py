@@ -194,6 +194,40 @@ def test_missing_categorical_column_retains_category_dtype():
     assert digest(np.int32) != digest(np.int64)
 
 
+@pytest.mark.parametrize("axis", ["index", "columns"])
+def test_multiindex_level_metadata_affects_reproducibility(axis):
+    def digest(categories, ordered=True):
+        risk = pd.Categorical(["low", "high"], categories=categories, ordered=ordered)
+        frame = pd.DataFrame({"load": np.array([1, 2], dtype=np.int32), "missing": [np.nan] * 2})
+        labels = pd.MultiIndex.from_arrays([["A", "A"], risk], names=["site", "risk"])
+        setattr(frame, axis, labels)
+        payload, _ = extract_result({"x": frame}, ResultLocator(kind="in_memory", key="x"), ".")
+        return result_hash(payload)
+
+    first = digest(["low", "high"])
+    assert compute_reproducible(lambda: digest(["high", "low"]), first, True) is False
+    assert first == digest(["low", "high"])
+    assert first != digest(["low", "high"], ordered=False)
+    assert first != digest(["low", "high", "unknown"])
+
+
+def test_interval_hash_preserves_both_endpoints_and_closure():
+    interval = pd.Interval(0, 2)
+    values = (
+        interval, pd.Interval(1, 2), pd.Interval(0, 3), pd.Interval(0, 2, closed="left"),
+        str(interval), _encode_result(interval),
+    )
+    assert len({result_hash({"value": value}) for value in values}) == len(values)
+
+
+def test_period_hash_preserves_ordinal_and_frequency():
+    month = pd.Period("2026-01", freq="M")
+    values = (
+        month, month + 1, pd.Period("2026-01", freq="2M"), str(month), _encode_result(month),
+    )
+    assert len({result_hash({"value": value}) for value in values}) == len(values)
+
+
 @pytest.mark.parametrize("position", ["column", "index"])
 def test_elapsed_time_hash_preserves_exact_value_and_unit(position):
     def digest(ticks, unit):

@@ -141,11 +141,17 @@ def _encode_result(value: object) -> object:
         if isinstance(value, pd.Timedelta):
             # asm8 preserves the original integer ticks and their resolution.
             return {"__timedelta__": _encode_result(value.asm8)}
+        if isinstance(value, pd.Interval):
+            return {"__interval__": _encode_result((value.left, value.right, value.closed))}
+        if isinstance(value, pd.Period):
+            return {"__period__": [value.ordinal, value.freqstr]}
         if isinstance(value, pd.DataFrame):
-            # Keep axis types even when every label is missing. The string
-            # "category" alone loses ordering and unused categories.
+            # A MultiIndex reports "object" even for ordered categorical levels.
+            types = list(value.dtypes)
+            for axis in (value.index, value.columns):
+                types.extend(axis.dtypes if isinstance(axis, pd.MultiIndex) else [axis.dtype])
             dtypes = []
-            for dtype in (*value.dtypes, value.index.dtype, value.columns.dtype):
+            for dtype in types:
                 if isinstance(dtype, pd.CategoricalDtype):
                     dtypes.append({
                         "ordered": bool(dtype.ordered),

@@ -65,8 +65,12 @@ result:
   Paths, exact decimals and pandas timestamps also have distinct type tags.
   DataFrames contribute their row and column labels in order, axis names,
   axis and column types, and every cell, including rows omitted from display.
-  For categorical columns and axes, the hash includes all categories in order
-  (even unused ones), their data type and the `ordered` flag. A pandas
+  Each level of a row or column `MultiIndex` contributes its own dtype.
+  For any categorical column or level, the hash includes all categories in
+  order (even unused ones), their data type and the `ordered` flag.
+  A pandas `Interval` contributes both endpoints and which ends are closed.
+  A `Period` contributes its ordinal and frequency, so periods with the same
+  start and different lengths remain distinct. A pandas
   `Timedelta` contributes its exact integer count and time unit. A column or
   index of missing durations still retains its unit.
   `result_hash` accepts NumPy arrays and scalars without object fields. It hashes
@@ -86,10 +90,18 @@ its example inspects the repository around it.
 Use an explicit value and unit pair for quantities in run identities and
 structured artifacts. For example, write `{"value": 50, "unit": "MPa*m^0.5"}`.
 The canonicalizer rejects bare quantities even with nested groups, fractional
-powers or spaces around operators. It checks ambiguous names such as
-`delta_degree_Celsius` against the shared unit registry. Compact timestamps
-such as `20260101T123000`, quarter labels such as `2026 Q1`, filenames such as
-`2026 report.pdf` and words separated only by spaces remain text.
+powers or spaces around operators. Temperature intervals written with
+`delta_degree_Celsius`, `Δ°C` or `Δ°F` also require a pair.
+For ambiguous slash-separated text, the canonicalizer looks up the names
+in the shared unit registry. Bare `1/s` requires a pair such as
+`{"value": 50, "unit": "1/s"}`, while `2026/results.csv` stays a relative path.
+Compact timestamps such as `20260101T123000`, quarter labels such as `2026 Q1`,
+filenames such as `2026 report.pdf` and words separated only by spaces remain text.
+
+Public artifact projection requires a public redistribution flag and a
+license identifier. `UNLICENSED`, `N/A`, `TBD`, `NONE` and `NOASSERTION`
+yield an `ambiguous_license` exclusion even with that flag. The check ignores
+case and surrounding whitespace in the identifier.
 
 The envelope determinism fields (`input_hash`, `result_hash`, `reproducible`,
 `provenance.code_version`) are computed by `assetutilities.workflow_api` (#3282) at runtime —

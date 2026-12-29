@@ -354,7 +354,7 @@ def _license_permits_public(evidence: Any) -> tuple[bool, str]:
     """Return ``(permits, reason)`` for byte-intrinsic license evidence.
 
     Require a mapping with public redistribution, a nonblank license identifier
-    and no local paths. SPDX NONE and NOASSERTION supply no license grant.
+    and no local paths. A placeholder or explicit denial supplies no license.
     """
     if evidence is None:
         return False, "no_license_evidence"
@@ -372,7 +372,10 @@ def _license_permits_public(evidence: Any) -> tuple[bool, str]:
         return False, "ambiguous_license"
     label = license_id.strip().casefold()
     if (
-        label in {"ambiguous", "unknown", "none", "noassertion", "nan", "null"}
+        label in {
+            "ambiguous", "unknown", "none", "noassertion", "nan", "null",
+            "unlicensed", "n/a", "tbd",
+        }
         or not label.isprintable()
         or not any(c.isalpha() for c in label)
     ):

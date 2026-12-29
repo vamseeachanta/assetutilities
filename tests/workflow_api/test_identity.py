@@ -515,6 +515,16 @@ def test_converter_output_requires_an_explicit_pair(value, unit):
     assert _derive(execution_parameters={"limit": pair})["run_id"]
 
 
+@pytest.mark.parametrize("name", ["delta_degC", "delta_degF"])
+def test_registry_interval_symbols_require_an_explicit_pair(name):
+    from assetutilities.units.registry import get_registry
+
+    symbol = f"{get_registry().Unit(name):~P}"
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": f"10 {symbol}"})
+    assert _derive(execution_parameters={"limit": {"value": 10, "unit": symbol}})["run_id"]
+
+
 @pytest.mark.parametrize(
     "unit", ["W/(m²·K)", "W/(m^2*K)", "W / ( m**2 K )", "W/(m²⋅K)", "1/(m²·K)", "W/(m K)"],
 )
@@ -534,6 +544,7 @@ def test_free_text_with_numbers_stays_a_string(text):
 @pytest.mark.parametrize("text", [
     "20260101T123000", "20260101T123000+0500", "2026 Q1",
     "2026 report.pdf", "2026 report-2.pdf", "2026 run_config",
+    "2026/results.csv", "2026/Q1/report.csv", "1234/report.xlsx", "2026/raw/data",
     "2026 report (final).pdf", "3 days 2 hours", "123456a123b234c456",
 ])
 def test_configuration_text_verifies_as_bytes_and_object(text):
@@ -553,6 +564,8 @@ def test_explicit_reciprocal_unit_is_valid():
     assert identity.canonicalize("1e3") == '"1e3"'
     frequency = {"value": 50, "unit": "1/s"}
     assert identity.canonicalize(frequency) == '{"unit":"1/s","value":50}'
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        identity.canonicalize("1/s")
     with pytest.raises(identity.IdentityError):
         identity.canonicalize({"value": 50, "unit": "5 kg"})
 

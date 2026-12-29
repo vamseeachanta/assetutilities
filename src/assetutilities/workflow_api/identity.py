@@ -124,9 +124,10 @@ class OutputMismatchError(IdentityError):
 # Consume the entire number first so the exponent in "1e-6" cannot be
 # reinterpreted as a unit with a signed power.
 _NUMBER_RE = re.compile(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
-_UNIT_NAME = re.compile(r"[A-Za-z%µμ°Ω][A-Za-z%µμ°Ω_]*")
+_UNIT_LETTERS = "A-Za-z%µμ°ΩΔ"
+_UNIT_NAME = re.compile(rf"[{_UNIT_LETTERS}][{_UNIT_LETTERS}_]*")
 _UNIT_TEXT = re.compile(
-    r"(?:1?\s*/)?[(\s]*[A-Za-z%µμ°Ω][A-Za-z%µμ°Ω_\d\s*/·⋅.^()+⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹-]*"
+    rf"(?:1?\s*/)?[(\s]*[{_UNIT_LETTERS}][{_UNIT_LETTERS}_\d\s*/·⋅.^()+⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹-]*"
 )
 
 
@@ -141,15 +142,16 @@ def _is_units_bearing(text: str) -> bool:
     # An ISO basic timestamp can look like a power of tesla, including its offset.
     if re.fullmatch(r"\d{8}[Tt]\d{2,6}(?:\.\d+)?(?:Z|[+-]\d{2,4})?", text.strip()):
         return False
-    # One symbol or explicit unit operators suffice, regardless of group depth.
-    if re.fullmatch(r"[A-Za-z%µμ°Ω]+", units) or re.search(r"[*/·⋅^⁰¹²³⁴⁵⁶⁷⁸⁹]", units):
+    if re.fullmatch(rf"[{_UNIT_LETTERS}]+", units) or re.search(r"[*·⋅^⁰¹²³⁴⁵⁶⁷⁸⁹]", units):
         return True
     # Keep plain words ("1 N m"), separate numbers and identifiers as text.
     # An implicit power attaches to its base and ends the factor.
-    if not re.search(r"[()._\d]", units) or re.search(r"\s\d|\d[A-Za-z]", units):
+    if "/" not in units and (
+        not re.search(r"[()._\d]", units) or re.search(r"\s\d|\d[A-Za-z]", units)
+    ):
         return False
-    # Dots, underscores and suffix powers also occur in labels like
-    # "report.pdf" and "Q1". Look up names only, never parse user arithmetic.
+    # Slashes and dots occur in both unit expressions and paths. Check names
+    # only, so "1/s" needs a pair but "2026/results.csv" stays text.
     from assetutilities.units.registry import get_registry
 
     registry = get_registry()
