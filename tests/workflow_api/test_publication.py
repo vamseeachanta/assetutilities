@@ -930,15 +930,16 @@ def test_failed_projection_cannot_publish_metric_observations():
         _build_projection(terminal_status="reproducible_failure")
 
 
-def test_ledger_rejects_a_changed_area_unit_on_failure_replay():
+@pytest.mark.parametrize("unit", ["W /{}.K", "[W /{}.K]"])
+def test_ledger_rejects_a_changed_area_unit_on_failure_replay(unit):
     projection = _build_projection(
         terminal_status="reproducible_failure", metric_observations=[]
     )
     machine, _, ledger = _machine(projection=projection)
     machine.validate()
     args = dict(phase="solve", code="overload")
-    recorded = oc.failure_signature(**args, detail="h = 2 W /m2.K")
-    observed = oc.failure_signature(**args, detail="h = 2 W /mm2.K")
+    recorded = oc.failure_signature(**args, detail="h = 2 " + unit.format("m2"))
+    observed = oc.failure_signature(**args, detail="h = 2 " + unit.format("mm2"))
     machine.replay(failure_evidence={
         "failure_signature_equality": recorded == observed,
         "curated_diagnostic_equality": True,

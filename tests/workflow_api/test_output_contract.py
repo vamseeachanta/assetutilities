@@ -871,6 +871,13 @@ def test_numeric_fields_require_finite_scalars_and_accept_numpy_integers(kind):
     ("q = 2 m3 /s.m", "q = 2 m3 /h.m"),
     ("2 kg /m-s", "2 kg /m-h"),
     ("2 at /s", "2 at /h"),
+    ("h = 2 [W /m2.K]", "h = 2 [W /mm2.K]"),
+    ("stress = 2 [N /m2]", "stress = 2 [N /mm2]"),
+    ("M = 2 (N.m) /s", "M = 2 (N.m) /h"),
+    ("P = 2 MPa(g) /s", "P = 2 MPa(g) /h"),
+    ("Q = 2 m³(STP) /s", "Q = 2 m³(STP) /h"),
+    ("rate = 2 (/s)", "rate = 2 (/h)"),
+    ("q = 2 [W /(m².K)] /s", "q = 2 [W /(m².K)] /h"),
 ])
 def test_failure_signature_keeps_spaced_denominators(left, right):
     args = dict(phase="solve", code="overload")
@@ -881,6 +888,7 @@ def test_failure_signature_keeps_spaced_denominators(left, right):
 
 @pytest.mark.parametrize("left, right", [
     ("code 2 at /scratch/u1/job.log", "code 2 at /scratch/u2/job.log"),
+    ("h = 2 [W /m2.K] at /scratch/u1/job.log", "h = 2 [W /m2.K] at /scratch/u2/job.log"),
     ("cannot read file:///home/user-1/m.yml", "cannot read file:///home/user-2/m.yml"),
     ("stress = 2 N /m2 in file:///tmp/a and /opt/results/a",
      "stress = 2 N /m2 in file:///home/user/b and /var/log/b"),

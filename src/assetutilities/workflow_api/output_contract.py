@@ -492,18 +492,25 @@ _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
 _NUMBER_TOKEN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _SPACE = r"[^\S\r\n]"  # Includes nonbreaking spaces, without crossing lines.
 _BARE_RATE = re.compile(rf"(?P<value>{_NUMBER_TOKEN}){_SPACE}*(?P<unit>/[^\W\d_]\w*)")
-# Preserve whole unit tokens. A dot or hyphen can join factors on either
-# side of the slash. Treat "at" as a location cue only before a directory.
+# Keep the text of a quantity up to a field boundary or an explicit path.
+# Parsing the unit factors here can mistake a grouped denominator for a path.
 _DIRECTORY = r"/[\w.-]+/"
-_NUMERATOR = rf"(?!at{_SPACE}+{_DIRECTORY})(?![\d_])[\w°%][^/,:;=()'\"\r\n]*"
-# After a unit, keep chains like /m2/s except for common directory roots.
-# After a number alone, a spaced /a/b is a path, while /s is a rate.
-_DENOMINATOR = r"/(?!(?:home|mnt|opt|tmp|usr|var)/)[^\s,:;=()'\"]+"
 _VOL_UNIX_PATH = re.compile(
-    rf"(?P<quantity>(?<!\w){_NUMBER_TOKEN}"
-    rf"(?:{_SPACE}*{_NUMERATOR}(?:{_DENOMINATOR}{_SPACE}*)*"
-    rf"|(?:{_SPACE}+(?!{_DIRECTORY})/[\w.-]+)*))"
-    r"|(?:(?<![\w./-])|(?<=file://))(?:/[\w.-]+)+/?"
+    rf"""
+    (?P<quantity>
+        (?<!\w){_NUMBER_TOKEN}{_SPACE}*
+        (?:
+            (?!{_DIRECTORY})                     # 2 /a/b
+            (?:
+                (?!(?:\(|\bat{_SPACE}+){_DIRECTORY})  # (/a/b) or at /a/b
+                [^/,:;='"\r\n]
+              | / (?!(?:home|mnt|opt|tmp|usr|var)/)
+            )*
+        )?
+    )
+    | (?:(?<![\w./-])|(?<=file://)) (?:/[\w.-]+)+/?
+    """,
+    re.VERBOSE,
 )
 
 # Markers after which the remainder of a file path is an importable module path.
@@ -577,10 +584,9 @@ def failure_signature(
     Identity validation rejects standalone quantities such as ``2 kN``.
     Bare rates such as ``2 /min`` are split into value and unit for hashing.
 
-    Preserves denominators in ``2 m² /s``, ``2 kg m /s`` and ``2 N /m2/s``.
-    Keeps the spelling of products such as ``N.m``, ``kN*m``, ``/m2.K`` and
-    ``/m-s``, including any nonbreaking spaces.
-    In ``code 2 at /scratch/job.log``, ``at`` introduces a path.
+    Keeps denominators, groups, qualifiers and spacing as written in
+    ``2 N /m2/s``, ``2 [W /m2.K]``, ``2 (N.m) /s`` and ``2 MPa(g) /s``.
+    Directory paths such as ``at /scratch/job.log`` and ``(/a/b)`` still normalize.
     Without a numerator, a spaced slash chain such as ``2 /a/b`` is read
     as a number followed by a path. After a unit, ``/home/``, ``/mnt/``,
     ``/opt/``, ``/tmp/``, ``/usr/`` and ``/var/`` still start paths. Use a file
