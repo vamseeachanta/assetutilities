@@ -134,6 +134,20 @@ def test_temperature_equality():
     assert (freezing == TrackedQuantity([0, 32], "degF")).tolist() == [False, True]
 
 
+def test_kelvin_difference_is_an_interval():
+    span = TrackedQuantity(300, "K") - TrackedQuantity(290, "K")
+    reading = TrackedQuantity(10, "K")
+    assert span == TrackedQuantity(10, "delta_K")
+    assert span != reading
+    assert span.to("degC").magnitude == 10
+    assert reading.to("degC").magnitude == pytest.approx(-263.15)
+
+
+@pytest.mark.parametrize("value, unit", [(30, "deg"), (50, "percent"), (5, "km")])
+def test_float_preserves_named_unit_magnitude(value, unit):
+    assert float(TrackedQuantity(value, unit)) == value
+
+
 def test_scaled_ratio():
     assert float(TrackedQuantity(1, "m") / TrackedQuantity(100, "cm")) == 1
 

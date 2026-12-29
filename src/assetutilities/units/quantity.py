@@ -228,7 +228,8 @@ class TrackedQuantity:
         return result
 
     def __float__(self) -> float:
-        if self._quantity.dimensionless:
+        # Reduce scaled ratios (m/cm), but keep degrees and percent as given.
+        if self._quantity.dimensionless and len(self.units._units) > 1:
             return float(self._quantity)
         return float(self._quantity.magnitude)
 
