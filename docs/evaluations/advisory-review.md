@@ -14,7 +14,7 @@ These are source findings for [#84][issue]. No plugin was installed or invoked.
 ## Manual comparison on assetutilities
 
 At `15cf590`, a single reviewer followed the four review questions against the
-test selection diagnostic and the [trial plan](../plans/compound-engineering-trial.html).
+test selection diagnostic and the evaluation procedure.
 Reproduce the diagnostic from the repository root at that commit.
 
 ```bash
@@ -32,7 +32,9 @@ python scripts/diagnostics/explain_test_targets.py \
   gives the right explanation. Changing the CI target list would fix nothing.
 - **Simplification.** Reuse the single-path selection for suite detection.
   Reimplementing the selector's directory scan risks a second drift.
-- **Document review.** The plan calls for report-only mode. Only the
+- **Document review.** The [historical evaluation procedure](https://github.com/vamseeachanta/assetutilities/blob/51291a9058b4d7aa84723005339b523e097e7bd2/docs/evaluations/compound-engineering-trial.html#L117)
+  called for report-only mode. #367 replaced that instruction with a
+  [check of each skill’s write behavior](compound-engineering-trial.html). Only the
   code-review command describes a mode that explicitly skips applying edits,
   and its old flag is ignored. Check the exact revision before each trial.
 

@@ -1,6 +1,7 @@
 # ABOUTME: Regression and branch tests for reading tables from ZIP files and zipping by stem.
 # ABOUTME: Covers encodings, unreadable members, empty archives and the worker limit.
 
+import ntpath
 import zipfile
 from pathlib import Path
 
@@ -73,6 +74,28 @@ class TestZipByStem:
             },
             "parallel_processing": parallel,
         }
+
+    def test_windows_output_collisions_preserve_archive(self, tmp_path, monkeypatch):
+        cfg = self.cfg(tmp_path, ["Case_A", "case_B", "other"], enabled=False)
+        cfg["file_management"] = {
+            "filename": {"extension": ["yml", "txt"]},
+            "input_files": {"yml": [Path("Case.yml"), Path("other.yml")],
+                            "txt": [Path("case.txt")]},
+        }
+        previous = tmp_path / "Case.zip"
+        previous.write_bytes(b"original")
+        monkeypatch.setattr(zip_utilities.os.path, "normcase", ntpath.normcase)
+        results = ZipUtilities().router(cfg)["zip_utilities"]
+        assert [item["stem"] for item in results] == ["other"]
+        assert previous.read_bytes() == b"original"
+        assert len(list(tmp_path.glob("*.zip"))) == 2
+
+    @pytest.mark.parametrize("extensions", [None, [None], float("nan")])
+    def test_invalid_input_extensions(self, tmp_path, extensions):
+        cfg = self.cfg(tmp_path, ["case"])
+        cfg["analysis"]["filename"]["extension"] = extensions
+        assert ZipUtilities().router(cfg)["zip_utilities"] == []
+        assert not (tmp_path / "case.zip").exists()
 
     def test_sequential_run_zips_and_unzips(self, tmp_path):
         cfg = ZipUtilities().router(self.cfg(tmp_path, ["one", "two"], enabled=False))

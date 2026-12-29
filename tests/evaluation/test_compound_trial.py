@@ -652,3 +652,15 @@ def test_evidence_swapped_after_is_file_is_rejected_on_the_descriptor(
         pytest.fail("verify_evidence blocked opening a FIFO")
     assert isinstance(outcome[0], ValueError), outcome
     assert "regular file" in str(outcome[0])
+
+
+def test_superseded_instruction_links_to_historical_procedure():
+    review = SCRIPT.parents[2] / "docs/evaluations/advisory-review.md"
+    source = (
+        "https://github.com/vamseeachanta/assetutilities/blob/"
+        "51291a9058b4d7aa84723005339b523e097e7bd2/"
+        "docs/evaluations/compound-engineering-trial.html#L117"
+    )
+    finding = review.read_text(encoding="utf-8").split("**Document review.**")[1].split("\n\n")[0]
+    assert source in finding
+    assert "report-only" in finding
