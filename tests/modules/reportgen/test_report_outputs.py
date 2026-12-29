@@ -1,5 +1,7 @@
 """Read back synthetic load cases through the public report generator."""
 
+import os
+import stat
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import Context
 from datetime import date, datetime, timedelta
@@ -7,6 +9,7 @@ from decimal import Decimal
 
 import numpy as np
 import pytest
+import yaml
 from bs4 import BeautifulSoup
 from docx import Document
 
@@ -120,6 +123,21 @@ def test_invalid_scalar_rejected_before_writing(tmp_path, value):
     with pytest.raises(ValueError, match="paragraph"):
         run(config(tmp_path, [[value]], "docx"))
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.parametrize("mask, expected", [(0o002, 0o664), (0o077, 0o600)])
+def test_fixed_report_respects_umask_and_existing_mode(tmp_path, mask, expected):
+    target = tmp_path / "loads.out.md"
+    previous = os.umask(mask)
+    try:
+        run(config(tmp_path, ["First"]))
+        assert stat.S_IMODE(target.stat().st_mode) == expected
+        target.chmod(0o640)
+        run(config(tmp_path, ["Second"]))
+        assert stat.S_IMODE(target.stat().st_mode) == 0o640
+    finally:
+        os.umask(previous)
 
 
 @pytest.mark.parametrize(
@@ -446,6 +464,29 @@ def test_malformed_mapping_rejected_before_writing(tmp_path, item):
     with pytest.raises(ValueError, match="paragraph"):
         run(config(tmp_path, [item]))
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("fmt", ["md", "html", "docx"])
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (np.int64(5), "5"),
+        (np.float32(5.5), "5.5"),
+        (yaml.safe_load("2026-01-05"), "2026-01-05"),
+    ],
+)
+def test_scalar_and_text_paragraphs_round_trip(tmp_path, fmt, value, expected):
+    paragraphs = [value, [{"type": "text", "content": value}]]
+    run(config(tmp_path, paragraphs, fmt))
+    path = tmp_path / f"loads.out.{fmt}"
+    if fmt == "docx":
+        lines = [p.text for p in Document(path).paragraphs]
+    elif fmt == "html":
+        html = BeautifulSoup(path.read_text(), "html.parser")
+        lines = [p.text for p in html.find_all("p")]
+    else:
+        lines = path.read_text().splitlines()
+    assert lines[-2:] == [expected, expected]
 
 
 def test_numpy_scalars_in_ordinary_paragraphs(tmp_path):

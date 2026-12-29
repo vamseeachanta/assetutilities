@@ -3,6 +3,7 @@ Document Object Model (DOM) for report generation.
 """
 
 from contextvars import Context, ContextVar, copy_context
+from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -209,6 +210,9 @@ class DocumentDOM:
                         raise ValueError("number paragraph requires a numeric scalar")
                     if kind == "markdown_table" and not isinstance(content, str):
                         raise ValueError("markdown_table paragraph requires text")
+                    # YAML loads unquoted calendar dates as date objects.
+                    if kind == "text" and type(content) is date:
+                        content = content.isoformat()
                     para["content"] = _paragraph_text(content)
                 result.append(para)
         return result
