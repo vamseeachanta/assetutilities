@@ -2,6 +2,7 @@
 
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -120,11 +121,62 @@ def test_selected_force_preserves_unrelated_registry_entries(tmp_path, run):
     assert "/alpha" in commands
 
 
-def test_unreadable_registry_is_not_replaced_without_force(tmp_path, run):
+@pytest.mark.parametrize("options", [(), ("--force",)], ids=["normal", "force"])
+@pytest.mark.parametrize("contents", [
+    "incomplete", "", "[]", '{"commands": []}', "null", '{"commands": null}',
+])
+def test_invalid_registry_leaves_no_commands_and_allows_retry(tmp_path, run, options, contents):
     registry = tmp_path / "good" / ".command-registry.json"
-    registry.write_text("incomplete")
-    assert run("propagate-commands", "--repos", "good") == 1
-    assert registry.read_text() == "incomplete"
+    commands = tmp_path / "good" / COMMANDS
+    commands.mkdir(parents=True)
+    registry.write_text(contents)
+    assert run("propagate-commands", "--repos", "good", *options) == 1
+    assert registry.read_text() == contents
+    assert _installed(commands) == []
+
+    registry.write_text('{"commands": {}}')
+    assert run("propagate-commands", "--repos", "good") == 0
+    assert _installed(commands) == ["alpha.py"]
+    assert "/alpha" in json.loads(registry.read_text())["commands"]
+
+
+def test_force_checks_registry_before_replacing_a_command(tmp_path, run):
+    target = tmp_path / "good"
+    commands = target / COMMANDS
+    commands.mkdir(parents=True)
+    (commands / "alpha.py").write_text("# local")
+    (target / ".command-registry.json").write_text('{"commands": false}')
+    assert run("propagate-commands", "--repos", "good", "--force") == 1
+    assert (commands / "alpha.py").read_text() == "# local"
+
+
+@pytest.mark.parametrize("step", ["registry", "documentation", "publish"])
+def test_late_failure_rolls_back_only_new_commands(tmp_path, run, monkeypatch, step):
+    target = tmp_path / "good"
+    commands = target / COMMANDS
+    commands.mkdir(parents=True)
+    (commands / "local.py").write_text("# local")
+    registry = target / ".command-registry.json"
+    original = '{"commands": {"/local": {}}}'
+    registry.write_text(original)
+
+    def denied(*args, **kwargs):
+        raise PermissionError("read only")
+
+    with monkeypatch.context() as patch:
+        if step == "registry":
+            patch.setattr(json, "dump", denied)
+        elif step == "publish":
+            patch.setattr(Path, "replace", denied)
+        else:
+            patch.setattr(
+                propagate_commands.CommandPropagator, "create_commands_documentation", denied
+            )
+        assert run("propagate-commands", "--repos", "good", "--force") == 1
+    assert _installed(commands) == ["local.py"]
+    assert registry.read_text() == original
+    assert run("propagate-commands", "--repos", "good") == 0
+    assert _installed(commands) == ["alpha.py", "local.py"]
 
 
 def test_empty_source_cannot_select_local_commands(tmp_path, run):
@@ -200,6 +252,7 @@ def test_failed_copy_removes_files_created_by_the_run(tmp_path, run, monkeypatch
 
     def second_fails(source, target):
         if target.name == "beta.py":
+            target.write_text("# partial")
             raise PermissionError("read only")
         return copy(source, target)
 

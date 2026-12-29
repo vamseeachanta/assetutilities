@@ -53,7 +53,6 @@ from typing import Any
 
 from assetutilities.calculations._checks import (
     require_finite,
-    require_in_range,
     require_non_negative,
 )
 from assetutilities.workflow_api import identity
@@ -85,9 +84,8 @@ REQUIRED_DEFINITION_FIELDS = (
 # directionality; these are required by this module in addition to the contract set.
 _EXTRA_REQUIRED_FIELDS = ("label", "data_type", "directionality")
 
-# Required fields that may hold a structured (mapping or list) description as
-# well as text; every other required field must be non-blank text.
-_STRUCTURED_FIELDS = ("derivation", "applicability")
+# These fields also admit structured content in place of non-blank text.
+_STRUCTURED_FIELDS = ("derivation", "applicability", "derivation_evidence")
 
 # A quality_rule of the form "<low>..<high>" declares a closed interval that
 # every numeric measurement must lie in, endpoints included (e.g. "0..1").
@@ -159,10 +157,11 @@ def make_metric_definition(
       plan's strengthened fields (label, data_type, directionality) MUST be present
       and non-empty; ``directionality`` MUST be explicit (use ``"none"`` when a
       direction is not meaningful). Each field must be non-blank text, except
-      ``derivation`` and ``applicability``, which may also be a non-empty mapping
-      or list with a canonical form. Empty containers, booleans, numbers, NaN and
-      ``None`` are refused.
-    - A ``quality_rule`` of the form ``"<low>..<high>"`` must have low <= high.
+      ``derivation`` and ``applicability``, which also accept canonical dicts,
+      lists and tuples with at least one non-blank text or finite numeric
+      value. Null entries may accompany content. Booleans are refused.
+    - Interval rules require two ordered decimal endpoints separated by
+      ``..``, without spaces, brackets or exponents.
     - ``metric_id`` MUST be whole-prefix-owned by ``algorithm_id`` (single owner).
     - ``metric_definition_id`` is an :func:`identity.canonical_digest` binding
       metric_id + algorithm_id + definition_version + the full body; a changed field
@@ -184,7 +183,7 @@ def make_metric_definition(
     missing = [
         k
         for k in (*REQUIRED_DEFINITION_FIELDS, *_EXTRA_REQUIRED_FIELDS)
-        if not _present(body[k], structured=k in _STRUCTURED_FIELDS)
+        if not _present(k, body[k])
     ]
     if missing:
         raise MetricsError(
@@ -192,8 +191,11 @@ def make_metric_definition(
             "(directionality is ALWAYS required -- use 'none' when not meaningful)"
         )
     interval = _INTERVAL_RULE.fullmatch(quality_rule)
-    if interval and float(interval.group(1)) > float(interval.group(2)):
-        raise MetricsError(f"quality_rule interval {quality_rule!r} is empty")
+    if interval:
+        if Decimal(interval.group(1)) > Decimal(interval.group(2)):
+            raise MetricsError(f"quality_rule interval {quality_rule!r} is empty")
+    elif ".." in quality_rule or re.fullmatch(r"\s*\[[^,]+,[^,]+\]\s*", quality_rule):
+        raise MetricsError(f"malformed quality_rule interval {quality_rule!r}")
     if not is_owned_prefix(metric_id, algorithm_id):
         raise MetricsError(
             f"metric_id {metric_id!r} is not whole-prefix-owned by algorithm_id "
@@ -207,11 +209,26 @@ def make_metric_definition(
     return {**body, "metric_definition_id": metric_definition_id}
 
 
-def _present(value: Any, *, structured: bool = False) -> bool:
-    """True for non-blank text, or (``structured``) a non-empty mapping or list."""
+def _present(field: str, value: Any) -> bool:
+    """Count text and nested numbers as content, ignoring keys and nulls.
+
+    Structured fields accept dicts, lists and tuples. The caller checks the
+    entire record for finite numbers and canonical types through identity.
+    """
     if isinstance(value, str):
         return bool(value.strip())
-    return structured and isinstance(value, (dict, list, tuple)) and bool(value)
+    if field not in _STRUCTURED_FIELDS or not isinstance(value, (dict, list, tuple)):
+        return False
+
+    found = False
+    items = value.values() if isinstance(value, dict) else value
+    for item in items:
+        # Check every branch, including siblings after the first useful leaf.
+        if isinstance(item, bool):
+            raise MetricsError(f"{field} cannot contain booleans")
+        if isinstance(item, (int, float, Decimal)) or _present(field, item):
+            found = True
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -307,34 +324,34 @@ class MetricDefinitionStore:
 # ---------------------------------------------------------------------------
 
 def _measurement(definition: dict, number: Any) -> Any:
-    """Check one numeric measurement and return it in a canonical Python type.
+    """Check a scalar or vector element against a validated metric definition.
 
-    Accepted: ``int``, ``float``, finite ``Decimal`` and NumPy integer and
-    floating scalars (returned as ``int`` or ``float``). Refused through the
-    shared :mod:`assetutilities.calculations._checks` helpers: ``None``,
-    booleans (Python and NumPy), NaN, infinity, complex numbers, NumPy
-    durations and dates, masked entries and text.
+    Accept canonical finite Decimal values and finite reals within float
+    range, including NumPy scalars. Preserve Decimal and integer precision.
+    Integer definitions require an integral type.
     """
     rule = definition["quality_rule"]
     try:
         if isinstance(number, Decimal):
-            require_finite("measurement", float(number))
+            # The canonical validator rejects both quiet and signalling NaNs
+            # without converting a finite Decimal to a binary float.
+            identity.canonicalize(number)
             checked = number
         else:
-            require_finite("measurement", number)
-            if isinstance(number, numbers.Integral):
-                checked = int(number)
-            else:
-                checked = float(number)
+            finite = require_finite("measurement", number)
+            checked = int(number) if isinstance(number, numbers.Integral) else finite
         if definition["data_type"] == "integer" and not isinstance(checked, int):
             raise ValueError(f"measurement must be an integer, got {number!r}")
         interval = _INTERVAL_RULE.fullmatch(rule)
-        if rule == _NONNEGATIVE_RULE:
-            require_non_negative("measurement", float(checked))
-        elif interval:
-            low, high = float(interval.group(1)), float(interval.group(2))
-            require_in_range("measurement", float(checked), low, high)
-    except ValueError as exc:
+        if rule == _NONNEGATIVE_RULE and checked < 0:
+            raise ValueError(f"measurement must be non-negative, got {number!r}")
+        if interval:
+            low, high = map(Decimal, interval.groups())
+            # Match identity's shortest round-trip spelling for floats.
+            exact = Decimal(str(checked)) if isinstance(checked, float) else checked
+            if not low <= exact <= high:
+                raise ValueError(f"measurement must be in [{low}, {high}], got {number!r}")
+    except (ValueError, ArithmeticError) as exc:
         raise MetricsError(f"invalid measurement (quality_rule {rule!r}): {exc}") from exc
     return checked
 
@@ -360,10 +377,8 @@ def _validate_value(definition: dict, value: Any) -> Any:
 
 
 def _validate_evidence(evidence: Any) -> None:
-    """Derivation evidence is non-blank text or a non-empty mapping or list
-    whose contents have a canonical form (no NaN, infinity or unit-bearing
-    numeric text)."""
-    if not _present(evidence, structured=True):
+    """Require text or a canonical dict/list/tuple with text or a finite number."""
+    if not _present("derivation_evidence", evidence):
         raise MetricsError("observation requires non-empty derivation_evidence")
     try:
         identity.canonicalize(evidence)
@@ -392,8 +407,7 @@ def make_metric_observation(
     - ``quality_state == valid`` REQUIRES a present ``value`` (so a real numeric ZERO
       stays DISTINCT from ``missing`` / ``not_applicable`` -- never collapses to null).
     - ``quality_state`` in {``not_applicable``, ``missing``} MUST NOT carry a value.
-    - ``run_id`` and ``derivation_evidence`` are required (units unambiguous:
-      the ``unit_or_dimension`` lives on the definition, not smuggled into ``value``).
+    - ``run_id`` must be non-blank text and ``derivation_evidence`` is required.
 
     Accepted input domain of a ``valid`` value, by the definition's ``data_type``:
 
@@ -408,13 +422,14 @@ def make_metric_observation(
       outside the closed interval [low, high], endpoints accepted. Other rule text
       is descriptive and adds no numeric check.
     - ``categorical``: non-blank text; ``boolean``: Python ``True``/``False`` only.
-    - ``derivation_evidence``: non-blank text, or a non-empty mapping or list
-      with a canonical form (no NaN, infinity or unit-bearing numeric text).
-    - ``uncertainty``: ``None`` or ``{"kind": "stddev", "value": <finite number
-      >= 0>, "unit": <the definition's unit_or_dimension>}``.
+    - ``derivation_evidence``: non-blank text or a canonical dict, list or tuple
+      containing non-blank text or a finite number. Null entries are allowed
+      alongside content. Booleans and unit-bearing numeric text are refused.
+    - ``uncertainty``: ``None`` or a ``stddev`` mapping with a finite non-negative
+      real in float range and the definition's ``unit_or_dimension`` as its unit.
     """
     _validate_definition(definition)
-    if not isinstance(run_id, str) or not run_id:
+    if not _present("run_id", run_id):
         raise MetricsError("observation requires a non-empty run_id")
     if not isinstance(quality_state, str) or quality_state not in QUALITY_STATES:
         raise MetricsError(
@@ -439,7 +454,7 @@ def make_metric_observation(
         spread = uncertainty.get("value")
         try:
             require_non_negative("standard deviation", spread)
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise MetricsError(str(exc)) from exc
         spread = int(spread) if isinstance(spread, numbers.Integral) else float(spread)
         uncertainty = {**uncertainty, "value": spread}
