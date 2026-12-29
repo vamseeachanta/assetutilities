@@ -137,6 +137,50 @@ def test_whitespace_separator_preserves_quoted_text(tmp_path):
     assert Path(result["normalized"]).read_text(encoding="utf-8") == 't,tag\n0,a  b\n1,"c\t\nd"\n'
 
 
+def test_inch_mark_cannot_hide_a_surplus_field(tmp_path):
+    source = tmp_path / "pipe.csv"
+    source.write_bytes(b'size P\n12" 130\nA\t120 50\n')
+    with pytest.raises(ValueError, match="Expected 2 fields, got 3 at data row 2"):
+        normalize(source, tmp_path, delimiter=r"\s+")
+    assert not list(tmp_path.glob("pipe_*"))
+
+
+def test_inch_marks_and_quoted_tabs_keep_their_loads(tmp_path):
+    source = tmp_path / "pipe.csv"
+    source.write_bytes(b'size\tP\n12"\t130\n8"\t140\n6" 150\n"two""\t\npieces"\t160\n')
+    result = normalize(source, tmp_path, delimiter=r"\s+")
+    assert Path(result["normalized"]).read_bytes() == (
+        b'size,P\n"12""",130\n"8""",140\n"6""",150\n"two""\t\npieces",160\n'
+    )
+
+
+@pytest.mark.parametrize("options", [{}, {"encoding": "utf-8"}])
+@pytest.mark.parametrize("nrows", [0, np.int32(1)])
+def test_limited_read_ignores_invalid_bytes_after_last_record(tmp_path, options, nrows):
+    source = tmp_path / "run.csv"
+    source.write_bytes(b"tag,P\ncaf\xc3\xa9,130\nbad\xff,120\n")
+    result = normalize(source, tmp_path, nrows=nrows, **options)
+    assert Path(result["normalized"]).read_text(encoding="utf-8") == (
+        "tag,P\ncafé,130\n" if nrows else "tag,P\n"
+    )
+    assert yaml.safe_load(Path(result["summary"]).read_bytes())["encoding_used"] == "utf-8"
+
+
+@pytest.mark.parametrize("encoding,invalid", [
+    ("utf-8", b"\xff"),
+    ("utf-16-le", b"\x00\xdc"),
+    ("utf-32-be", b"\xff\xff\xff\xff"),
+])
+def test_limited_decoding_includes_multiline_record_in_gzip(tmp_path, encoding, invalid):
+    source = tmp_path / "run.csv.gz"
+    selected = 'tag,P\r\n \r\n"café\r\nnorth",130\r\n'
+    source.write_bytes(gzip.compress(selected.encode(encoding) + invalid))
+    result = normalize(source, tmp_path, nrows=1, encoding=encoding)
+    assert Path(result["normalized"]).read_bytes() == 'tag,P\n"café\r\nnorth",130\n'.encode()
+    with pytest.raises(UnicodeDecodeError):
+        normalize(source, tmp_path, nrows=2, encoding=encoding)
+
+
 def test_row_limit_preserves_a_fully_missing_column(tmp_path):
     source = tmp_path / "run.csv"
     source.write_text("tag,P\n001,\n002,\nextra,130,5\n", encoding="utf-8")
@@ -187,7 +231,7 @@ def test_invalid_row_limit_is_refused(tmp_path, bad):
 @pytest.mark.parametrize("option,bad", [
     ("delimiter", False), ("delimiter", ""), ("delimiter", "\x00"), ("delimiter", "[("),
     ("encoding", None), ("encoding", np.bool_(False)), ("encoding", "  "),
-    ("encoding", "not-an-encoding"),
+    ("encoding", "not-an-encoding"), ("encoding", "base64"),
 ])
 def test_invalid_parser_options_are_refused(tmp_path, option, bad):
     source = tmp_path / "run.csv"

@@ -71,9 +71,12 @@ tea,3
 `csv_utilities.input_file` resolves relative to `Analysis.analysis_root_folder`
 (the input YAML directory). The legacy alias is `txt_file`. Omit `delimiter`
 or set it to YAML `null` for a comma. A single character separates fields.
-Use `delimiter: '\s+'` for runs of spaces and tabs. Both modes preserve quoted
-fields, including embedded newlines. Other multi-character separators are regular
-expressions applied to each stripped line without CSV quoting.
+Use `delimiter: '\s+'` for runs of spaces and tabs. In both modes a double
+quote starts a quoted field only at the start of a field. An inch mark in
+`12"` is literal, so a following tab still separates the load. Quoted fields
+can contain tabs, doubled quotes and embedded newlines. Other multi-character
+separators are regular expressions applied to each stripped line without CSV
+quoting.
 
 Omit `nrows` to read all records. A nonnegative integer limits the data records
 after the header. Zero reads only the header. Blank lines between records do
@@ -82,9 +85,12 @@ characters and field counts that differ from the header within the requested
 records. It builds the table from those same records and uses pandas to name
 blank or duplicate headers.
 
-Without `encoding`, the router tries UTF-8 and retries Latin-1 only on
-`UnicodeDecodeError`. An explicit encoding disables fallback. Normalized output
-is UTF-8, comma-delimited, with a header and no index column.
+Without `encoding`, the router tries UTF-8 and retries Latin-1 only if decoding
+the header or the requested records fails. Bytes after the last requested
+record cannot change that choice. An explicit text encoding disables fallback
+and applies to the same records. Older configurations that set `encoding` or
+`nrows` to YAML `null` must omit those keys to use the defaults. Normalized
+output is UTF-8, comma-delimited, with a header and no index column.
 
 The independent answer is two data rows and two columns (`name`, `value`).
 The accent's Latin-1 byte cannot decode as UTF-8, so `encoding_used` is `latin-1`.

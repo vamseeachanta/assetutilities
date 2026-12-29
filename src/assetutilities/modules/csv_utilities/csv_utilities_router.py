@@ -4,6 +4,7 @@ import codecs
 import csv
 import re
 import sys
+from functools import partial
 from io import StringIO
 from itertools import chain
 from numbers import Integral
@@ -23,20 +24,49 @@ _MAX_FIELD_SIZE = np.iinfo("l").max
 _CSV_LIMIT_LOCK = Lock()
 
 
-def _read_csv(source, encoding, delimiter, nrows):
-    """Read a local file with a named encoding and a nonnegative integer row limit.
+def _decoded_lines(stream, encoding):
+    """Yield lines from a binary input and a validated, canonical text codec.
 
-    A null delimiter means comma. Single characters and the whitespace separator
-    honor CSV quoting. Other regex separators split stripped physical lines.
+    A buffered text reader could decode invalid bytes in a later record before
+    returning the header. Keep buffering below the decoder for limited reads.
+    """
+    if encoding in {"utf-8", "utf-8-sig", "ascii", "iso8859-1"}:
+        # CR and LF are unambiguous bytes in these encodings. Split bare CRs
+        # too, and keep a single decoder so only the first BOM is special.
+        lines = (line for block in stream for line in block.splitlines(keepends=True))
+        yield from codecs.iterdecode(lines, encoding)
+        return
+
+    # Other codecs can embed either byte in a character. Feed the incremental
+    # decoder only until a decoded line ending, preserving both halves of CRLF
+    # in multiline fields. Outside quotes a separate LF is a blank line.
+    line = []
+    for text in codecs.iterdecode(iter(partial(stream.read, 1), b""), encoding):
+        for char in text:
+            line.append(char)
+            if char in "\r\n":
+                yield "".join(line)
+                line.clear()
+    if line:
+        yield "".join(line)
+
+
+def _read_csv(source, encoding, delimiter, nrows):
+    """Read a nonblank local str or Path with a named text encoding.
+
+    nrows is a nonnegative Python or NumPy integer, excluding booleans and
+    durations. A null delimiter means comma. Single characters and the whitespace
+    separator honor CSV quoting. Other regex separators split stripped lines.
     """
     if not isinstance(source, (str, Path)) or not str(source).strip() or "\x00" in str(source):
         raise ValueError("input_file must be a nonblank path")
     if not isinstance(encoding, str) or not encoding.strip() or "\x00" in encoding:
         raise ValueError("encoding must name a text encoding")
     try:
-        codecs.lookup(encoding)
+        "".encode(encoding)  # Reject binary transforms registered as codecs.
+        codec = codecs.lookup(encoding)
     except LookupError as exc:
-        raise ValueError(f"encoding is unknown: {encoding}") from exc
+        raise ValueError(f"encoding must name a text encoding: {encoding}") from exc
     if delimiter is None:
         delimiter = ","
     if not isinstance(delimiter, str) or not delimiter or any(c in delimiter for c in "\r\n\x00"):
@@ -62,14 +92,27 @@ def _read_csv(source, encoding, delimiter, nrows):
             if number == 1:
                 line = line.removeprefix("\ufeff")
             if whitespace:
-                # csv.reader can collapse spaces. Convert tabs only outside quotes,
-                # keeping tabs, blank lines and doubled quotes in multiline fields.
-                parts = line.split('"')
-                for i in range(int(quoted), len(parts), 2):
-                    parts[i] = parts[i].replace("\t", " ")
-                if len(parts) % 2 == 0:  # An odd number of quotes changes state.
-                    quoted = not quoted
-                line = '"'.join(parts)
+                # Match csv.reader: a quote opens only at a field boundary.
+                # A literal inch mark in 12" cannot shield the next tab.
+                chars = list(line)
+                field_start = not quoted
+                i = 0
+                while i < len(chars):
+                    char = chars[i]
+                    if quoted:
+                        if char == '"':
+                            if line.startswith('""', i):
+                                i += 1
+                            else:
+                                quoted = False
+                    elif char in " \t":
+                        chars[i] = " "
+                        field_start = True
+                    else:
+                        quoted = field_start and char == '"'
+                        field_start = False
+                    i += 1
+                line = "".join(chars)
                 if not quoted:
                     line = line.rstrip(" \t\r\n")
             yield line
@@ -77,8 +120,13 @@ def _read_csv(source, encoding, delimiter, nrows):
     # Consume each record once. A quoted multiline field takes its continuation
     # lines directly from the iterator, bypassing the blank-record filter.
     rows = []
-    with pd.io.common.get_handle(source, "r", encoding=encoding, compression="infer") as handle:
-        lines = checked_lines(handle.handle)
+    limited = nrows != sys.maxsize
+    with pd.io.common.get_handle(
+        source, "rb" if limited else "r", encoding=encoding,
+        compression="infer", is_text=not limited,
+    ) as handle:
+        stream = _decoded_lines(handle.handle, codec.name) if limited else handle.handle
+        lines = checked_lines(stream)
         for line in lines:
             if pattern is not None:
                 if not line.strip():
