@@ -2,20 +2,24 @@
 import math
 import warnings
 from bisect import bisect_left
-from typing import List
+from numbers import Integral
+from typing import List, Union
 
 from assetutilities.calculations import _checks
 
 
-def _check_samples(xs: List[float], ys: List[float]) -> tuple:
-    """Check every sample and return both tables as Python floats.
+def _coordinate(name: str, value: float, *, positive: bool = False) -> Union[int, float]:
+    """Validate first, then widen integer coordinates without rounding away small intervals."""
+    check = _checks.require_positive if positive else _checks.require_finite
+    number = check(name, value)
+    return int(value) if isinstance(value, Integral) else number
 
-    Computing with the returned floats, not the caller's values, keeps NumPy
-    fixed-width integers (int8, uint16, int32) from wrapping around (#398).
-    """
-    return tuple(
-        [_checks.require_finite(f"{name}[{i}]", value) for i, value in enumerate(values)]
-        for name, values in (("xs", xs), ("ys", ys))
+
+def _check_samples(xs: List[float], ys: List[float]) -> tuple:
+    """Use Python scalars to avoid fixed-width overflow (#398) and keep integer spacing."""
+    return (
+        [_coordinate(f"xs[{i}]", value) for i, value in enumerate(xs)],
+        [_checks.require_finite(f"ys[{i}]", value) for i, value in enumerate(ys)],
     )
 
 
@@ -43,10 +47,11 @@ def linear_interp(
     Outside the closed interval raise ValueError, or warn if the caller
     expressly requests extrapolation.
     """
-    x, x0, x1, y0, y1 = (
-        _checks.require_finite(name, value)
-        for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1))
-    )
+    x = _coordinate("x", x)
+    x0 = _coordinate("x0", x0)
+    x1 = _coordinate("x1", x1)
+    y0 = _checks.require_finite("y0", y0)
+    y1 = _checks.require_finite("y1", y1)
     _check_interval(x, x0, x1, allow_extrapolation)
     if x == x0:
         return y0
@@ -83,7 +88,7 @@ def table_interp_1d(
     # NaN fails every comparison below and would come out as the last value.
     if math.isnan(x):
         return math.nan
-    x = _checks.require_finite("x", x)
+    x = _coordinate("x", x)
 
     _check_interval(x, xs[0], xs[-1])
     i = bisect_left(xs, x)
@@ -96,10 +101,11 @@ def log_linear_interp(
     x: float, x0: float, y0: float, x1: float, y1: float
 ) -> float:
     """Log-log interpolation on the closed interval between positive endpoints."""
-    x, x0, x1, y0, y1 = (
-        _checks.require_positive(name, value)
-        for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1))
-    )
+    x = _coordinate("x", x, positive=True)
+    x0 = _coordinate("x0", x0, positive=True)
+    x1 = _coordinate("x1", x1, positive=True)
+    y0 = _checks.require_positive("y0", y0)
+    y1 = _checks.require_positive("y1", y1)
     # Compare in the original units. Adjacent floats can have equal logs.
     _check_interval(x, x0, x1)
     if x == x0:
