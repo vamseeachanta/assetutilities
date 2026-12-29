@@ -318,6 +318,17 @@ class Scan(ast.NodeVisitor):
         else:
             self.visit(target)
 
+    def visit_ExceptHandler(self, node):
+        if not isinstance(node.type, ast.Name) or node.type.id != "ImportError":
+            return self.generic_visit(node)
+        # A None fallback applies only on failure. Keep the successful import
+        # available after the handler, including for other modules' imports.
+        successful = self.names.copy()
+        self.generic_visit(node)
+        for name, targets in successful.items():
+            if self.names.get(name) == (None,) and any(targets):
+                self.assign(name, targets)
+
     def visit_Import(self, node):
         """An unaliased dotted import loads the full path but binds its root."""
         for item in node.names:
@@ -522,6 +533,7 @@ def report(path):
     lines = [
         "# Downstream callers",
         "",
+        "Review control flow manually. Calls may depend on optional imports.",
         "Same-name definitions need review. No behavioral equivalence is implied.",
     ]
     for entry in consumers:

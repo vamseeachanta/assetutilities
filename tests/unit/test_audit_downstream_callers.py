@@ -102,6 +102,7 @@ def test_trace_reexports_instances_and_local_definitions(tmp_path, snapshot):
     assert "cycle.py" not in report
     assert "wildcard (review) | `src/app/use.py:25`" in report
     assert "equivalence" in report
+    assert "control flow" in report
 
 
 def test_repeatable_and_multiple_consumers(tmp_path, snapshot):
@@ -483,3 +484,30 @@ def test_generator_may_not_have_run_yet():
     )
     assert ("src/app.py", 3, "math.sqrt", "call", "root") in rows
     assert ("src/app.py", 5, "math.floor", "call", "root") in rows
+
+
+def test_same_named_provider_module():
+    files = [
+        ("pkg/__init__.py", ast.parse("from .X import X")),
+        ("pkg/X.py", ast.parse("def X(): pass")),
+        ("use.py", ast.parse("from pkg import X\nX()")),
+    ]
+    for symbol in ("pkg.X", "pkg.X.X"):
+        assert ("use.py", 2, symbol, "call", "X") in findings(files, ".", [symbol])
+
+
+def test_optional_import_survives_none_fallback():
+    files = [
+        (
+            "bridge.py",
+            ast.parse(
+                "try:\n    from shared import F\nexcept ImportError:\n    F = None\nF()"
+            ),
+        ),
+        ("use.py", ast.parse("from bridge import F\nF()")),
+    ]
+    rows = findings(files, ".", ["shared.F"])
+    assert {(path, line) for path, line, _, kind, _ in rows if kind == "call"} == {
+        ("bridge.py", 5),
+        ("use.py", 2),
+    }
