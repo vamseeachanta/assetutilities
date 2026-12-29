@@ -67,10 +67,26 @@ def update_deep(d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMap
 
 
 class _PlaceholderEnvironment(ImmutableSandboxedEnvironment):
+    """Look up text or finite real mapping keys without exposing mapping methods."""
+
     def getattr(self, obj: Any, attribute: str) -> Any:
-        if isinstance(obj, Mapping) and attribute in obj:
-            return obj[attribute]
+        """Resolve a dotted name on a YAML value."""
+        if isinstance(obj, Mapping):
+            return self.getitem(obj, attribute)
         return super().getattr(obj, attribute)
+
+    def getitem(self, obj: Any, argument: Any) -> Any:
+        """Use mapping keys only, leaving other subscriptions to the sandbox."""
+        if not isinstance(obj, Mapping):
+            return super().getitem(obj, argument)
+        if not isinstance(argument, str):
+            try:
+                require_finite("key", argument)
+            except (ValueError, OverflowError):
+                return self.undefined(obj=obj, name=argument)
+        if argument in obj:
+            return obj[argument]
+        return self.undefined(obj=obj, name=argument)
 
 
 def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None) -> Any:
@@ -85,8 +101,9 @@ def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None)
 
     Substitution is performed once with sandboxed Jinja2. Mapping keys and
     native scalar types are preserved; template results remain strings.
-    Chained expansion is not performed. Dotted placeholders like
-    ``{{ meta.library }}`` resolve against the nested mapping ``context["meta"]``.
+    Chained expansion is not performed. Both ``{{ meta.library }}`` and
+    ``{{ meta['library'] }}`` require a key in the nested mapping. A missing
+    key is undefined even when its name matches a dictionary method.
 
     Args:
         data: The value or tree to resolve. Typically the parsed config ``dict``.

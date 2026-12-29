@@ -10,6 +10,7 @@ import pytest
 import yaml
 from assetutilities.common import saveData as legacy
 from assetutilities.common.data import SaveData, Transform, TransformData
+from openpyxl.utils.exceptions import IllegalCharacterError
 
 matplotlib.use("Agg")
 
@@ -160,6 +161,38 @@ class TestWorkbooks:
                 [df, None], {"FileName": path, "SheetNames": ["Load", "Limit"]}
             )
         assert path.read_bytes() == original
+
+    @pytest.mark.parametrize("filename", ["", "  "])
+    def test_blank_workbook_path(self, save, df, tmp_path, monkeypatch, filename):
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(ValueError, match="FileName"):
+            save.DataFrameArray_To_xlsx_openpyxl(
+                [df], {"FileName": filename, "SheetNames": ["Load"]}
+            )
+        assert not list(tmp_path.iterdir())
+
+    @pytest.mark.parametrize(
+        "cell, error",
+        [
+            (pd.Timestamp("2026-12-01 09:00", tz="UTC"), ValueError),
+            ("bad\x01text", IllegalCharacterError),
+        ],
+    )
+    @pytest.mark.parametrize("existing", [True, False])
+    def test_failed_second_sheet_leaves_no_partial_workbook(
+        self, save, tmp_path, cell, error, existing
+    ):
+        path = tmp_path / "loads.xlsx"
+        if existing:
+            pd.DataFrame({"kN": [55]}).to_excel(path, sheet_name="Old")
+        before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+        loads = pd.DataFrame({"kN": [np.int32(100)], "missing": [np.nan]})
+        with pytest.raises(error):
+            save.DataFrameArray_To_xlsx_openpyxl(
+                [loads, pd.DataFrame({"time": [cell]})],
+                {"FileName": path, "SheetNames": ["Load", "Time"]},
+            )
+        assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
 
     def test_several_frames(self, save, df, tmp_path):
         path = str(tmp_path / "w.xlsx")

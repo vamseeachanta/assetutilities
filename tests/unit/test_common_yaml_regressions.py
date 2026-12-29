@@ -126,6 +126,20 @@ def test_placeholder_prefers_mapping_value():
     assert yu.resolve_placeholders(data)["peak_kN"] == "250.0"
 
 
+@pytest.mark.parametrize("lookup", ["loads.values", "loads['values']", "loads.items"])
+def test_missing_mapping_key_does_not_render_as_zero(lookup):
+    template = "{{ " + lookup + " | float }}"
+    data = {"loads": {}, "peak_kN": template}
+    assert yu.resolve_placeholders(data)["peak_kN"] == template
+
+
+@pytest.mark.parametrize("key", [True, np.bool_(True), 1 + 0j])
+def test_placeholder_key_cannot_alias_numeric_load(key):
+    template = "{{ loads[key] | float }}"
+    data = {"loads": {1: 250}, "key": key, "peak_kN": template}
+    assert yu.resolve_placeholders(data)["peak_kN"] == template
+
+
 class TestDiffFiles:
     @pytest.mark.parametrize(
         "right, change",

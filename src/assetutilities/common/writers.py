@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Optional
 
 import numpy as np
@@ -103,14 +105,18 @@ class SaveData:
     ) -> None:
         """Write a nonempty batch of frames to a workbook path.
 
-        Supply lists or tuples of DataFrames and Excel sheet names. Each
-        name must be unique ignoring case and contain 1 to 31 characters.
-        Check all assignments before ExcelWriter can truncate the file.
+        Supply a list or tuple of DataFrames and a dict with a local
+        nonblank FileName and a matching list or tuple of Excel SheetNames. Each
+        title must be unique ignoring case and contain 1 to 31 characters.
+        Replace the destination only after all sheets have saved and closed.
         """
         if not isinstance(data, dict) or not isinstance(
             data.get("FileName"), (str, os.PathLike)
         ):
             raise ValueError("FileName must be a workbook path")
+        destination = Path(data["FileName"])
+        if not destination.name.strip() or destination.name == "..":
+            raise ValueError("FileName must name a workbook")
         names = data.get("SheetNames")
         if not isinstance(dfArray, (list, tuple)) or not dfArray:
             raise ValueError("Provide at least one DataFrame")
@@ -134,10 +140,15 @@ class SaveData:
         if len({name.casefold() for name in names}) != len(names):
             raise ValueError("Sheet names must be unique")
 
-        logger.info("Opening new workbook")
-        with pd.ExcelWriter(data["FileName"], engine="openpyxl") as writer:
-            for frame, name in zip(dfArray, names):
-                frame.to_excel(writer, sheet_name=name)
+        # Keep the workbook on the same filesystem for atomic replacement.
+        with TemporaryDirectory(dir=destination.parent) as directory:
+            workbook = Path(directory) / destination.name
+            with pd.ExcelWriter(str(workbook), engine="openpyxl") as writer:
+                for frame, name in zip(dfArray, names):
+                    frame.to_excel(writer, sheet_name=name)
+            if destination.is_file():
+                shutil.copymode(destination, workbook)
+            os.replace(workbook, destination)
 
             """
             References:
