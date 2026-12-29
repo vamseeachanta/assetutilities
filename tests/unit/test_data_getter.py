@@ -1,6 +1,7 @@
 # ABOUTME: Tests for downloading a file with GetData, against a server on this machine.
 # ABOUTME: Checks the saved bytes and that a failed download keeps the previous file.
 
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -61,6 +62,18 @@ def test_file_is_saved_under_its_own_name(server, tmp_path, address):
     assert result == {"filename": str(folder / "raw data.zip"), "result": True}
     assert (folder / "raw data.zip").read_bytes() == CONTENT
     assert _names(folder) == ["raw data.zip"]
+
+
+@pytest.mark.parametrize("mask", [0o002, 0o077])
+def test_download_uses_normal_file_permissions(server, tmp_path, mask):
+    reference = tmp_path / "reference"
+    previous = os.umask(mask)
+    try:
+        reference.write_bytes(b"")
+        GetData().download_file_from_url({"url": f"{server}/data.zip", "download_to": tmp_path})
+    finally:
+        os.umask(previous)
+    assert (tmp_path / "data.zip").stat().st_mode == reference.stat().st_mode
 
 
 def test_an_existing_file_is_replaced(server, tmp_path):

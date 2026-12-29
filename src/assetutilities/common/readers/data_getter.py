@@ -36,11 +36,12 @@ class GetData:
             raise ValueError("The address does not end in a file name")
         os.makedirs(cfg["download_to"], exist_ok=True)
         filename = os.path.join(cfg["download_to"], name)
-        partial = None
 
         start_time = time.perf_counter()
         logger.info(f"Downloading file: {filename}")
-        try:
+        # Keep partial data private while letting the file inherit normal permissions.
+        with tempfile.TemporaryDirectory(dir=cfg["download_to"]) as staging:
+            partial = os.path.join(staging, "download.part")
             # (connect, read) timeout, so a server that hangs cannot stall the run.
             with requests.get(url, stream=True, timeout=(5, 30)) as response:
                 response.raise_for_status()
@@ -49,17 +50,10 @@ class GetData:
                         f"Expected a complete download, got HTTP {response.status_code}",
                         response=response,
                     )
-                with tempfile.NamedTemporaryFile(
-                    dir=cfg["download_to"], suffix=".part", delete=False
-                ) as file:
-                    partial = file.name
+                with open(partial, "wb") as file:
                     for chunk in response.iter_content(chunk_size=1024 * 1024):
                         file.write(chunk)
             os.replace(partial, filename)
-            partial = None
-        finally:
-            if partial is not None:
-                os.remove(partial)
 
         duration = round(time.perf_counter() - start_time, 3)
         logger.info(f"Downloading file: {filename} .... COMPLETE in {duration} s")

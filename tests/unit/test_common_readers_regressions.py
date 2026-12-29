@@ -70,6 +70,12 @@ class TestAsciiLines:
         }
         assert rd.from_ascii_file_get_value(cfg) == 2.0
 
+    def test_scalar_ignores_blank_lines(self, rd, tmp_path):
+        path = tmp_path / "values.txt"
+        path.write_text(" \t\nb 2\n\n")
+        cfg = {"io": path, "filter": {"delimiter": " ", "column": 2, "data_type": "float"}}
+        assert rd.from_ascii_file_get_value(cfg) == 2.0
+
     def test_scalar_requires_one_record(self, rd, tmp_path):
         path = tmp_path / "values.txt"
         path.write_text("1 10\n2 20\n")
@@ -146,6 +152,10 @@ class TestWhitespaceTable:
 
     def test_dataframe_output(self, rd, tmp_path):
         df = self.read(rd, tmp_path, "1 2\n3 4\n", DataFrame=True, columns=["a", "b"])
+        pd.testing.assert_frame_equal(df, pd.DataFrame({"a": [1.0, 3.0], "b": [2.0, 4.0]}))
+
+    def test_dataframe_keeps_only_named_leading_columns(self, rd, tmp_path):
+        df = self.read(rd, tmp_path, "1 2 9\n3 4 8\n", DataFrame=True, columns=["a", "b"])
         pd.testing.assert_frame_equal(df, pd.DataFrame({"a": [1.0, 3.0], "b": [2.0, 4.0]}))
 
     @pytest.mark.parametrize("second", ["2 20 99", "2"])

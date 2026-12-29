@@ -263,10 +263,11 @@ class ReadData:
         from assetutilities.common.string_utils import FromString
 
         lines = self.from_ascii_file_get_lines_as_string_arrays(cfg)
-        if len(lines) != 1:
-            raise ValueError(f"Expected one record for scalar extraction, got {len(lines)}")
+        records = [line for line in lines if line.strip()]
+        if len(records) != 1:
+            raise ValueError(f"Expected one record for scalar extraction, got {len(records)}")
         return FromString().get_value_by_delimiter(
-            {**cfg["filter"], "text": lines[0].rstrip("\r\n")}
+            {**cfg["filter"], "text": records[0].rstrip("\r\n")}
         )
 
     def from_ascii_file_get_structured_data_delimited_white_space(
@@ -294,7 +295,12 @@ class ReadData:
                 all_lines_float_objects.append(line_string_objects)
 
         if cfg.get("DataFrame", False):
-            return pd.DataFrame(all_lines_float_objects, columns=cfg.get("columns"))
+            columns = cfg.get("columns")
+            if columns is not None and all_lines_float_objects:
+                width = len(columns)
+                if width < len(all_lines_float_objects[0]):
+                    all_lines_float_objects = [row[:width] for row in all_lines_float_objects]
+            return pd.DataFrame(all_lines_float_objects, columns=columns)
         return [list(column) for column in zip(*all_lines_float_objects)]
 
     def from_ascii_file_get_lines_as_string_arrays(self, cfg: dict[str, Any]) -> list[str]:
