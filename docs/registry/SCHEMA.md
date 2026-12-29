@@ -63,8 +63,12 @@ result:
   `{"__date__": "2026-01-01"}` produce distinct hashes, even inside a list.
   The encoder escapes keys beginning with `__` at every depth.
   Paths, exact decimals and pandas timestamps also have distinct type tags.
-  DataFrames contribute their ordered row and column labels, axis names,
-  column dtypes and every cell, including rows omitted from display.
+  DataFrames contribute their row and column labels in order, axis names,
+  axis and column types, and every cell, including rows omitted from display.
+  For categorical columns and axes, the hash includes all categories in order
+  (even unused ones), their data type and the `ordered` flag. A pandas
+  `Timedelta` contributes its exact integer count and time unit. A column or
+  index of missing durations still retains its unit.
   `result_hash` accepts NumPy arrays and scalars without object fields. It hashes
   named fields in selection order, ignoring padding and unselected columns.
   Each field contributes its name, shape, data type and C-order contents.
@@ -78,6 +82,14 @@ examples (`setup.py`), so ids work in an installed package too. `gitpython` is t
 its example inspects the repository around it.
 
 ## Determinism / provenance fields (disclaimer)
+
+Use an explicit value and unit pair for quantities in run identities and
+structured artifacts. For example, write `{"value": 50, "unit": "MPa*m^0.5"}`.
+The canonicalizer rejects bare quantities even with nested groups, fractional
+powers or spaces around operators. It checks ambiguous names such as
+`delta_degree_Celsius` against the shared unit registry. Compact timestamps
+such as `20260101T123000`, quarter labels such as `2026 Q1`, filenames such as
+`2026 report.pdf` and words separated only by spaces remain text.
 
 The envelope determinism fields (`input_hash`, `result_hash`, `reproducible`,
 `provenance.code_version`) are computed by `assetutilities.workflow_api` (#3282) at runtime —

@@ -111,6 +111,8 @@ def input_hash(cfg: dict) -> str:
 def _encode_result(value: object) -> object:
     """Encode JSON data, YAML scalars, paths, decimals, NumPy and pandas results.
 
+    Recorded missing values and temporal data are valid results. Reject masked
+    NumPy entries, object arrays and values without a supported representation.
     Reserve keys starting with exactly two underscores for type tags. Escape
     every user key beginning with two or more, including already escaped keys.
     """
@@ -136,13 +138,26 @@ def _encode_result(value: object) -> object:
             return {"__missing__": str(value)}
         if isinstance(value, pd.Timestamp):
             return {"__timestamp__": value.isoformat()}
+        if isinstance(value, pd.Timedelta):
+            # asm8 preserves the original integer ticks and their resolution.
+            return {"__timedelta__": _encode_result(value.asm8)}
         if isinstance(value, pd.DataFrame):
+            # Keep axis types even when every label is missing. The string
+            # "category" alone loses ordering and unused categories.
+            dtypes = []
+            for dtype in (*value.dtypes, value.index.dtype, value.columns.dtype):
+                if isinstance(dtype, pd.CategoricalDtype):
+                    dtypes.append({
+                        "ordered": bool(dtype.ordered),
+                        "categories_dtype": str(dtype.categories.dtype),
+                        "categories": _encode_result(dtype.categories.tolist()),
+                    })
+                else:
+                    dtypes.append(str(dtype))
             # A mapping can drop duplicate columns and to_dict converts NA to None.
             return {
-                "__dataframe__": [
-                    (str(column.dtype), _encode_result(column.tolist()))
-                    for _, column in value.items()
-                ],
+                "__dataframe__": [_encode_result(col.tolist()) for _, col in value.items()],
+                "dtypes": dtypes,
                 "index": _encode_result((list(value.index.names), value.index.tolist())),
                 "columns": _encode_result((list(value.columns.names), value.columns.tolist())),
             }

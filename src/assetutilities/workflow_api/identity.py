@@ -5,8 +5,8 @@
 This module OWNS the canonical serialization for the deterministic-workflow epic
 (workspace-hub#3281) and mints the type-separated SHA-256 identities defined by
 the on-main ``docs/architecture/algorithm-run-dataset-contract.yaml`` ``identity``
-block. It is stdlib-only (``hashlib``, ``decimal``, ``unicodedata``, ``json``,
-``re``) to keep the shared library dependency-free, matching :mod:`envelope`.
+block. Serialization uses the standard library. Ambiguous unit spellings are
+checked against the same unit registry used by the converter.
 
 Design invariants:
 
@@ -118,33 +118,42 @@ class OutputMismatchError(IdentityError):
 
 
 # ---------------------------------------------------------------------------
-# canonical serialization (RFC 8785 / JCS, compact, stdlib-only)
+# canonical serialization (RFC 8785 / JCS, compact)
 # ---------------------------------------------------------------------------
 
 # Consume the entire number first so the exponent in "1e-6" cannot be
 # reinterpreted as a unit with a signed power.
 _NUMBER_RE = re.compile(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
-_UNIT_SYMBOL = r"[A-Za-z%µμ°Ω]+"
-_SUPERSCRIPT_POWER = r"[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+"
-_POWER = rf"(?:(?:\^|\*\*)?[+-]?\d+|{_SUPERSCRIPT_POWER})?"
-_UNIT_FACTOR = rf"{_UNIT_SYMBOL}{_POWER}"
-_SEPARATOR = r"(?:\s*[/·⋅*.]\s*|\s+)"
-# A group can occur on either side of a quotient, e.g. (W/m²)/K or W/(m² K).
-_GROUP = rf"\(\s*{_UNIT_FACTOR}(?:{_SEPARATOR}{_UNIT_FACTOR})*\s*\)"
-_TERM = rf"(?:{_UNIT_SYMBOL}|{_GROUP}){_POWER}"
-_UNITS_RE = re.compile(rf"(?:1?\s*/\s*)?{_TERM}(?:{_SEPARATOR}{_TERM})*")
-_PLAIN_WORDS_RE = re.compile(rf"{_UNIT_SYMBOL}(?:\s+{_UNIT_SYMBOL})+")
+_UNIT_NAME = re.compile(r"[A-Za-z%µμ°Ω][A-Za-z%µμ°Ω_]*")
+_UNIT_TEXT = re.compile(
+    r"(?:1?\s*/)?[(\s]*[A-Za-z%µμ°Ω][A-Za-z%µμ°Ω_\d\s*/·⋅.^()+⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹-]*"
+)
 
 
 def _is_units_bearing(text: str) -> bool:
-    """Recognize a bare quantity in a string supplied by the canonicalizer."""
+    """Recognize bare quantities in canonical strings without evaluating expressions."""
     number = _NUMBER_RE.match(text)
     if not number:
         return False
     units = text[number.end():].strip()
-    # Words separated only by spaces are ambiguous. Keep "3 days ago" and
-    # "1 N m" as text, but require an explicit pair for "7850 kg m-3".
-    return bool(_UNITS_RE.fullmatch(units) and not _PLAIN_WORDS_RE.fullmatch(units))
+    if not _UNIT_TEXT.fullmatch(units):
+        return False
+    # An ISO basic timestamp can look like a power of tesla, including its offset.
+    if re.fullmatch(r"\d{8}[Tt]\d{2,6}(?:\.\d+)?(?:Z|[+-]\d{2,4})?", text.strip()):
+        return False
+    # One symbol or explicit unit operators suffice, regardless of group depth.
+    if re.fullmatch(r"[A-Za-z%µμ°Ω]+", units) or re.search(r"[*/·⋅^⁰¹²³⁴⁵⁶⁷⁸⁹]", units):
+        return True
+    # Keep plain words ("1 N m"), separate numbers and identifiers as text.
+    # An implicit power attaches to its base and ends the factor.
+    if not re.search(r"[()._\d]", units) or re.search(r"\s\d|\d[A-Za-z]", units):
+        return False
+    # Dots, underscores and suffix powers also occur in labels like
+    # "report.pdf" and "Q1". Look up names only, never parse user arithmetic.
+    from assetutilities.units.registry import get_registry
+
+    registry = get_registry()
+    return all(name in registry for name in _UNIT_NAME.findall(units))
 
 
 def _reject_if_units_bearing(text: str) -> None:

@@ -6,8 +6,7 @@ This module implements the on-main
 ``docs/architecture/algorithm-run-dataset-contract.yaml`` ``artifact`` record --
 ``identity: content_digest``, ``residency:
 content_addressed_hf_object_or_explicit_exclusion``, ``dataset_table: artifacts``.
-It is stdlib-only (``hashlib``, ``json`` via :mod:`identity`) to keep the shared
-library dependency-free, matching :mod:`envelope` and :mod:`identity`.
+It uses ``hashlib`` for content addresses and :mod:`identity` for canonicalization.
 
 Design invariants (from the approved+remediated #3429 plan):
 
@@ -16,10 +15,9 @@ Design invariants (from the approved+remediated #3429 plan):
   from the object on disk. ``compression`` is PURELY DESCRIPTIVE metadata and
   MUST NEVER trigger decode-before-hash (hashing "decoded" bytes is a rejected
   design). ``size_bytes`` is the stored byte length.
-- **Structured-object artifact.** ``content_digest`` is derived through
-  :func:`identity.canonical_digest` over :func:`identity.canonicalize` (the single
-  JCS canonical-serialization owner), reusing identity's domain-separation
-  convention. Two key-orderings of one object -> one digest.
+- **Structured-object artifact.** ``content_digest`` is the SHA-256 of the UTF-8
+  bytes of :func:`identity.canonicalize`. Two key orderings of one object give
+  the same digest, which can also be verified directly from the stored bytes.
 - **Role-free identity.** The Artifact record carries ONLY byte-intrinsic fields
   (``content_digest, size_bytes, media_type, native_format, compression,
   schema_ref, storage_locator, license_evidence_ref``). Residency ``class``/role/
@@ -56,8 +54,7 @@ DATASET_TABLE = "artifacts"
 CLASS_HF_OBJECT = "content_addressed_hf_object"
 CLASS_EXCLUDED = "excluded"
 
-# Domain-separation type for a structured-object content_digest, so a structured
-# artifact never collides with a physical blob whose bytes equal the JCS form.
+# Retained for compatibility. Both artifact forms use the stored bytes directly.
 STRUCTURED_CONTENT_ID_TYPE = "artifact_structured_content"
 
 # The exhaustive byte-intrinsic field set of an Artifact record. Any other field
@@ -356,8 +353,8 @@ def _evidence_leaks_path(value: Any) -> bool:
 def _license_permits_public(evidence: Any) -> tuple[bool, str]:
     """Return ``(permits, reason)`` for byte-intrinsic license evidence.
 
-    Only unambiguous, publicly-redistributable, non-path-leaking evidence
-    permits public projection. Missing evidence never permits it.
+    Require a mapping with public redistribution, a nonblank license identifier
+    and no local paths. SPDX NONE and NOASSERTION supply no license grant.
     """
     if evidence is None:
         return False, "no_license_evidence"
@@ -371,9 +368,14 @@ def _license_permits_public(evidence: Any) -> tuple[bool, str]:
     if redistribution != "public":
         return False, "redistribution_not_public"
     license_id = evidence.get("license")
-    if not isinstance(license_id, str) or license_id.strip().casefold() in {
-        "", "ambiguous", "unknown"
-    }:
+    if not identity._nonblank(license_id):
+        return False, "ambiguous_license"
+    label = license_id.strip().casefold()
+    if (
+        label in {"ambiguous", "unknown", "none", "noassertion", "nan", "null"}
+        or not label.isprintable()
+        or not any(c.isalpha() for c in label)
+    ):
         return False, "ambiguous_license"
     if _evidence_leaks_path(evidence):
         return False, "path_leak"

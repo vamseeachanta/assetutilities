@@ -166,6 +166,59 @@ def test_result_hash_preserves_missing_cells_in_duplicate_columns():
     assert first != result_hash({"value": frame})
 
 
+@pytest.mark.parametrize("position", ["column", "index", "columns"])
+def test_categorical_order_and_unused_categories_affect_reproducibility(position):
+    def digest(categories, ordered=True):
+        risk = pd.Categorical(["low", "high"], categories=categories, ordered=ordered)
+        frame = pd.DataFrame({"risk": [1, 2], "missing": [np.nan, np.nan]})
+        if position == "column":
+            frame["risk"] = risk
+        else:
+            setattr(frame, position, risk)
+        payload, _ = extract_result({"x": frame}, ResultLocator(kind="in_memory", key="x"), ".")
+        return result_hash(payload)
+
+    first = digest(["low", "high"])
+    assert not compute_reproducible(lambda: digest(["high", "low"]), first, True)
+    assert first == digest(["low", "high"], ordered=np.bool_(True))
+    assert first != digest(["low", "high"], ordered=False)
+    assert first != digest(["low", "high", "unknown"])
+
+
+def test_missing_categorical_column_retains_category_dtype():
+    def digest(dtype):
+        categories = pd.Index([1, 2], dtype=dtype)
+        frame = pd.DataFrame({"risk": pd.Categorical([None, None], categories=categories)})
+        return result_hash({"value": frame})
+
+    assert digest(np.int32) != digest(np.int64)
+
+
+@pytest.mark.parametrize("position", ["column", "index"])
+def test_elapsed_time_hash_preserves_exact_value_and_unit(position):
+    def digest(ticks, unit):
+        elapsed = pd.to_timedelta(ticks, unit=unit).as_unit(unit)
+        frame = pd.DataFrame({"elapsed": elapsed})
+        if position == "index":
+            frame = frame.set_index("elapsed")
+        payload, _ = extract_result({"x": frame}, ResultLocator(kind="in_memory", key="x"), ".")
+        return result_hash(payload)
+
+    first = digest([0, 1], "s")
+    assert compute_reproducible(lambda: digest([0, 1], "s"), first, True)
+    assert first != digest([0, 1_000_000_000], "ns")
+    assert digest([0, 1_000_000_000], "ns") != digest([0, 1_000_000_001], "ns")
+    assert digest([None, None], "s") != digest([None, None], "ns")
+
+
+def test_timedelta_scalar_hash_has_distinct_type_and_resolution():
+    coarse = pd.Timedelta(1, unit="s").as_unit("s")
+    fine = coarse.as_unit("ns")
+    lookalike = json.loads(json.dumps(_encode_result(coarse)))
+    values = (coarse, fine, str(coarse), coarse.asm8, lookalike)
+    assert len({result_hash({"value": value}) for value in values}) == len(values)
+
+
 @pytest.mark.parametrize(
     "value",
     [date(2026, 1, 1), datetime(2026, 1, 1), time(12, 30), b"abc", np.array([7], dtype="u1")],

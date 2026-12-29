@@ -333,7 +333,13 @@ def test_structured_content_digest_is_plain_hash_of_stored_bytes():
     assert artifact.verify_integrity(rec, stored_bytes=stored) is True
 
 
-@pytest.mark.parametrize("license_id", [True, "  ", " Ambiguous ", "UNKNOWN"])
+@pytest.mark.parametrize(
+    "license_id",
+    [
+        True, "  ", " Ambiguous ", "UNKNOWN", "NONE", "NOASSERTION", " none ",
+        " NoAssertion ", "NaN", "null", "???", "MIT\x00",
+    ],
+)
 def test_invalid_license_is_excluded(license_id):
     evidence = dict(_public_license(), license=license_id)
     record = artifact.structured_artifact({}, license_evidence_ref=evidence)
