@@ -238,6 +238,42 @@ def test_nightly_runner_requires_qualified_pool(event, enabled):
             assert step["if"] == "runner.environment == 'github-hosted'"
 
 
+@pytest.mark.parametrize(
+    "ref, expected",
+    [
+        ("refs/heads/main", True),
+        ("refs/heads/feature", False),
+        ("refs/tags/main", False),
+        ("refs/heads/Main", False),
+    ],
+)
+def test_nightly_report_only_on_main(ref, expected, tmp_path):
+    """Only a main dispatch may call the issue script, even after test failure."""
+    nightly = yaml.safe_load(WORKFLOW_PATH.with_name("nightly-full.yml").read_text())
+    report = nightly["jobs"]["report"]
+    condition = report["if"]
+    assert "always()" in condition
+    context = {"always": True, "github.ref": ref, "github.event_name": "workflow_dispatch"}
+    if not _evaluate_expression(condition.replace("always()", "always"), context):
+        assert not expected
+        return
+
+    # Actions compares refs case-insensitively. Exercise the final step offline.
+    script = tmp_path / "scripts/ci/nightly_health_issue.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text('echo "$1"')
+    command = report["steps"][-1]["run"].replace("${{ needs.full-tests.result }}", "success")
+    result = subprocess.run(
+        ["bash", "-e", "-c", command],
+        cwd=tmp_path,
+        env={**os.environ, "GITHUB_REF": ref},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == ("success" if expected else "")
+
+
 def test_runner_json_is_a_fixed_label_list() -> None:
     """Only literal labels may be decoded; repository variables are selectors."""
     expression = _workflow()["jobs"]["gates"]["runs-on"]
