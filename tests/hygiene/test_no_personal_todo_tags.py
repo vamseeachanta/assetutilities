@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import re
@@ -42,10 +43,11 @@ def _violations(root: Path, paths: list[str]) -> list[str]:
         path = root / relative_path
         if path.is_symlink() or not path.is_file():
             continue
-        with path.open(
-            encoding="utf-8", newline="\n", errors="surrogateescape"
-        ) as handle:
-            text = handle.read()
+        data = path.read_bytes()
+        if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            text = data.decode("utf-16", errors="replace")
+        else:
+            text = data.decode("utf-8", errors="surrogateescape")
         if "\0" in text:
             continue
         if TAG_PATTERN.search(text):
@@ -118,15 +120,17 @@ def test_detects_consultation_tags_without_exposing_their_text(
     ]
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le", "utf-16-be"])
 def test_reports_both_rules_once_per_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
 ) -> None:
     tag = "#" + "example" + "_consultation"
     monkeypatch.setitem(
         globals(), "CONSULTATION_TAG_DIGEST", hashlib.sha256(tag.encode()).hexdigest()
     )
     path = tmp_path / "notes.txt"
-    path.write_text(("#" + "12_maintainer " + tag + "\n") * 2, encoding="utf-8")
+    bom = "" if encoding == "utf-8" else "\ufeff"
+    path.write_text(bom + ("#" + "12_maintainer " + tag + "\n") * 2, encoding=encoding)
 
     assert _violations(tmp_path, [path.name]) == [
         "notes.txt: client-consultation-todo-tag",
