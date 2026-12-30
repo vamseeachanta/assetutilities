@@ -579,12 +579,15 @@ def failure_signature(
     Bare rates such as ``2 /min`` are split into value and unit for hashing.
 
     Preserves units before or after the value, including ``stress [N /m2] = 2``,
-    ``units = N /m2`` and ``2 MPa(g) /s``. Unix paths normalize in file URIs,
+    ``units = N /m2`` and ``2 MPa(g) /s``. In ``2 W /m2.K at /scratch/job.log``
+    the signature keeps ``/m2.K`` and replaces the log path with ``<path>``.
+    Unix paths normalize in file URIs,
     under ``/home/``, ``/mnt/``, ``/opt/``, ``/tmp/``, ``/usr/`` and ``/var/``, or
     with a directory at line start, after ``at`` or after an opening parenthesis.
     Immediately after a number and whitespace, a path needs a first directory
     made of ASCII letters, dots, underscores or hyphens. Thus ``2 /a/b`` denotes
-    a path but ``2 /m²/s`` keeps the units. Use a file URI for ambiguous paths.
+    a path but ``2 /m²/s`` keeps the units. Other slash tokens remain literal,
+    even after ordinary words. Use a file URI for ambiguous paths.
 
     Strips volatile paths, timestamps, pids and hosts. Normalizes each stack
     frame to its module and function, dropping file path and line number.

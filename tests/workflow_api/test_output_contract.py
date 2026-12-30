@@ -908,6 +908,21 @@ def test_failure_signature_normalizes_paths(left, right):
     )
 
 
+def test_failure_signature_keeps_the_dotted_unit_but_strips_the_log_path():
+    args = dict(phase="solve", code="overload")
+    recorded = output_contract.failure_signature(
+        **args, detail="h = 2 W /m2.K at /scratch/u1/job.log"
+    )
+    moved = output_contract.failure_signature(
+        **args, detail="h = 2 W /m2.K at /scratch/u2/job.log"
+    )
+    changed = output_contract.failure_signature(
+        **args, detail="h = 2 W /mm2.K at /scratch/u2/job.log"
+    )
+    assert recorded == moved
+    assert moved != changed
+
+
 @pytest.mark.parametrize("quantity", ["time = 2 s", "rate = 2 N /m2 /s"])
 def test_failure_signature_normalizes_paths_immediately_after_units(quantity):
     args = dict(phase="solve", code="overload")
