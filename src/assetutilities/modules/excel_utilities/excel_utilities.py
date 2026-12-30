@@ -1,6 +1,7 @@
 import os
 import shutil
 import io as io_module
+from pathlib import Path
 from PIL import Image
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
@@ -21,6 +22,7 @@ try:
 except ImportError:
     XLWINGS_AVAILABLE = False
 
+from assetutilities.common._validation import _blank
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
 
@@ -118,6 +120,12 @@ class ExcelUtilities:
                 self._export_with_openpyxl(io, file, io_basename, cfg)
 
     def csv_copy_to_excel(self, cfg):
+        """Copy each group's template and import its CSV sheets.
+
+        Embedded target filenames must be nonblank text naming a file under
+        the run root. Both the entry and its destination must stay inside,
+        and an existing file must have only one hard link.
+        """
         groups = cfg["data"]["groups"]
         for group in groups:
             analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
@@ -133,7 +141,34 @@ class ExcelUtilities:
                 )
             # An embedded run must not pick a file of that name in the current folder.
             if not is_file_valid:
+                embedded = cfg["Analysis"].get("embed")
+                # Check the raw leaf before Path discards a trailing "/.".
+                if embedded and (
+                    _blank(target_file)
+                    or "\x00" in target_file
+                    or os.path.basename(target_file).strip() in ("", ".", "..")
+                ):
+                    raise ValueError(
+                        f"Excel target filename must be a file name, got {target_file!r}"
+                    )
                 target_file = os.path.join(analysis_root_folder, target_file)
+                if embedded:
+                    root = Path(analysis_root_folder).resolve()
+                    lexical = Path(target_file)
+                    # The directory entry that the copy writes and os.remove deletes,
+                    # with its last part left unresolved, and the file it points to.
+                    entry = lexical.parent.resolve() / lexical.name
+                    if not (
+                        entry.is_relative_to(root)
+                        and entry.resolve().is_relative_to(root)
+                    ):
+                        raise ValueError("Excel target is outside the embedded root")
+                    # shutil.copy into a folder writes <folder>/<template name> instead.
+                    if entry.is_dir():
+                        raise ValueError("Excel target is a folder, not a file")
+                    # Resolving a path cannot reveal another name for the same file.
+                    if entry.exists() and entry.stat().st_nlink > 1:
+                        raise ValueError("Excel target has multiple hard links")
                 os.makedirs(os.path.dirname(target_file), exist_ok=True)
             # Copy the template file to the target file
             shutil.copy(template_file, target_file)

@@ -750,3 +750,21 @@ def test_nightly_includes_pdf_conversion() -> None:
     for needle in ("libreoffice-writer", "-m pdf_integration"):
         step = next(step for step in steps if needle in step.get("run", ""))
         assert step["if"] == "github.event_name != 'pull_request'"
+
+
+def test_nightly_issue_without_junit_does_not_guess_cause(tmp_path):
+    reporter = WORKFLOW_PATH.parents[2] / "scripts/ci/nightly_health_issue.sh"
+    # Simulate an open issue and capture the comment without contacting GitHub.
+    stub = 'gh() { echo "$@" >&2; if [[ "$1 $2" == "issue list" ]]; then echo 1; fi; }'
+    calls = subprocess.run(
+        ["bash", "-s", "--", "failure", "missing-results"],
+        input=stub + "\n" + reporter.read_text(encoding="utf-8"),
+        env={**os.environ, "GITHUB_REF": "refs/heads/main", "GH_REPO": "example/project"},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stderr
+    assert "No failing test cases were available" in calls
+    assert "run log" in calls
+    assert "outside pytest" not in calls

@@ -50,7 +50,10 @@ def test_result_carries_method_reference_timing_and_version():
     assert "package_version" in out
     assert "year 0" in out["method"]["timing"]
     assert "not discounted" in out["method"]["timing"]
-    assert "discounted cash flow" in out["source"]["method_reference"]
+    reference = out["source"]["method_reference"]
+    assert "discounted cash flow" in reference
+    assert "BS ISO 15663-2:2001" in reference
+    assert "clause text has not been checked" in reference
     assert "not_evaluated" not in out
 
 
