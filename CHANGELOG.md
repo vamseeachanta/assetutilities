@@ -132,14 +132,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Effect: a program that calls `yaml.safe_dump` itself and writes the same list or mapping
   twice now gets an anchor and an alias again, which is the PyYAML default. Both forms load to
   the same data in a YAML reader that supports anchors. A program whose output goes to a
-  reader without anchor support should pass a dumper without aliases, for example
-  `Dumper=assetutilities.common.saveData.NoAliasDumper`.
+  reader without anchor support should use `from assetutilities.common.saveData import NoAliasDumper`
+  and call `yaml.dump(data, Dumper=NoAliasDumper)`. Serialize before opening the output file
+  for writing. `yaml.safe_dump` already supplies its own dumper.
 - `saveDataYaml(..., "NonAlias")` and `saveDataYaml(..., "OrderedDumper")` write the same
   files as before: both use the new `NoAliasDumper` subclass. `noalias_dumper` stays as a name
   for it.
 - digitalmodel pins assetutilities to tag v0.2.1 and is not affected until it moves to a
-  release with this change. Its `yaml.safe_dump` calls whose files go to other programs should
-  get a dumper without aliases first (#250, steps 2 and 3).
+  release with this change. For readers without anchor support, switch those exports to
+  the `yaml.dump` call above first (#250, steps 2 and 3).
 
 ### Units
 
