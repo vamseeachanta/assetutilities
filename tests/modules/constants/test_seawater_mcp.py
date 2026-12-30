@@ -43,7 +43,7 @@ def test_fixture_case(case):
 
 def test_ittc_point_is_closer_than_the_stated_tolerance():
     # The issue's test case: kinematic viscosity about 1.1883e-6 m2/s.
-    # The pre-#285 salinity factor gave 1.1582e-6 (2.58 % low); this guards it.
+    # The pre-#285 salinity factor gave 1.1582e-6 (2.5 % low); this guards it.
     nu = mcp_tool(BASE)["result"]["kinematic_viscosity_m2_s"]
     assert abs(nu / 1.1883e-6 - 1.0) < 0.002
 
@@ -54,7 +54,7 @@ def test_fixture_names_this_tool():
 
 
 def test_historical_ittc_comparison_in_release_notes():
-    # #295 used the same EOS-80 density before and after the viscosity change.
+    # PR #295 used the same EOS-80 density before and after the viscosity change.
     rho = 1025.972753865383
     table_nu = 1.1889e-6  # ITTC 2011 Table 4, 15 °C and 35 g/kg
     before = 0.001188313277746834 / rho
@@ -70,15 +70,14 @@ def test_historical_ittc_comparison_in_release_notes():
 
 
 def test_closed_form_viscosity_coefficient_source():
-    from assetutilities.constants.seawater import seawater_dynamic_viscosity
-
+    reference = FIXTURE.parents[3] / "docs" / "api" / "index.md"
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     fresh = next(case for case in CASES if case["name"] == "fresh_0C")
     mu = fresh["expected"]["dynamic_viscosity_pa_s"]
     # Sharqawy et al. (2010), Eq. (23) at 0 °C with the printed precision.
     rounded = 4.2844e-5 + 1 / (0.157 * 64.993**2 - 91.296)
     assert abs(rounded / mu - 1) > fresh["tolerance"]["rel"]
-    for source in (data["coefficient_source"], seawater_dynamic_viscosity.__doc__):
+    for source in (data["coefficient_source"], reference.read_text(encoding="utf-8")):
         assert "OpenPNM 3.4.1" in source
         assert "water_correlation" in source
 
