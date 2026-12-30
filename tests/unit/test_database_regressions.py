@@ -578,6 +578,41 @@ class TestExtremeEvents:
         cfg = {"x": ["StartTime"], "y": ["load"], "statistic": "Maximum"}
         assert pd.isna(db.format_table_statistics_df(db.stats, cfg).loc[1, "load"])
 
+    @pytest.mark.parametrize("dtype", ["FLOAT8", "INT8", "float4", "int2", "int4"])
+    def test_numeric_alias_ranking(self, db, dtype):
+        rows = statistics("load", [9, 100])
+        rows[0]["ColumnDataType"] = dtype
+        rows[1]["ColumnDataType"] = f" {dtype.lower()} "
+        events = largest_load(db, rows, count=np.int32(1))
+        assert events["load_Maximum"].tolist() == [100]
+        for row in rows:
+            row["Maximum"] = None
+        assert largest_load(db, rows).empty
+
+    @pytest.mark.parametrize("bad", [
+        False, np.bool_(True), np.ma.masked, np.nan, None, np.int32(1),
+        np.timedelta64(1, "ns"), np.datetime64("2020-01-01"), 1j, " ", "text", "float(",
+    ])
+    @pytest.mark.parametrize("index", [0, 1])
+    def test_ambiguous_type_metadata(self, db, index, bad):
+        rows = statistics("load", [9, 100])
+        rows[index]["ColumnDataType"] = bad
+        with pytest.raises(ValueError, match="DataType"):
+            largest_load(db, rows, count=1)
+
+    @pytest.mark.parametrize("layout", ["absent", "conflicting", "malformed"])
+    def test_invalid_type_schema(self, db, layout):
+        rows = statistics("load", [9, 100])
+        for row in rows:
+            if layout == "absent":
+                del row["ColumnDataType"]
+            elif layout == "conflicting":
+                row["DataType"] = "text"
+            else:
+                row["ColumnDataType"] = "float(garbage)"
+        with pytest.raises(ValueError, match="DataType"):
+            largest_load(db, rows)
+
     def test_decimal_ranking(self, db):
         rows = statistics("load", [9, 100])
         for row in rows:
@@ -640,3 +675,16 @@ def test_create_table_statement_is_saved(db, tmp_path):
     text = db.get_create_table_sql_code_from_df(pd.DataFrame({"a": [1]}), "t", str(path))
     assert 'CREATE TABLE "t"' in text
     assert path.read_text().splitlines() == text.splitlines()
+
+
+@pytest.mark.parametrize("field", ["column", "statistic", "bounds"])
+@pytest.mark.parametrize("bad", [
+    True, np.bool_(False), np.ma.masked, np.nan, None, np.int32(1),
+    np.timedelta64(1, "ns"), np.datetime64("2020-01-01"), 1j, " ",
+])
+def test_invalid_statistic_selector(db, field, bad):
+    rows = pd.DataFrame(statistics("load", [9, 100]))
+    args = {"column": "load", "statistic": "Maximum", "bounds": ["StartTime"]}
+    args[field] = [bad] if field == "bounds" else bad
+    with pytest.raises(ValueError, match=field):
+        db._statistic_series(rows, **args)

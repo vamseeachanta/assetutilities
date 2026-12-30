@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 # Reader imports
+from assetutilities.calculations._checks import require_non_negative
 from assetutilities.common._validation import _blank
 from assetutilities.common.utilities import is_file_valid_func
 
@@ -117,15 +118,18 @@ class FileConcatenate:
         Root, output directory and existing inputs require nonblank text paths
         or PathLike objects. Names, extension and labels are text components.
         Only an empty label is omitted. A case may replace its own input only
-        if no other case reads it.
+        if no other case reads it. Extensions cannot end in a space or period.
+        An optional batch uses a boolean flag. Enabled batches require a
+        boolean extension switch and a nonblank, single-line command.
         """
         jobs = []
+        batches = []
         destinations = set()
         protected_inputs = set()
         root = cfg["Analysis"]["analysis_root_folder"]
         if not isinstance(cfg["input"], (list, tuple)) or not cfg["input"]:
             raise ValueError("input requires at least one case definition")
-        for input_set in cfg["input"]:
+        for idx, input_set in enumerate(cfg["input"]):
             input_file_labels = input_set.get("input_file_labels")
             input_files_2d = input_set.get("input_files")
             if not isinstance(input_files_2d, (list, tuple)) or not input_files_2d:
@@ -143,12 +147,14 @@ class FileConcatenate:
             output_dir = Path(root) / output_dir
             file_extension = input_set.get("file_extension", "dat")
             for field, value in (
-                ("file_name", cfg["Analysis"]["file_name"]),
                 ("output_basename", input_set["output_basename"]),
                 ("file_extension", file_extension),
             ):
                 if _blank(value) or any(c in value for c in "/\\\0\r\n"):
                     raise ValueError(f"{field} must be a nonblank filename component")
+
+            if file_extension.endswith((" ", ".")):
+                raise ValueError("file_extension cannot end in a space or period")
 
             groups = []
             for files, labels in zip(input_files_2d, input_file_labels):
@@ -172,6 +178,7 @@ class FileConcatenate:
                 groups.append(group)
 
             cases = []
+            output_files = {"ext": [], "no_ext": []}
             for case in itertools.product(*groups):
                 files, labels = zip(*case)
                 name = input_set["output_basename"] + "".join(
@@ -184,19 +191,37 @@ class FileConcatenate:
                 if destination in destinations:
                     raise ValueError(f"Duplicate case output: {path}")
                 destinations.add(destination)
-                cases.append((files, path, base))
-            jobs.append((input_set, output_dir, cases))
+                cases.append((files, path))
+                output_files["ext"].append(path)
+                output_files["no_ext"].append(base)
+
+            batch_filename = self.prepare_custom_batch(
+                cfg, input_set, idx, output_files, write=False
+            )
+            if input_set.get("batch", {}).get("flag"):
+                batches.append(Path(batch_filename).resolve())
+            jobs.append((input_set, output_dir, cases, output_files))
 
         conflicts = destinations & protected_inputs
         if conflicts:
             raise ValueError(f"Case output would overwrite another case's input: {min(conflicts)}")
-        for input_set_idx, (input_set, output_dir, cases) in enumerate(jobs):
+        # Batch writes truncate through links. The union includes even a
+        # case's own input, which only that case is allowed to replace.
+        if batches:
+            occupied = destinations | protected_inputs
+            for batch_path in batches:
+                if batch_path in occupied or (
+                    batch_path.exists()
+                    and batch_path.stat().st_nlink > 1
+                    and any(path.exists() and batch_path.samefile(path) for path in occupied)
+                ):
+                    raise ValueError(f"Conflicting batch output: {batch_path}")
+                occupied.add(batch_path)
+
+        for input_set_idx, (input_set, output_dir, cases, output_files) in enumerate(jobs):
             output_dir.mkdir(parents=True, exist_ok=True)
-            output_files = {"ext": [], "no_ext": []}
-            for files, path, base in cases:
+            for files, path in cases:
                 cfg = self.concatenate_one_set(cfg, files, path)
-                output_files["ext"].append(path)
-                output_files["no_ext"].append(base)
 
             batch_filename = self.prepare_custom_batch(
                 cfg, input_set, input_set_idx, output_files
@@ -204,23 +229,44 @@ class FileConcatenate:
 
         return cfg, batch_filename
 
-    def prepare_custom_batch(self, cfg, input_set, idx, output_files):
-        batch_cfg = input_set.get("batch", None)
-        batch_filename = os.path.join(
-            cfg["Analysis"]["analysis_root_folder"],
-            cfg["Analysis"]["file_name"] + "_" + str(idx) + ".bat",
-        )
-        if batch_cfg is not None and batch_cfg["flag"]:
-            with open(batch_filename, "w") as the_file:
-                if batch_cfg["extension"]:
-                    for output_file_name in output_files["ext"]:
-                        the_file.write(
-                            batch_cfg["content"] + " " + output_file_name + "\n"
-                        )
-                else:
-                    for output_file_name in output_files["no_ext"]:
-                        the_file.write(
-                            batch_cfg["content"] + " " + output_file_name + "\n"
-                        )
+    def prepare_custom_batch(self, cfg, input_set, idx, output_files, *, write=True):
+        """Validate a batch and return its filename, writing only when enabled.
 
+        Use a nonblank analysis root path and filename component, a nonnegative
+        whole group index and boolean switches. Enabled batches require a
+        one-line command and a list or tuple of nonblank text target paths.
+        """
+        analysis = cfg["Analysis"]
+        root = analysis["analysis_root_folder"]
+        name = analysis["file_name"]
+        root_text = os.fspath(root) if isinstance(root, os.PathLike) else root
+        if _blank(root_text) or "\0" in root_text:
+            raise ValueError("analysis_root_folder requires a nonblank path")
+        if _blank(name) or any(c in name for c in "/\\\0\r\n"):
+            raise ValueError("file_name must be a nonblank filename component")
+        require_non_negative("batch index", idx)
+        if idx != int(idx):
+            raise ValueError("batch index must be a whole number")
+        batch_filename = os.path.join(root, f"{name}_{int(idx)}.bat")
+        batch = input_set.get("batch", {"flag": False})
+        if not isinstance(batch, dict) or not isinstance(batch.get("flag"), bool):
+            raise ValueError("batch requires a boolean flag")
+        if not isinstance(write, bool):
+            raise ValueError("batch write must be boolean")
+        if not batch["flag"]:
+            return batch_filename
+        if not isinstance(batch.get("extension"), bool):
+            raise ValueError("batch extension must be boolean")
+        command = batch.get("content")
+        if _blank(command) or any(c in command for c in "\0\r\n"):
+            raise ValueError("batch content requires a nonblank command")
+        targets = output_files.get("ext" if batch["extension"] else "no_ext")
+        if not isinstance(targets, (list, tuple)) or not targets or any(
+            _blank(path) or any(c in path for c in "\0\r\n") for path in targets
+        ):
+            raise ValueError("batch requires nonblank output paths")
+        if write:
+            with open(batch_filename, "w") as stream:
+                for target in targets:
+                    stream.write(f"{command} {target}\n")
         return batch_filename

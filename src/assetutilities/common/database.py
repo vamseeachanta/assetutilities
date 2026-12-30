@@ -9,6 +9,7 @@ import traceback
 from loguru import logger
 
 from assetutilities.calculations._checks import require_finite, require_non_negative
+from assetutilities.common._validation import _blank
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -1201,8 +1202,10 @@ class Database:
     ) -> pd.Series:
         """Index one statistic by dates or full year-month-day timestamps.
 
-        Numeric columns accept finite real readings, decimals and numeric
-        text. Nulls and NaNs (including trimmed, case-insensitive NaN text)
+        For one named column and statistic, all rows must declare the same
+        SQL type in DataType or ColumnDataType. Bounds are StartTime and,
+        when available, EndTime. Numeric columns accept finite reals and decimal
+        values or numeric text. Nulls and NaNs (including trimmed NaN text)
         represent gaps, never observed values.
         """
         from datetime import date
@@ -1211,6 +1214,18 @@ class Database:
         import numpy as np
         import pandas as pd
 
+        if not isinstance(rows, pd.DataFrame) or "ColumnName" not in rows:
+            raise ValueError("rows requires a statistics frame with ColumnName")
+        if _blank(column):
+            raise ValueError("column requires a nonblank quantity name")
+        if _blank(statistic) or statistic not in rows:
+            raise ValueError("statistic requires an existing field name")
+        if (
+            not isinstance(bounds, list)
+            or any(_blank(name) for name in bounds)
+            or bounds not in (["StartTime"], ["StartTime", "EndTime"])
+        ):
+            raise ValueError("bounds requires StartTime and optionally EndTime")
         data = rows[rows.ColumnName == column].copy()
         # Pandas fills omitted calendar fields even with format="ISO8601".
         calendar = re.compile(
@@ -1231,27 +1246,45 @@ class Database:
             if data[bound].isna().any():
                 raise ValueError(f"{bound} requires a timestamp for each interval")
         values = data.set_index(bounds)[statistic].rename(column)
-        if not data.empty:
-            dtype = str(data.ColumnDataType.iloc[0]).lower().split("(")[0].strip()
-            if dtype in {
-                "float", "real", "decimal", "numeric", "double", "double precision",
-                "int", "integer", "smallint", "bigint", "tinyint",
-            }:
-                # Check flags and durations before pandas can turn them into numbers.
-                for value in values.dropna():
-                    if not isinstance(value, (str, Decimal)):
-                        require_finite(statistic, value)
-                # Object conversion keeps an all-NaT column from exposing its
-                # underlying integer sentinel as a measurement.
-                values = values.astype(object)
-                numbers = pd.to_numeric(values, errors="coerce")
-                missing = values.isna() | values.map(
-                    lambda value: isinstance(value, str) and value.strip().casefold() == "nan"
-                )
-                if (numbers.isna() & ~missing).any() or np.isinf(numbers).any():
-                    raise ValueError(f"{statistic} must contain finite numbers")
-                values = numbers
-        return values
+        if data.empty:
+            return values
+
+        # Timeline queries and saved statistics use different metadata names.
+        # Check every declaration before allowing values to be sorted as text.
+        metadata = data.loc[:, data.columns.isin(["ColumnDataType", "DataType"])]
+        types = set()
+        for declaration in metadata.to_numpy().flat:
+            if _blank(declaration):
+                raise ValueError(f"{column} requires nonblank DataType metadata")
+            types.add(declaration.strip().casefold())
+        if len(types) != 1:
+            raise ValueError(f"{column} requires one consistent DataType")
+        dtype = types.pop()
+        if dtype in {"text", "date", "time", "timestamp", "datetime"} or re.fullmatch(
+            r"n?(?:var)?char(?:\(\d+\))?", dtype
+        ):
+            return values
+        if not re.fullmatch(
+            r"(?:float[48]?|real|decimal|numeric|double(?: precision)?|"
+            r"int[248]?|integer|smallint|bigint|tinyint)(?:\s*\(\d+(?:,\s*\d+)?\))?",
+            dtype,
+        ):
+            raise ValueError(f"Unsupported DataType for {column}: {dtype}")
+
+        # Check flags and durations before pandas can turn them into numbers.
+        for value in values.dropna():
+            if not isinstance(value, (str, Decimal)):
+                require_finite(statistic, value)
+        # Object conversion keeps an all-NaT column from exposing its
+        # underlying integer sentinel as a measurement.
+        values = values.astype(object)
+        numbers = pd.to_numeric(values, errors="coerce")
+        missing = values.isna() | values.map(
+            lambda value: isinstance(value, str) and value.strip().casefold() == "nan"
+        )
+        if (numbers.isna() & ~missing).any() or np.isinf(numbers).any():
+            raise ValueError(f"{statistic} must contain finite numbers")
+        return numbers
 
     def format_table_statistics_df_for_extreme_events(
         self, cfg_setting: dict[str, Any], temp_df: pd.DataFrame

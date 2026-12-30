@@ -21,7 +21,8 @@ class FileSplit:
         """Split existing files into distinct outputs with nonblank text suffixes.
 
         Input files and output directory must be nonblank text paths or
-        PathLike objects. Each range uses inclusive positive whole lines.
+        PathLike objects. Suffixes cannot end in a space or period. Each
+        range uses inclusive positive whole lines.
         """
         file_extensions = cfg.file_management["files"]["files_in_current_directory"][
             "file_extensions"
@@ -52,7 +53,7 @@ class FileSplit:
         for path in inputs:
             for setting in cfg["split_settings"]:
                 suffix = setting.get("file_suffix")
-                if _blank(suffix) or any(
+                if _blank(suffix) or suffix.endswith((" ", ".")) or any(
                     c in suffix for c in ("/", "\\", "\0", "\r", "\n")
                 ):
                     raise ValueError("file_suffix must be a nonblank filename component")

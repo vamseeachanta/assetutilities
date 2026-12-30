@@ -417,3 +417,93 @@ def test_empty_keyword_range_cannot_replace_split(tmp_path):
     with pytest.raises(ValueError, match="empty"):
         FileSplit().router(cfg)
     assert output.read_text() == "preserve\n"
+
+
+@pytest.mark.parametrize("ending", [" ", "."])
+def test_windows_split_aliases_preserve_outputs(tmp_path, ending):
+    source = tmp_path / "unit.dat"
+    source.write_text("LOAD=300\nB\nLOAD=50\n")
+    cfg = split_config(tmp_path, ["dat"])
+    cfg["split_settings"] = [
+        {"start": {"line_number": line}, "end": {"line_number": line}, "file_suffix": suffix}
+        for line, suffix in [(1, "first.deck"), (3, "first.deck" + ending)]
+    ]
+    with pytest.raises(ValueError, match="file_suffix"):
+        FileSplit().router(cfg)
+    assert set(tmp_path.iterdir()) == {source}
+
+
+@pytest.mark.parametrize("ending", [" ", "."])
+def test_windows_case_aliases_preserve_outputs(tmp_path, ending):
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"}, "input": []}
+    for load, extension in [(300, "dat"), (50, "dat" + ending)]:
+        source = tmp_path / str(load)
+        source.write_text(f"LOAD={load}\n")
+        cfg["input"].append({
+            "output_basename": "case", "file_extension": extension,
+            "input_files": [[source]], "input_file_labels": [[""]],
+        })
+    with pytest.raises(ValueError, match="file_extension"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert not list(tmp_path.glob("case*"))
+
+
+@pytest.mark.parametrize("collision", ["input", "output", "own-output", "symlink", "hardlink"])
+def test_batch_collisions_precede_all_writes(tmp_path, collision):
+    source = tmp_path / "source.dat"
+    source.write_text("LOAD=50\n")
+    batch = tmp_path / "run_0.bat"
+    original = batch if collision == "input" else tmp_path / "original.dat"
+    original.write_text("LOAD=300\n")
+    if collision == "symlink":
+        batch.symlink_to(original)
+    elif collision == "hardlink":
+        batch.hardlink_to(original)
+    first = {
+        "output_basename": "first", "input_files": [[source]], "input_file_labels": [[""]],
+        "batch": {"flag": True, "extension": True, "content": "solve"},
+    }
+    second = {
+        "output_basename": "second", "input_files": [[original]], "input_file_labels": [[""]],
+    }
+    if collision in ("own-output", "output"):
+        case = first if collision == "own-output" else second
+        case.update(output_basename="run_0", file_extension="bat")
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"},
+           "input": [first, second]}
+    with pytest.raises(ValueError, match="batch"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("flag", np.nan), ("flag", "no"), ("flag", np.bool_(True)), ("extension", None),
+    *(("content", bad) for bad in [*INVALID_SCALARS, np.int32(1), " ", "bad\x00command"]),
+])
+def test_invalid_batch_precedes_all_writes(tmp_path, field, bad):
+    part = tmp_path / "part.dat"
+    part.write_text("LOAD=300\n")
+    case = {
+        "output_basename": "case", "input_files": [[part]], "input_file_labels": [[""]],
+        "batch": {"flag": True, "extension": True, "content": "solve", field: bad},
+    }
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"}, "input": [case]}
+    with pytest.raises(ValueError, match="batch"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert set(tmp_path.iterdir()) == {part}
+
+
+@pytest.mark.parametrize("field", ["idx", "target"])
+@pytest.mark.parametrize("bad", [*INVALID_SCALARS, " "])
+def test_invalid_batch_arguments_preserve_command_file(tmp_path, field, bad):
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"}}
+    case = {"batch": {"flag": True, "extension": True, "content": "solve"}}
+    path = tmp_path / "run_0.bat"
+    path.write_text("original\n")
+    idx = bad if field == "idx" else np.int32(0)
+    files = {"ext": ["valid.dat", bad if field == "target" else "other.dat"]}
+    with pytest.raises(ValueError, match="batch"):
+        FileConcatenate().prepare_custom_batch(cfg, case, idx, files)
+    assert path.read_text() == "original\n"
+    assert set(tmp_path.iterdir()) == {path}
