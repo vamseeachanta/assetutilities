@@ -168,16 +168,32 @@ def test_trailing_commas_preserve_measurements_and_original_bytes(tmp_path):
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
 @pytest.mark.parametrize("existing_mode", [None, 0o640])
-def test_csv_permissions_follow_umask_or_existing_file(tmp_path, existing_mode):
+def test_csv_permissions_follow_umask_or_existing_file(
+    tmp_path, existing_mode, monkeypatch
+):
     path = tmp_path / "sample.csv"
     if existing_mode is not None:
         path.touch()
         path.chmod(existing_mode)
+
+    # Observe the real staging directory before TemporaryDirectory removes it.
+    replace = Path.replace
+    staging_modes = []
+
+    def observe_replace(pending, target):
+        assert target == path
+        assert pending.parent.parent == tmp_path
+        staging_modes.append(pending.parent.stat().st_mode & 0o777)
+        return replace(pending, target)
+
+    monkeypatch.setattr(Path, "replace", observe_replace)
     previous = os.umask(0o002)
     try:
         parse_export(b"depth\n42\n", {"label": "sample", "output_dir": tmp_path})
     finally:
         os.umask(previous)
+    assert staging_modes == [0o700]
+    assert list(tmp_path.iterdir()) == [path]
     assert path.read_bytes() == b"depth\n42\n"
     assert path.stat().st_mode & 0o777 == (existing_mode or 0o664)
 
