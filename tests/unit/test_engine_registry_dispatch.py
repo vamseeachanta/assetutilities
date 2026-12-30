@@ -203,7 +203,8 @@ def test_every_registered_workflow_is_a_known_basename():
     assert {row["basename"] for row in rows} <= set(runner_registry.names())
 
 
-def test_worked_example_saves_answer(tmp_path, monkeypatch):
+@pytest.mark.parametrize("existing", [False, True])
+def test_worked_example_saves_answer(tmp_path, monkeypatch, existing):
     """Independent oracle: a->A, l->L, p->P, h->H, a->A; beta->BETA.
 
     The separating space is unchanged. Expected answer: ALPHA BETA.
@@ -220,9 +221,18 @@ def test_worked_example_saves_answer(tmp_path, monkeypatch):
     monkeypatch.setattr(engine_module, "runner_registry", registry)
     example = Path(__file__).resolve().parents[2] / "examples" / "engine_registry.py"
     namespace = runpy.run_path(str(example))
+    original = tmp_path / "results" / "uppercase_example.yml"
+    notes = b"user_notes: retain\n"
+    if existing:
+        original.parent.mkdir()
+        original.write_bytes(notes)
+
     result = namespace["run_example"](str(tmp_path))
     assert result["answer"] == "ALPHA BETA"
     saved_files = list((tmp_path / "results").glob("*.yml"))
+    if existing:
+        assert original.read_bytes() == notes
+        saved_files.remove(original)
     (saved_file,) = saved_files
     saved = yaml.safe_load(saved_file.read_text())
     assert saved["answer"] == "ALPHA BETA"

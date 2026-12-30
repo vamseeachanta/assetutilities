@@ -102,12 +102,13 @@ def test_simpsons_rejects_uneven_spacing():
     assert simpsons(xs, [x**2 for x in xs]) == pytest.approx(1 / 3)
 
 
-def test_table_interpolation_passes_nan_on():
+def test_table_interpolation_rejects_nan_query():
     import math
 
     from assetutilities.math_helpers import table_interp_1d
 
-    assert math.isnan(table_interp_1d(math.nan, [0, 1, 2], [5, 6, 7]))
+    with pytest.raises(ValueError, match="x.*finite"):
+        table_interp_1d(math.nan, [0, 1, 2], [5, 6, 7])
 
 
 @pytest.mark.parametrize("kind", ["linear", "log", "table"])
@@ -173,4 +174,5 @@ def test_interpolation_across_large_signed_values():
 
     # The origin is the midpoint of both lines; a difference of 2e308 overflows.
     assert linear_interp(0, -1e308, -1, 1e308, 1) == 0
+    assert linear_interp(0, -(10**308), -1, 10**308, 1) == 0
     assert linear_interp(0, -1, -1e308, 1, 1e308) == 0
