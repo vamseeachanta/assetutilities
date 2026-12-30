@@ -458,6 +458,46 @@ def test_public_assignments_keep_both_paths(assignment):
         assert ("src/app.py", 4, symbol, "call", "root") in rows
 
 
+def test_exported_instance_methods_match_local_and_imported_calls():
+    files = [
+        (
+            "src/app.py",
+            ast.parse(
+                "from pathlib import Path\n"
+                "__all__ = ['root']\n"
+                "root = Path('.')\n"
+                "answer = root.exists()\n"
+                "def check(): return root.exists()\n"
+            ),
+        ),
+        ("src/use.py", ast.parse("from app import root\nroot.exists()")),
+    ]
+    methods = ["app.root.exists", "pathlib.Path.exists"]
+    rows = findings(files, "src", [*methods, "pathlib.Path"])
+    for symbol in methods:
+        assert ("src/app.py", 4, symbol, "call", "root.exists") in rows
+        assert ("src/app.py", 5, symbol, "call", "root.exists") in rows
+        assert ("src/use.py", 2, symbol, "call", "root.exists") in rows
+    assert ("src/app.py", 3, "app.root.exists", "re-export", "root") in rows
+
+
+def test_exported_callable_instance_is_distinct_from_its_constructor():
+    source = (
+        "from functools import partial\n"
+        "__all__ = ['double']\n"
+        "double = partial(int.__mul__, 2)\n"
+        "double(3)\n"
+    )
+    rows = findings(
+        [("src/app.py", ast.parse(source))], "src", ["app.double", "functools.partial"]
+    )
+    assert [row for row in rows if row[1] >= 3] == [
+        ("src/app.py", 3, "app.double", "re-export", "double"),
+        ("src/app.py", 3, "functools.partial", "call", "partial"),
+        ("src/app.py", 4, "app.double", "call", "double"),
+    ]
+
+
 def test_generator_assignment_stays_in_containing_function():
     source = (
         "import math\n__all__ = ['root']\nroot = abs\ndef run():\n"

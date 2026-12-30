@@ -17,6 +17,8 @@ Source is an optional import root relative to the repository (default .).
 Scans tracked .py and .pyi files without importing code, fetching or checking out.
 Calls include imported bare decorators such as @cache and @tools.cache on
 functions, async functions and classes. Decorator factories are ordinary calls.
+Methods on exported instances can match both the public instance path and
+the inferred provider path. Calling the instance does not repeat construction.
 Calls to definitions local to the same module can be missed.
 Writes Markdown to stdout. Static evidence only: dynamic imports, wildcard exports,
 control flow and runtime dispatch need separate review. A generator may never
@@ -268,15 +270,21 @@ class Scan(ast.NodeVisitor):
         self.history[local].update(targets)
 
     def bind(self, node, local, targets, kind, *, imported=None):
-        """Record a parsed binding's local name, symbolic targets and evidence."""
+        """Bind a parsed import or assignment to its local identifier.
+
+        Targets are symbolic paths from the import or qualified(), empty for
+        unknown values. Kind is import or alias. A plain import also supplies
+        its full dotted path as imported.
+        """
         targets = list(targets) or [None]
         evidence = (
             [imported]
             if imported
             else [t for t in targets if t and not t.endswith("()")]
         )
+        # A call result can have a public name without aliasing its constructor.
         if (
-            evidence
+            any(targets)
             and self.names is self.globals
             and (self.package or local in self.public)
         ):
