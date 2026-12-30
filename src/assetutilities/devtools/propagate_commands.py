@@ -53,7 +53,11 @@ def _move_new_command(source: Path, target: Path):
 
 
 def _remove_new_command(path: Path, installed: os.stat_result, contents: bytes):
-    """Roll back a command Path using its pre-publication stat and exact bytes."""
+    """Undo a new file given its nonblank Path, original stat_result and bytes.
+
+    Restore independent saves. Keep the file recoverable if the filesystem
+    cannot exclude writers during verification and deletion.
+    """
     if not isinstance(path, Path) or _blank(path.name) or "\0" in str(path):
         raise ValueError("expected a command file path")
     if not isinstance(installed, os.stat_result) or not isinstance(contents, bytes):
@@ -68,6 +72,7 @@ def _remove_new_command(path: Path, installed: os.stat_result, contents: bytes):
     # if an editor replaces it between the initial identity check and rename.
     directory = Path(mkdtemp(dir=path.parent, prefix=".rollback-"))
     candidate = directory / path.name
+    retained = False
     try:
         try:
             path.rename(candidate)
@@ -79,31 +84,63 @@ def _remove_new_command(path: Path, installed: os.stat_result, contents: bytes):
                 not os.path.samestat(current, installed)
                 or current.st_size != installed.st_size
                 or current.st_mtime_ns != installed.st_mtime_ns
-                or candidate.read_bytes() != contents
             ):
                 return
             if step == "chmod":
-                # Windows refuses to unlink read-only files. Check the bytes
-                # both before changing permissions and before retrying.
+                if candidate.read_bytes() != contents:
+                    return
                 candidate.chmod(current.st_mode | stat.S_IWRITE)
                 continue
-            try:
-                candidate.unlink()
-                return
-            except PermissionError:
-                if step == "retry" or current.st_mode & stat.S_IWRITE:
-                    raise
+
+            # Rename isolates the name, but open writers follow the file.
+            # Exclude them through unlink, reacquiring after any chmod.
+            with ExitStack() as guard:
+                try:
+                    if os.name == "nt":
+                        import _winapi
+
+                        # Share reads and deletion, never writes.
+                        handle = _winapi.CreateFile(
+                            str(candidate), _winapi.GENERIC_READ, 0x01 | 0x04,
+                            0, _winapi.OPEN_EXISTING, 0, 0,
+                        )
+                        guard.callback(_winapi.CloseHandle, handle)
+                    else:
+                        import fcntl
+                        import signal
+
+                        if not hasattr(fcntl, "F_SETLEASE") or not hasattr(fcntl, "F_SETSIG"):
+                            raise OSError("file leases unavailable")
+                        fd = guard.enter_context(candidate.open("rb")).fileno()
+                        # A competing open must not terminate us with SIGIO.
+                        fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
+                        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+                except OSError as exc:
+                    retained = True
+                    logger.warning(
+                        "Could not exclude writers (%s), saved file at %s", exc, candidate
+                    )
+                    return
+                if candidate.read_bytes() != contents:
+                    return
+                try:
+                    candidate.unlink()
+                    return
+                except PermissionError:
+                    if step == "retry" or current.st_mode & stat.S_IWRITE:
+                        raise
     finally:
         # Never recursively clean this directory. If another save occupies
         # the public path, preserve both files and report the recovery path.
-        if candidate.exists() or candidate.is_symlink():
+        if not retained and (candidate.exists() or candidate.is_symlink()):
             try:
                 _move_new_command(candidate, path)
             except OSError as exc:
                 message = f"Could not restore {path}, saved file at {candidate}"
                 logger.error(message)
                 raise OSError(message) from exc
-        directory.rmdir()
+        if not retained:
+            directory.rmdir()
 
 
 class CommandPropagator:
@@ -469,8 +506,8 @@ if __name__ == "__main__":
 
         Skip the source directory. A malformed registry or an incomplete
         installation fails the target. Rollback removes unchanged new copies
-        and preserves edits. If a later save blocks restoration, the error
-        identifies the private directory containing the earlier save.
+        when writers can be excluded. If verification or restoration is
+        blocked, the log identifies the private recovery path.
         """
         if not isinstance(repo_path, Path) or any(
             _blank(part) or "\0" in part for part in repo_path.parts

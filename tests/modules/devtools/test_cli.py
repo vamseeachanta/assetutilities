@@ -419,7 +419,7 @@ def test_rollback_rechecks_read_only_copy_before_retry(tmp_path, run, monkeypatc
     source = tmp_path / "source" / COMMANDS / "alpha.py"
     source.chmod(0o444)
     command = tmp_path / "good" / COMMANDS / "alpha.py"
-    unlink, chmod = Path.unlink, Path.chmod
+    unlink, chmod, lstat = Path.unlink, Path.chmod, Path.lstat
     attempts = []
 
     def edit_on_chmod(path, *args, **kwargs):
@@ -427,16 +427,22 @@ def test_rollback_rechecks_read_only_copy_before_retry(tmp_path, run, monkeypatc
         if path.name == command.name:
             path.write_bytes(b"# independent edit")
 
-    def edit_on_denial(path, *args, **kwargs):
+    def edit_after_denial(path):
+        # The first unlink holds a writer guard. Save as soon as it is released.
+        if edit == "denial" and attempts and path == attempts[0]:
+            monkeypatch.setattr(Path, "lstat", lstat)
+            path.chmod(0o644)
+        return lstat(path)
+
+    def deny_once(path, *args, **kwargs):
         if path.name == command.name and not attempts:
             attempts.append(path)
-            if edit == "denial":
-                path.chmod(0o644)
             raise PermissionError("read only")
         return unlink(path, *args, **kwargs)
 
     def fail_documentation(*args):
-        monkeypatch.setattr(Path, "unlink", edit_on_denial)
+        monkeypatch.setattr(Path, "unlink", deny_once)
+        monkeypatch.setattr(Path, "lstat", edit_after_denial)
         monkeypatch.setattr(Path, "chmod", edit_on_chmod)
         raise PermissionError("documentation failed")
 
@@ -447,6 +453,56 @@ def test_rollback_rechecks_read_only_copy_before_retry(tmp_path, run, monkeypatc
     assert attempts
     assert command.read_bytes() == b"# independent edit"
     assert not source.stat().st_mode & 0o200
+
+
+@pytest.mark.parametrize("retry", [False, True], ids=["initial", "read-only-retry"])
+def test_rollback_preserves_open_writer(tmp_path, run, monkeypatch, caplog, retry):
+    command = tmp_path / "good" / COMMANDS / "alpha.py"
+    unlink, chmod = Path.unlink, Path.chmod
+    writers = []
+
+    def open_writer(path):
+        if os.name == "nt":
+            import _winapi
+            import msvcrt
+
+            # Share read, write and delete so the open handle follows a rename.
+            handle = _winapi.CreateFile(
+                str(path), _winapi.GENERIC_WRITE, 7, 0, _winapi.OPEN_EXISTING, 0, 0
+            )
+            return os.fdopen(msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY), "wb")
+        return path.open("r+b")
+
+    def deny_read_only(path, *args, **kwargs):
+        if path.name == command.name and not path.stat().st_mode & 0o200:
+            raise PermissionError("read only")
+        return unlink(path, *args, **kwargs)
+
+    def open_after_chmod(path, mode):
+        chmod(path, mode)
+        writers.append(open_writer(path))
+
+    def fail_documentation(*args):
+        if retry:
+            command.chmod(0o444)
+            monkeypatch.setattr(Path, "unlink", deny_read_only)
+            monkeypatch.setattr(Path, "chmod", open_after_chmod)
+        else:
+            writers.append(open_writer(command))
+        raise PermissionError("documentation failed")
+
+    monkeypatch.setattr(
+        propagate_commands.CommandPropagator, "create_commands_documentation", fail_documentation
+    )
+    assert run("propagate-commands", "--repos", "good") == 1
+    # Even a save after rollback has returned must still have a directory entry.
+    writer, = writers
+    with writer:
+        writer.write(b"# independent edit")
+        writer.flush()
+    saved, = command.parent.glob(".rollback-*/alpha.py")
+    assert saved.read_bytes() == b"# independent edit"
+    assert str(saved) in caplog.text
 
 
 def test_rollback_checks_bytes_when_copy2_preserves_metadata(tmp_path, run, monkeypatch):
