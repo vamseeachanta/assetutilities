@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 from collections import OrderedDict
+from pathlib import Path
 
 import pytest
 import yaml
@@ -236,6 +237,19 @@ class TestNoGlobalAliasChange:
         )
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == "ok"
+
+    def test_changelog_no_alias_example(self):
+        from assetutilities.common.saveData import NoAliasDumper
+
+        changelog = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
+        section = changelog.read_text(encoding="utf-8").split("### YAML output:", 1)[1]
+        assert "`yaml.dump(data, Dumper=NoAliasDumper)`" in section.split("### ", 1)[0]
+
+        shared = [1, 2]
+        data = {"a": shared, "b": shared}
+        loaded = yaml.safe_load(yaml.dump(data, Dumper=NoAliasDumper))
+        assert loaded == data
+        assert loaded["a"] is not loaded["b"]
 
     def test_safe_dumper_class_is_not_patched(self):
         from assetutilities.common import saveData
