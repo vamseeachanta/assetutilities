@@ -86,8 +86,10 @@ def build_report(register: Any = (), cross_references: Any = (), *,
 def _checked(report: Any) -> dict[str, Any]:
     if not isinstance(report, dict):
         raise ValueError(f"report must be a dict from build_report, got {report!r}")
-    return build_report(report.get("register", ()), report.get("cross_references", ()),
-                        title=report.get("title"))
+    for section in CHECKS:
+        if section not in report:
+            raise ValueError(f"report is missing {section}")
+    return build_report(report["register"], report["cross_references"], title=report.get("title"))
 
 
 def report_json(report: dict[str, Any]) -> str:
