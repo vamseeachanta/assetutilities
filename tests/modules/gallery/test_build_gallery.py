@@ -460,3 +460,57 @@ def test_gallery_points_to_moved_calculation(gallery):
     html = gallery.code_links([gallery.riser_viv.strouhal_frequency], evidence)
     assert "vamseeachanta/digitalmodel/blob/" in html
     assert "/src/digitalmodel/subsea/viv_analysis/riser.py#L" in html
+
+
+@pytest.mark.parametrize("exported", [False, True])
+def test_engine_links_use_the_source_revision(gallery, tmp_path, exported):
+    # A different engine checkout has the same names at different lines.
+    path = "src/digitalmodel/subsea/pipeline/simplified_checks.py"
+    source = tmp_path / path
+    source.parent.mkdir(parents=True)
+    write_utf8(
+        source,
+        "\n\ndef von_mises_equivalent_stress(): pass\n\ndef buckle_arrest_capacity(): pass\n",
+    )
+
+    def git(*args):
+        return gallery.git_output("-C", str(tmp_path), *args)
+
+    spec = importlib.util.spec_from_file_location(
+        "digitalmodel.subsea.pipeline.simplified_checks", source
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    refs = [module.von_mises_equivalent_stress, module.buckle_arrest_capacity]
+    evidence = {"repository": "example/library", "git_sha": "a" * 40}
+    if exported:
+        revision = "b" * 40
+        write_utf8(tmp_path / "REVISION", revision + "\n")
+    else:
+        git("init", "-q")
+        commit = ("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-q")
+        git(*commit, "--allow-empty", "-m", "Initial")
+        # An untracked source has no diff against HEAD, but no line link either.
+        assert "#L" not in gallery.code_links(refs, evidence)
+        git("add", path)
+        git(*commit, "-m", "Example")
+        revision = git("rev-parse", "HEAD")
+
+    html = gallery.code_links(refs, evidence)
+    for line in (3, 5):
+        assert f"/digitalmodel/blob/{revision}/{path}#L{line}'" in html
+
+    if exported:
+        write_utf8(tmp_path / "REVISION", "unknown")
+    else:
+        write_utf8(source, "\n" + source.read_text(encoding="utf-8"))
+        assert "#L" not in gallery.code_links(refs, evidence)
+        git("add", path)  # No unstaged diff remains, but HEAD still has the old lines.
+    assert "#L" not in gallery.code_links(refs, evidence)
+
+
+def test_viv_gallery_cites_the_implementation(gallery):
+    method = gallery.riser_page().method
+    assert "digitalmodel.subsea.viv_analysis.riser" in method
+    assert "Strouhal (1878)" in method
+    assert "riser_viv.py" not in method

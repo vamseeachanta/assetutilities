@@ -26,13 +26,13 @@ def test_old_import_warns_and_exports_original_functions(old, new, count):
     assert len(module.__all__) == count
     for name in module.__all__:
         public = getattr(module, name)
-        if name == "kim_natural_frequency_with_pressure" and (
-            "mode_number" not in signature(getattr(target, name)).parameters
-        ):
-            # The compatibility guard checks a rounded zero after delegating
-            # to this exact function. Ordinary values must pass through intact.
+        if name == "kim_natural_frequency_with_pressure":
+            # For newer engines an explicit mode selects their model.
             args = (0.5, 1000.0, 2000.0, 10.0, 5000.0, 500000.0)
-            assert public(*args) == getattr(target, name)(*args)
+            if "mode_number" in signature(getattr(target, name)).parameters:
+                assert public(*args, mode_number=1) == getattr(target, name)(*args)
+            else:
+                assert public(*args) == getattr(target, name)(*args)
             public = public.__wrapped__
         assert public is getattr(target, name)
 
@@ -57,9 +57,27 @@ def test_taut_string_pressure_uses_engine_tension_and_mode(monkeypatch, args, ex
 
     monkeypatch.setattr(screening, "kim_natural_frequency_with_pressure", taut_string)
     public = drilling_riser.kim_natural_frequency_with_pressure
-    assert public(*args) == pytest.approx(expected)
+    assert public(*args, 1) == pytest.approx(expected)
     assert public(*args, mode_number=1) == pytest.approx(expected)
-    assert public is taut_string
+    assert public.__wrapped__ is taut_string
+
+
+def test_omitting_mode_preserves_legacy_pressure(monkeypatch):
+    from assetutilities.calculations import drilling_riser
+    from digitalmodel.drilling_riser import screening
+
+    # digitalmodel #5901 uses 124323.98 lbf for mode 1 in this example.
+    def taut_string(f, internal, external, area, length, weight, mode_number=1):
+        return 0.09672910125123356
+
+    monkeypatch.setattr(screening, "kim_natural_frequency_with_pressure", taut_string)
+    pressure = drilling_riser.kim_natural_frequency_with_pressure
+    args = (0.1, 400, 0, 20, 1000, 100000)
+    # #325, docs/audits/riser-pipeline-347.md: 8000 lbf against 100000/pi².
+    assert pressure(*args) == pytest.approx(0.04587282942144)
+    assert pressure(*args, mode_number=1) == pytest.approx(0.09672910125123)
+    with pytest.raises(ValueError, match="riser_length_ft"):
+        pressure(0.1, 400, 0, 20, 0, 100000)
 
 
 def test_only_riser_functions_moved_from_tlp():

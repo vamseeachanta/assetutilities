@@ -1,7 +1,7 @@
 """MCP adapter for ``riser_viv_screen`` (#287).
 
 JSON in, JSON out wrapper around the vortex-shedding screen of
-:mod:`assetutilities.calculations.riser_viv`: Strouhal shedding frequency,
+:mod:`digitalmodel.subsea.viv_analysis.riser`: Strouhal shedding frequency,
 reduced velocity and the lock-in check. Inputs are checked against
 :data:`INPUT_SCHEMA`; out-of-range input is refused with the field name and is
 never clipped. No data are bundled.
@@ -9,12 +9,12 @@ never clipped. No data are bundled.
 Method, stated here and in every result:
 
 - Shedding frequency ``f_s = St * U / D`` (Strouhal relation),
-  :func:`~assetutilities.calculations.riser_viv.strouhal_frequency`.
+  :func:`~digitalmodel.subsea.viv_analysis.riser.strouhal_frequency`.
 - Reduced velocity ``Vr = U / (f_n * D)``,
-  :func:`~assetutilities.calculations.riser_viv.reduced_velocity`.
+  :func:`~digitalmodel.subsea.viv_analysis.riser.reduced_velocity`.
 - Lock-in when ``4 <= Vr <= 8`` (inclusive), the conventional range the
   module attributes to Blevins (1990),
-  :func:`~assetutilities.calculations.riser_viv.viv_lock_in`.
+  :func:`~digitalmodel.subsea.viv_analysis.riser.viv_lock_in`.
 
 The cross-flow amplitude A/D is not returned. The library function
 ``viv_amplitude_response`` attributes its peak value
@@ -33,12 +33,12 @@ from typing import Any
 TOOL_NAME = "riser_viv_screen"
 TOOL_VERSION = "1.0.0"
 FUNCTION = (
-    "assetutilities.calculations.riser_viv."
+    "digitalmodel.subsea.viv_analysis.riser."
     "strouhal_frequency, reduced_velocity, viv_lock_in"
 )
 FUNCTION_ADDRESS = (
-    "https://github.com/vamseeachanta/assetutilities/blob/main/"
-    "src/assetutilities/calculations/riser_viv.py"
+    "https://github.com/vamseeachanta/digitalmodel/blob/bbcc38728f33ef1da278bd6e321013fccde2c21d/"
+    "src/digitalmodel/subsea/viv_analysis/riser.py"
 )
 
 # Accepted input ranges. These are tool limits, not data values.
@@ -233,7 +233,7 @@ def mcp_tool(payload: dict) -> dict:
             "address": FUNCTION_ADDRESS,
             "method_reference": (
                 "Strouhal relation; Blevins, R.D. (1990) Flow-Induced "
-                "Vibration, 2nd ed., lock-in range as cited in riser_viv.py"
+                "Vibration, 2nd ed., lock-in range as cited in digitalmodel.subsea.viv_analysis.riser"
             ),
             "data": "none; the caller supplies current, diameter and frequency",
             "licence": "MIT (code)",

@@ -105,3 +105,14 @@ def test_non_object_payload_is_refused():
     with pytest.raises(ToolInputError) as err:
         mcp_tool([1.0, 0.5])
     assert err.value.field == "payload"
+
+
+def test_viv_source_identifies_the_paired_implementation():
+    out = mcp_tool({"current_m_s": 2.0, "outside_diameter_m": 0.5, "natural_frequency_hz": 1.0})
+    assert out["source"]["address"] == (
+        "https://github.com/vamseeachanta/digitalmodel/blob/"
+        "bbcc38728f33ef1da278bd6e321013fccde2c21d/src/digitalmodel/subsea/viv_analysis/riser.py"
+    )
+    assert "digitalmodel.subsea.viv_analysis.riser" in out["function"]
+    assert "riser_viv.py" not in out["source"]["method_reference"]
+    assert out["result"]["shedding_frequency_hz"] == pytest.approx(0.8)

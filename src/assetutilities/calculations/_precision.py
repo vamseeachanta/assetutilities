@@ -3,6 +3,11 @@
 import math
 from fractions import Fraction
 from functools import lru_cache, wraps
+from inspect import signature
+
+from . import _checks
+
+_OMITTED = object()
 
 
 def decimal_fraction(value: float) -> Fraction:
@@ -36,15 +41,17 @@ def damage_sum(fractions: list[float]) -> float:
     return total
 
 
-@lru_cache(maxsize=1)
+@lru_cache
 def guard_pressure_boundary(screen, public_module):
     """Decide the sign of the radicand from the decimal inputs (#325).
 
     The paired engine subtracts and multiplies in binary floating point, so
     a compression just above the reference force can round below it and
     return a small positive frequency, and one just below can round above
-    it and be refused. The engine still validates every input first.
+    it and be refused. Validate locally when the engine uses another model.
     """
+
+    mode_aware = "mode_number" in signature(screen).parameters
 
     @wraps(screen)
     def checked(
@@ -54,22 +61,33 @@ def guard_pressure_boundary(screen, public_module):
         pipe_cross_section_in2,
         riser_length_ft,
         riser_weight_lbf,
+        mode_number=_OMITTED,
     ):
-        try:
-            frequency = screen(
-                fn_vacuum_hz,
-                internal_pressure_psi,
-                external_pressure_psi,
-                pipe_cross_section_in2,
-                riser_length_ft,
-                riser_weight_lbf,
-            )
-        except ValueError as error:
-            # Input validation errors stand. Only the engine's negative
-            # radicand refusal is rechecked below.
-            if "buckled" not in str(error):
-                raise
+        args = (
+            fn_vacuum_hz, internal_pressure_psi, external_pressure_psi,
+            pipe_cross_section_in2, riser_length_ft, riser_weight_lbf,
+        )
+        if mode_number is not _OMITTED:
+            return screen(*args, mode_number=mode_number)
+        if mode_aware:
+            # digitalmodel #5901 changed the model even for six arguments.
+            # Use the legacy calculation below without applying a second
+            # model's tension limit or cancellation tolerance.
+            _checks.require_positive("fn_vacuum_hz", fn_vacuum_hz)
+            _checks.require_non_negative("internal_pressure_psi", internal_pressure_psi)
+            _checks.require_non_negative("external_pressure_psi", external_pressure_psi)
+            _checks.require_non_negative("pipe_cross_section_in2", pipe_cross_section_in2)
+            _checks.require_positive("riser_length_ft", riser_length_ft)
+            _checks.require_positive("riser_weight_lbf", riser_weight_lbf)
             frequency = None
+        else:
+            try:
+                frequency = screen(*args)
+            except ValueError as error:
+                # Only recheck the engine's negative radicand refusal.
+                if "buckled" not in str(error):
+                    raise
+                frequency = None
 
         # Keep the engine's W/pi² reference force. Compare the input
         # decimals before subtraction or multiplication can round to it.
@@ -98,4 +116,12 @@ def guard_pressure_boundary(screen, public_module):
         "of the radicand is checked against the decimal pressure and area "
         "inputs using the original reference force in lbf.\n\n" + (screen.__doc__ or "")
     )
+    if mode_aware:
+        # The engine defaults to mode 1. Omission here selects W/pi².
+        checked.__signature__ = signature(checked, follow_wrapped=False)
+        checked.__doc__ = (
+            "Omit mode_number for the legacy W/pi² pressure screen (#325). "
+            "Supply a mode explicitly for the digitalmodel taut-string model "
+            "described below. Both return frequency in Hz.\n\n" + (screen.__doc__ or "")
+        )
     return checked
