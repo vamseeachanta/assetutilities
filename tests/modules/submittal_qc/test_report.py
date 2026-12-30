@@ -174,3 +174,13 @@ def test_write_report_writes_both_files(tmp_path):
         write_report(_report(), tmp_path / "absent")
     with pytest.raises(ValueError, match="must be a path"):
         write_report(_report(), None)
+
+
+@pytest.mark.parametrize("render", [report_json, report_markdown])
+@pytest.mark.parametrize("section", ["register", "cross_references"])
+def test_incomplete_report_is_refused(render, section):
+    report = build_report(_report()["register"][:1])
+    assert report["total"] == 1
+    del report[section]
+    with pytest.raises(ValueError, match=section):
+        render(report)
