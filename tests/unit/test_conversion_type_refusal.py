@@ -14,7 +14,7 @@ from assetutilities.units.domains.energy import convert_energy_units
 
 
 @pytest.mark.parametrize("fn, name", [(c.psi_to_mpa, "psi"), (c.ft_to_m, "ft"), (c.kg_to_lb, "kg")])
-@pytest.mark.parametrize("value", [None, "100", b"100", "abc"])
+@pytest.mark.parametrize("value", [None, "100", b"100", "abc", np.timedelta64(100, "ns")])
 def test_scalar_non_number_refused_by_name(fn, name, value):
     with pytest.raises(ValueError, match=rf"^{name} must be a real number"):
         fn(value)
@@ -39,6 +39,18 @@ def test_object_array_refused_by_dtype(array):
     # element by element in Python objects, and the result dtype is object.
     with pytest.raises(ValueError, match=r"^ft must hold real numbers, got dtype object"):
         c.ft_to_m(array)
+
+
+@pytest.mark.parametrize("value", [np.ma.masked, np.ma.array([100, 80], mask=[False, True])])
+def test_masked_magnitude_refused(value):
+    with pytest.raises(ValueError, match="^psi.*masked"):
+        c.psi_to_mpa(value)
+
+
+@pytest.mark.parametrize("flag", [True, np.bool_(True)])
+def test_flag_in_numeric_sequence_refused_before_coercion(flag):
+    with pytest.raises(ValueError, match=r"^psi\[1\] must be a real number"):
+        check_magnitude("psi", [100, flag])
 
 
 def test_datetime_array_refused():

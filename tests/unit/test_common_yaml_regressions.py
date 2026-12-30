@@ -3,6 +3,7 @@
 
 import copy
 
+import numpy as np
 import pytest
 import yaml
 from assetutilities.common import yml_utilities as yu
@@ -46,9 +47,31 @@ class TestYmlInput:
         path.write_bytes(b"\xef\xbb\xbfx: 1\n")
         assert wwy.load_yml_with_utf_8_sig(str(path)) == {"x": 1}
 
-    def test_invalid_stream_returns_what_was_readable(self, wwy, tmp_path):
-        path = write(tmp_path / "bad.yml", "a: 1\n---\nb: [1\n")
-        assert wwy.yml_read_stream(path) == {"a": 1}
+    @pytest.mark.parametrize("reader", ["ymlInput", "yml_read_stream"])
+    @pytest.mark.parametrize("override", ["load: [200", "load: 200\nload: 100"])
+    def test_invalid_stream_raises(self, wwy, tmp_path, reader, override):
+        path = write(tmp_path / "bad.yml", "load: 100\n---\n" + override)
+        with pytest.raises(yaml.YAMLError):
+            getattr(wwy, reader)(path)
+
+    @pytest.mark.parametrize("reader", ["ymlInput", "yml_read_stream"])
+    @pytest.mark.parametrize("override", ["load:200", "- load: 200", "[]", "false", "0", "null", "''"])
+    def test_nonmapping_override_raises(self, wwy, tmp_path, reader, override):
+        path = write(tmp_path / "bad.yml", "load: 100\n---\n" + override)
+        with pytest.raises(yaml.YAMLError, match="document 2.*mapping"):
+            getattr(wwy, reader)(path)
+
+    def test_empty_documents_do_not_hide_invalid_ones(self, wwy, tmp_path):
+        text = "---\n# empty\n---\nload: 100\n---\n---\nload: 200\n"
+        path = write(tmp_path / "stream.yml", text)
+        assert wwy.yml_read_stream(path) == {"load": 200}
+        with pytest.raises(yaml.YAMLError, match="document 1.*mapping"):
+            wwy.yml_read_stream(write(tmp_path / "bad.yml", "load:100\n" + text))
+
+    @pytest.mark.parametrize("path", [np.int32(99999), np.ma.masked, np.nan, None, 2j])
+    def test_stream_refuses_non_paths(self, wwy, path):
+        with pytest.raises(ValueError, match="path"):
+            wwy.yml_read_stream(path)
 
     def test_missing_stream_raises(self, wwy, tmp_path):
         with pytest.raises(Exception, match="inefficient data"):
@@ -98,7 +121,44 @@ class TestAttributeDictCopies:
         assert copy.deepcopy(objdict(a=1)).a == 1
 
 
+def test_placeholder_prefers_mapping_value():
+    data = {"loads": {"values": 250}, "peak_kN": "{{ loads.values | float }}"}
+    assert yu.resolve_placeholders(data)["peak_kN"] == "250.0"
+
+
+@pytest.mark.parametrize("lookup", ["loads.values", "loads['values']", "loads.items"])
+def test_missing_mapping_key_does_not_render_as_zero(lookup):
+    template = "{{ " + lookup + " | float }}"
+    data = {"loads": {}, "peak_kN": template}
+    assert yu.resolve_placeholders(data)["peak_kN"] == template
+
+
+@pytest.mark.parametrize("key", [True, np.bool_(True), 1 + 0j])
+def test_placeholder_key_cannot_alias_numeric_load(key):
+    template = "{{ loads[key] | float }}"
+    data = {"loads": {1: 250}, "key": key, "peak_kN": template}
+    assert yu.resolve_placeholders(data)["peak_kN"] == template
+
+
 class TestDiffFiles:
+    @pytest.mark.parametrize(
+        "right, change",
+        [("[100, 10]", "values_changed"), ("[10, 100, 100]", "iterable_item_added")]
+    )
+    @pytest.mark.parametrize("section", [False, True])
+    def test_load_history_order_and_repetitions(self, wwy, tmp_path, right, change, section):
+        cfg = {
+            "file_name1": write(tmp_path / "run_a.yml", "loads: [10, 100]"),
+            "file_name2": write(tmp_path / "run_b.yml", f"loads: {right}"),
+            "map_list": {"file_name1": ["loads"], "file_name2": ["loads"]},
+        }
+        if section:
+            wwy.compare_yaml_file_contents_deepdiff(cfg)
+        else:
+            wwy.compare_yaml_files_deepdiff(cfg)
+        changes = (tmp_path / "wwyaml_run_a_b_items.yml").read_text()
+        assert change in changes
+
     def run(self, wwy, tmp_path, left, right):
         cfg = {
             "file_name1": write(tmp_path / "run_a.yml", left),
@@ -171,6 +231,30 @@ class TestDiffFiles:
 
 
 class TestKeychain:
+    @pytest.mark.parametrize("key", [True, np.bool_(True), np.timedelta64(1, "ns")])
+    def test_non_numeric_keys_cannot_alias_integer_keys(self, wwy, tmp_path, key):
+        path = write(tmp_path / "load.yml", "1: 250\n")
+        with pytest.raises(ValueError, match="key"):
+            wwy.get_data_from_file_keychain({}, {"file_name": path, "key_chain": [key]})
+
+    def test_numpy_integer_index(self, wwy, tmp_path):
+        path = write(tmp_path / "load.yml", "loads_kN: [100, 250]\n")
+        chain = {"file_name": path, "key_chain": ["loads_kN", np.int32(1)]}
+        assert wwy.get_data_from_file_keychain({}, chain) == 250
+
+    @pytest.mark.parametrize(
+        "index",
+        [
+            True, 0.8, np.bool_(True), np.ma.masked, np.nan, None,
+            np.timedelta64(1, "ns"), np.datetime64("2026-01-01"), 1j, "1.5",
+        ],
+    )
+    def test_invalid_index(self, wwy, tmp_path, index):
+        path = write(tmp_path / "load.yml", "loads_kN: [100, 250]\n")
+        with pytest.raises(ValueError, match="index"):
+            chain = {"file_name": path, "key_chain": ["loads_kN", index]}
+            wwy.get_data_from_file_keychain({}, chain)
+
     @pytest.mark.parametrize(
         ("chain", "expected"),
         [(["g", "v"], 3.5), (["g", "l"], [1, 2]), (["g", "l", "1"], 2), ([], None)],
@@ -260,6 +344,38 @@ class TestVariableChecks:
 class TestUpdateFile:
     """A wrong update file used to give a normal looking run on the defaults (#257)."""
 
+    def test_update_isolated_from_alias(self, load, tmp_path):
+        base = write(tmp_path / "base.yml", "A: &line {end: {kN: 100}}\nB: *line\n")
+        update = write(tmp_path / "update.yml", "A: {end: {kN: 60}}\n")
+        assert load(base, update) == {"A": {"end": {"kN": 60}}, "B": {"end": {"kN": 100}}}
+
+    def test_duplicate_explicit_keys(self, load, tmp_path):
+        path = write(tmp_path / "load.yml", "load_kN: 200\nload_kN: 100\n")
+        with pytest.raises(yaml.constructor.ConstructorError, match="duplicate"):
+            load(path)
+
+    def test_duplicate_update_keys(self, load, tmp_path):
+        base = write(tmp_path / "base.yml", "case: {}\n")
+        update = write(tmp_path / "update.yml", "case: {limit_kN: 60, limit_kN: 120}\n")
+        with pytest.raises(ValueError, match="duplicate"):
+            load(base, update)
+
+    def test_one_merge_key_per_mapping(self, load, tmp_path):
+        anchors = "base: &a {limit: 60}\nalt: &b {limit: 120}\n"
+        valid = anchors + "case: {<<: [*a, *b], '<<': literal}\nother: {<<: *b, limit: 80}\n"
+        path = write(tmp_path / "cases.yml", valid)
+        assert load(path)["case"] == {"limit": 60, "<<": "literal"}
+        assert load(path)["other"] == {"limit": 80}
+        path = write(tmp_path / "cases.yml", anchors + "case: {<<: *a, <<: *b}\n")
+        with pytest.raises(yaml.constructor.ConstructorError, match="duplicate"):
+            load(path)
+
+    def test_merge_key_allows_explicit_override(self, load, tmp_path):
+        path = write(
+            tmp_path / "base.yml", "A: &a {kN: 100}\nB: &b {<<: *a, kN: 60}\nC: {<<: *b}\n"
+        )
+        assert load(path) == {"A": {"kN": 100}, "B": {"kN": 60}, "C": {"kN": 60}}
+
     def test_missing_file_raises_with_its_name(self, load, tmp_path):
         base = write(tmp_path / "base.yml", "a: 1\n")
         with pytest.raises(ValueError, match="could not be loaded.*absent.yml") as error:
@@ -292,6 +408,12 @@ class TestUpdateFile:
         base = write(tmp_path / "empty.yml", "# nothing\n")
         assert load(base) == {}
         assert load(base, write(tmp_path / "update.yml", "a: 1\n")) == {"a": 1}
+
+
+def test_duplicate_merge_keys_in_update(tmp_path):
+    text = "base: &a {limit: 60}\nalt: &b {limit: 120}\ncase: {<<: *a, <<: *b}\n"
+    with pytest.raises(ValueError, match="duplicate"):
+        legacy.read_update_file(write(tmp_path / "update.yml", text))
 
 
 class TestLegacyYmlInput:

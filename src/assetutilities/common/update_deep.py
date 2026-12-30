@@ -15,8 +15,8 @@ def update_deep_dictionary(
     """Merge ``u`` into ``d`` and return the result.
 
     Mappings are merged key by key; any other value, including a list, replaces
-    the old one. ``d`` is changed in place. Lists are not copied, so the result
-    shares them with ``u``.
+    the old one. The root changes in place. Copy each updated mapping so that
+    overriding a YAML alias leaves its siblings intact. Lists remain shared.
     """
     for k, v in u.items():
         # this condition handles the problem
@@ -25,8 +25,11 @@ def update_deep_dictionary(
             # merge write into the caller's update values.
             d = {}
         if isinstance(v, Mapping):
-            r = update_deep_dictionary(d.get(k, {}), v)
-            d[k] = r
+            current = d.get(k, {})
+            # SafeLoader creates plain dicts. Preserve other callers' mapping types.
+            if type(current) is dict:
+                current = current.copy()
+            d[k] = update_deep_dictionary(current, v)
         else:
             d[k] = u[k]
 

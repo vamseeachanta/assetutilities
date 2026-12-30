@@ -30,6 +30,28 @@ def test_numbers_keep_their_kind_and_decimals_are_rounded(tmp_path):
     ]
 
 
+def test_csv_identifiers_and_region_keep_spelling(tmp_path):
+    source = tmp_path / "welds.csv"
+    source.write_text("weld,region\n001,NA\n01,\n")
+    WordUtilities().router(_cfg("csv_to_docx", source))
+    assert _table(tmp_path / "welds.docx") == [["weld", "region"], ["001", "NA"], ["01", ""]]
+
+
+def test_csv_identifier_larger_than_uint64_stays_exact(tmp_path):
+    source = tmp_path / "ids.csv"
+    identifier = "123456789012345678901234"
+    source.write_text(f"id\n{identifier}\n")
+    WordUtilities().router(_cfg("csv_to_docx", source))
+    assert _table(source.with_suffix(".docx")) == [["id"], [identifier]]
+
+
+def test_csv_decimal_column_rounds_and_keeps_blank_cells(tmp_path):
+    source = tmp_path / "loads.csv"
+    source.write_text("case,kN\nA,1.23456\nB,\n")
+    WordUtilities().router(_cfg("csv_to_docx", source))
+    assert _table(source.with_suffix(".docx")) == [["case", "kN"], ["A", "1.23"], ["B", ""]]
+
+
 def test_only_the_file_ending_is_changed(tmp_path):
     folder = tmp_path / "old.csv.files"
     folder.mkdir()

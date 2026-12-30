@@ -8,6 +8,32 @@ import yaml
 from assetutilities.common.update_deep import update_deep_dictionary
 
 
+class UniqueKeyLoader(yaml.SafeLoader):
+    """Check explicit and merge keys before PyYAML expands aliases."""
+
+    def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:
+        node = super().compose_mapping_node(anchor)
+        seen = set()
+        merge_key = object()  # Distinct from the literal string '<<'.
+        for key_node, _ in node.value:
+            if not isinstance(key_node, yaml.ScalarNode):
+                continue  # SafeLoader rejects unhashable keys.
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                key = merge_key
+            # PyYAML treats an unquoted '=' as a string during merge expansion.
+            elif key_node.tag == "tag:yaml.org,2002:value":
+                key = key_node.value
+            else:
+                key = self.construct_object(key_node)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    "duplicate mapping key", key_node.start_mark,
+                )
+            seen.add(key)
+        return node
+
+
 def read_update_file(updateYml: str) -> Mapping[str, Any]:
     """Return the values of an update file; a file without values gives ``{}``.
 
@@ -17,7 +43,7 @@ def read_update_file(updateYml: str) -> Mapping[str, Any]:
     """
     try:
         with open(updateYml, encoding="utf-8") as ymlfile:
-            values = yaml.safe_load(ymlfile)
+            values = yaml.load(ymlfile, Loader=UniqueKeyLoader)
         if values is None:
             return {}
         if not isinstance(values, Mapping):
@@ -32,7 +58,7 @@ def read_update_file(updateYml: str) -> Mapping[str, Any]:
 def ymlInput(defaultYml: str, updateYml: Optional[str] = None) -> Any:
     """Load a YAML file and merge the optional update file into it."""
     with open(defaultYml, encoding="utf-8") as ymlfile:
-        cfg = yaml.safe_load(ymlfile)
+        cfg = yaml.load(ymlfile, Loader=UniqueKeyLoader)
     if cfg is None:
         cfg = {}
 

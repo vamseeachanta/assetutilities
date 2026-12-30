@@ -4,11 +4,12 @@ from __future__ import annotations
 import importlib.util
 import os
 import pkgutil
-import types
+import re
 from collections.abc import Mapping, MutableMapping
 from datetime import datetime, timezone
 from html import escape
 from importlib.metadata import PackageNotFoundError, version
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Optional
 
@@ -22,6 +23,7 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 from loguru import logger
 
 # Reader imports
+from assetutilities.calculations._checks import require_finite
 from assetutilities.common.data import ReadData
 from assetutilities.common.saveData import saveDataYaml
 from assetutilities.common.update_deep import update_deep_dictionary
@@ -32,7 +34,7 @@ from assetutilities.common.utilities import (
 from assetutilities.common.visualization.visualization_templates_matplotlib import (
     VisualizationTemplates,
 )
-from assetutilities.common.ymlInput import read_update_file
+from assetutilities.common.ymlInput import UniqueKeyLoader, read_update_file
 from assetutilities.modules.yml_utilities.ruamel_yaml import RuamelYAML
 
 viz_templates = VisualizationTemplates()
@@ -64,6 +66,29 @@ def update_deep(d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMap
     return update_deep_dictionary(d, u)
 
 
+class _PlaceholderEnvironment(ImmutableSandboxedEnvironment):
+    """Look up text or finite real mapping keys without exposing mapping methods."""
+
+    def getattr(self, obj: Any, attribute: str) -> Any:
+        """Resolve a dotted name on a YAML value."""
+        if isinstance(obj, Mapping):
+            return self.getitem(obj, attribute)
+        return super().getattr(obj, attribute)
+
+    def getitem(self, obj: Any, argument: Any) -> Any:
+        """Use mapping keys only, leaving other subscriptions to the sandbox."""
+        if not isinstance(obj, Mapping):
+            return super().getitem(obj, argument)
+        if not isinstance(argument, str):
+            try:
+                require_finite("key", argument)
+            except (ValueError, OverflowError):
+                return self.undefined(obj=obj, name=argument)
+        if argument in obj:
+            return obj[argument]
+        return self.undefined(obj=obj, name=argument)
+
+
 def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None) -> Any:
     """Recursively substitute ``{{ key }}`` placeholders in a YAML-derived tree.
 
@@ -76,8 +101,9 @@ def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None)
 
     Substitution is performed once with sandboxed Jinja2. Mapping keys and
     native scalar types are preserved; template results remain strings.
-    Chained expansion is not performed. Dotted placeholders like
-    ``{{ meta.library }}`` resolve against the nested mapping ``context["meta"]``.
+    Chained expansion is not performed. Both ``{{ meta.library }}`` and
+    ``{{ meta['library'] }}`` require a key in the nested mapping. A missing
+    key is undefined even when its name matches a dictionary method.
 
     Args:
         data: The value or tree to resolve. Typically the parsed config ``dict``.
@@ -103,7 +129,7 @@ def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None)
 
     # Jinja 3.1 API: sandboxed rendering and keep_trailing_newline preserve
     # config text without exposing Python internals through template attributes.
-    env = ImmutableSandboxedEnvironment(
+    env = _PlaceholderEnvironment(
         undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True
     )
     memo: dict[int, Any] = {}
@@ -181,8 +207,20 @@ class WorkingWithYAML:
     def get_data_from_file_keychain(
         self, cfg: dict[str, Any], file_keychain: dict[str, Any]
     ) -> Any:
-        file_name = file_keychain["file_name"]
-        key_chain = file_keychain["key_chain"]
+        """Follow mapping keys and signed integer indices in a YAML file.
+
+        Use a path and a list or tuple of text or finite real mapping keys.
+        Sequence indices may be Python or NumPy integers or signed decimal
+        integer strings.
+        """
+        if not isinstance(cfg, Mapping) or not isinstance(file_keychain, Mapping):
+            raise ValueError("Expected configuration and keychain mappings")
+        file_name = file_keychain.get("file_name")
+        key_chain = file_keychain.get("key_chain")
+        if not isinstance(file_name, (str, os.PathLike)):
+            raise ValueError("file_name must be a path")
+        if not isinstance(key_chain, (list, tuple)):
+            raise ValueError("key_chain must be a list or tuple")
 
         if not os.path.isfile(file_name):
             file_name = os.path.join(cfg["Analysis"]["analysis_root_folder"], file_name)
@@ -193,10 +231,19 @@ class WorkingWithYAML:
 
         for key in key_chain:
             if isinstance(data, dict):
+                if not isinstance(key, str):
+                    require_finite("key", key)
                 value = data[key]
                 # Scalars have no copy(); only containers need protecting.
                 data = value.copy() if isinstance(value, (dict, list)) else value
             else:
+                if isinstance(key, str):
+                    if not re.fullmatch(r"[+-]?[0-9]+", key):
+                        raise ValueError("Expected an integer index")
+                else:
+                    require_finite("index", key)
+                    if not isinstance(key, Integral):
+                        raise ValueError("Expected an integer index")
                 data = data[int(key)]
 
         return data
@@ -304,7 +351,7 @@ class WorkingWithYAML:
         cfg: dict[str, Any]
         with open(defaultYml, encoding="utf-8") as ymlfile:
             try:
-                cfg = yaml.safe_load(ymlfile)  # type: ignore[assignment]
+                cfg = yaml.load(ymlfile, Loader=UniqueKeyLoader)  # type: ignore[assignment]
             except yaml.composer.ComposerError as e:
                 logger.error(f"YAML parsing error: {e}")
                 cfg = self.yml_read_stream(defaultYml)
@@ -318,23 +365,36 @@ class WorkingWithYAML:
         return self.process_placeholders(cfg) if resolve_placeholders else cfg
 
     def yml_read_stream(self, yaml_file_name: str) -> dict[str, Any]:
-        stream_dict: dict[str, Any] = {}
+        """Merge UTF-8 mapping documents from a path, ignoring only empty documents."""
+        if not isinstance(yaml_file_name, (str, os.PathLike)):
+            raise ValueError("yaml_file_name must be a path")
         try:
-            with open(yaml_file_name, encoding="utf-8") as ymlfile:
-                yaml_content = ymlfile.read()
-
-                docs = yaml.safe_load_all(yaml_content)
-                if type(docs) is types.GeneratorType:
-                    for doc in docs:
-                        if type(doc) is dict:
-                            stream_dict = update_deep(stream_dict, doc)  # type: ignore[assignment]
-        except yaml.YAMLError as e:
-            logger.error(f"YAML parsing error: {e}")
-        except Exception as e:
-            raise Exception(
+            stream = open(yaml_file_name, encoding="utf-8")
+        except OSError as e:
+            raise OSError(
                 "Stopping Program due to some inefficient data in the YAML file"
             ) from e
 
+        stream_dict: dict[str, Any] = {}
+        with stream:
+            loader = UniqueKeyLoader(stream)
+            try:
+                number = 0
+                while loader.check_node():
+                    number += 1
+                    node = loader.get_node()
+                    # Both an empty document and explicit null construct as
+                    # None. Only the empty document has a zero-width node.
+                    if node.start_mark.index == node.end_mark.index:
+                        continue
+                    doc = loader.construct_document(node)
+                    if not isinstance(doc, Mapping):
+                        raise yaml.constructor.ConstructorError(
+                            None, None, f"document {number} must be a mapping", node.start_mark
+                        )
+                    update_deep(stream_dict, doc)
+            finally:
+                loader.dispose()
         return stream_dict
 
     def update_deep(
@@ -345,7 +405,7 @@ class WorkingWithYAML:
 
     def load_yml_with_utf_8_sig(self, file_name: str) -> Any:
         with open(file_name, encoding="utf-8") as ymlfile:
-            doc = yaml.safe_load(ymlfile)
+            doc = yaml.load(ymlfile, Loader=UniqueKeyLoader)
 
         return doc
 
@@ -383,7 +443,7 @@ class WorkingWithYAML:
         file_name2 = cfg["file_name2"]
         file_name1_content = ymlInput(file_name1, resolve_placeholders=False)
         file_name2_content = ymlInput(file_name2, resolve_placeholders=False)
-        file_diff = DeepDiff(file_name1_content, file_name2_content, ignore_order=True)
+        file_diff = DeepDiff(file_name1_content, file_name2_content)
         if file_diff == {}:  # if there is no difference
             logger.info("Yaml files are the same")
         else:
@@ -402,7 +462,7 @@ class WorkingWithYAML:
             *cfg["map_list"]["file_name2"],
         )
 
-        file_diff = DeepDiff(file_name1_content, file_name2_content, ignore_order=True)
+        file_diff = DeepDiff(file_name1_content, file_name2_content)
 
         self.save_diff_files(file_diff, cfg)
 
@@ -449,10 +509,10 @@ class WorkingWithYAML:
         library_name = cfg["library_name"]
         if os.path.isfile(library_yaml_filename):
             with open(library_yaml_filename, encoding="utf-8") as ymlfile:
-                library_yaml = yaml.safe_load(ymlfile)
+                library_yaml = yaml.load(ymlfile, Loader=UniqueKeyLoader)
         else:
             data = pkgutil.get_data(library_name, cfg["filename"])
-            library_yaml = yaml.safe_load(data)
+            library_yaml = yaml.load(data, Loader=UniqueKeyLoader)
 
         return library_yaml
 

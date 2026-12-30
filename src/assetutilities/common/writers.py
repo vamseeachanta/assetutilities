@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Optional
 
 import numpy as np
@@ -23,8 +27,9 @@ class SaveData:
     def saveDataJson(self, data: Any, fileName: str) -> None:
         import json
 
+        payload = json.dumps(data)
         with open(fileName + ".json", "w") as f:
-            json.dump(data, f)
+            f.write(payload)
 
     def saveDataYaml(
         self,
@@ -67,7 +72,7 @@ class SaveData:
             for item in array:
                 line = "".join(item) if isinstance(item, list) else item
                 f.write(line)
-                if "\n" not in line:
+                if not line.endswith("\n"):
                     f.write("\n")
 
     def DataFrame_To_xlsx_xlsxwriter(
@@ -99,12 +104,52 @@ class SaveData:
     def DataFrameArray_To_xlsx_openpyxl(
         self, dfArray: list[pd.DataFrame], data: dict[str, Any]
     ) -> None:
-        logger.info("Opening new workbook")
-        with pd.ExcelWriter(data["FileName"], engine="openpyxl") as writer:
-            for dfIndex in range(0, len(dfArray)):
-                dfArray[dfIndex].to_excel(
-                    writer, sheet_name=data["SheetNames"][dfIndex]
-                )
+        """Write a nonempty batch of frames to a workbook path.
+
+        Supply a list or tuple of DataFrames and a dict with a local
+        nonblank FileName and a matching list or tuple of Excel SheetNames. Each
+        title must be unique ignoring case and contain 1 to 31 characters.
+        Replace the destination only after all sheets have saved and closed.
+        """
+        if not isinstance(data, dict) or not isinstance(
+            data.get("FileName"), (str, os.PathLike)
+        ):
+            raise ValueError("FileName must be a workbook path")
+        destination = Path(data["FileName"])
+        if not destination.name.strip() or destination.name == "..":
+            raise ValueError("FileName must name a workbook")
+        names = data.get("SheetNames")
+        if not isinstance(dfArray, (list, tuple)) or not dfArray:
+            raise ValueError("Provide at least one DataFrame")
+        if not all(isinstance(frame, pd.DataFrame) for frame in dfArray):
+            raise ValueError("Every sheet requires a DataFrame")
+        if not isinstance(names, (list, tuple)) or len(names) != len(dfArray):
+            raise ValueError("Provide one sheet name per frame")
+        for name in names:
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or len(name) > 31
+                or name.startswith("'")
+                or name.endswith("'")
+                or name.casefold() == "history"
+                or any(char in name for char in "/\\?*:[]")
+                # XML also forbids some characters allowed by openpyxl.
+                or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", name)
+            ):
+                raise ValueError(f"Invalid Excel sheet name: {name!r}")
+        if len({name.casefold() for name in names}) != len(names):
+            raise ValueError("Sheet names must be unique")
+
+        # Keep the workbook on the same filesystem for atomic replacement.
+        with TemporaryDirectory(dir=destination.parent) as directory:
+            workbook = Path(directory) / destination.name
+            with pd.ExcelWriter(str(workbook), engine="openpyxl") as writer:
+                for frame, name in zip(dfArray, names):
+                    frame.to_excel(writer, sheet_name=name)
+            if destination.is_file():
+                shutil.copymode(destination, workbook)
+            os.replace(workbook, destination)
 
             """
             References:
@@ -223,13 +268,53 @@ class SaveData:
         with open(file_name, "wb") as f:
             f.write(text.encode())
 
-    def WriteOrcaFlexYMLFile(self, Files: list[Any], output_filename: str) -> None:
-        logger.info(f'Write file: "{output_filename}" .... ')
-        with open(output_filename, "w") as f:
-            for file in Files:
-                if isinstance(file, str):
-                    with open(file) as infile:
-                        f.write(infile.read())
-                else:
-                    yaml.dump(file, f)
+    def WriteOrcaFlexYMLFile(
+        self,
+        Files: Iterable[str | os.PathLike[str] | Mapping[str, Any]],
+        output_filename: str | os.PathLike[str],
+    ) -> None:
+        """Combine a nonempty iterable of YAML mappings and text file paths.
+
+        A one-shot iterator is consumed once. The output must be a nonblank
+        file path distinct from every input, including hard links.
+        """
+        from assetutilities.common.utilities import is_file_valid_func
+
+        if (
+            not isinstance(output_filename, (str, os.PathLike))
+            or not os.path.basename(output_filename).strip()
+        ):
+            raise ValueError("OrcaFlex output must be a nonblank file path")
+        if (
+            not isinstance(Files, Iterable)
+            or isinstance(Files, (str, bytes, Mapping))
+            or np.ma.is_masked(Files)
+        ):
+            raise ValueError("Expected an iterable of OrcaFlex fragments")
+
+        # Prepare the fragments in one pass before opening the destination.
+        destination = Path(output_filename)
+        fragments = []
+        for source in Files:
+            if isinstance(source, Mapping):
+                fragments.append(yaml.dump(dict(source)))
+                continue
+            if (
+                not isinstance(source, (str, os.PathLike))
+                or not os.path.basename(source).strip()
+            ):
+                raise ValueError("OrcaFlex fragment must be a mapping or file path")
+            found, _ = is_file_valid_func(source)
+            if not found:
+                raise FileNotFoundError(source)
+            if destination.exists() and destination.samefile(source):
+                raise ValueError("OrcaFlex output would overwrite an input file")
+            fragment = Path(source).read_text()
+            if fragment and not fragment.endswith("\n"):
+                fragment += "\n"
+            fragments.append(fragment)
+        if not fragments:
+            raise ValueError("OrcaFlex input must not be empty")
+        with destination.open("w") as f:
+            f.writelines(fragments)
         logger.info(f'Write file: "{output_filename}" .... COMPLETE')

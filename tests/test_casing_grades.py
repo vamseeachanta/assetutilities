@@ -5,7 +5,7 @@ import math
 
 
 def _deprecated_casing_grades():
-    """CASING_GRADES is deprecated (issue #225); it must warn and keep pre-#225 values."""
+    """CASING_GRADES is deprecated (issue #225); access must still warn."""
     from assetutilities.constants import casing_grades
 
     with pytest.deprecated_call():

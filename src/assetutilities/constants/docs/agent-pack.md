@@ -57,7 +57,7 @@ The following are source-code attributions, not confirmation of conformity; clau
 
 | Method / data | Reference as recorded; edition and locator limits | Implementation |
 |---|---|---|
-| Steel records | API 5L, 46th edition; ISO 3183:2019; code names Table J.2 and PSL2; full titles and clause titles are not supplied | [src/assetutilities/constants/materials.py:L27-L71] |
+| Steel records | The deprecated API 5L records retain the values from revision `ebde0e83c6e8`. The earlier ISO table attribution was incorrect. | [src/assetutilities/constants/_legacy_steel_grades.py:L74-L85] |
 | Casing records | API 5CT, 10th edition; ISO 11960:2020; code names Table C.1; full titles and clause titles are not supplied | [src/assetutilities/constants/casing_grades.py:L1-L2] [src/assetutilities/constants/casing_grades.py:L23-L34] |
 | Seawater nominal constants / pressure | API RP 2A-WSD and DNV-RP-C205 Section 3; edition and clause title absent | [src/assetutilities/constants/__init__.py:L23-L28] [src/assetutilities/constants/conversions.py:L189-L196] |
 | Density | Docstring attributes the surface polynomial to Fofonoff and Millard (1983), *Algorithms for the Computation of Fundamental Properties of Seawater*, UNESCO Technical Papers in Marine Science 44; body comments name IES 80 Eq. 13 | [src/assetutilities/constants/seawater.py:L15-L17] [src/assetutilities/constants/seawater.py:L43-L64] |

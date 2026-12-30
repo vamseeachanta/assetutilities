@@ -144,6 +144,14 @@ class TestDeprecationShims:
         _single_deprecation(rec)
         assert grades["N80"].smys_mpa == 552
 
+    def test_casing_strength_and_groups(self):
+        # Nippon Steel, OCTG catalog P003en, p. 7. Convert ksi to whole MPa.
+        with pytest.deprecated_call():
+            grades = casing_grades.CASING_GRADES
+        assert grades["C110"].suts_mpa == round(115 * 6.894757)
+        assert grades["C110"].grade_group == "2"
+        assert grades["P110"].grade_group == "3"
+
     def test_material_grades_returns_independent_copy(self):
         with pytest.warns(DeprecationWarning) as rec:
             grades = pipeline_dnv.MATERIAL_GRADES

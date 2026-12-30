@@ -46,10 +46,16 @@ class WordUtilities:
     def csv_to_docx(self, cfg):
         input_csv = cfg["files"]["file_name"]
 
-        df = pd.read_csv(input_csv)
+        df = pd.read_csv(input_csv, dtype=str, keep_default_na=False)
 
-        for col in df.select_dtypes(include=["float"]).columns:
-            df[col] = df[col].round(2)
+        # Large integer IDs lose digits if converted through a float.
+        for col in df.columns:
+            decimals = df[col].str.contains(r"[.eE]")
+            if not decimals.any() or df[col].str.match(r"[+-]?0\d").any():
+                continue
+            numbers = pd.to_numeric(df[col], errors="coerce")
+            if (numbers.notna() | df[col].eq("")).all():
+                df.loc[decimals, col] = numbers[decimals].round(2).astype(str)
 
         doc = Document()
 
