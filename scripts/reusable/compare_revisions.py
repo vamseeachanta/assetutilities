@@ -15,6 +15,7 @@ Unquoted YAML times such as 12:30 are refused (YAML 1.1
 reads them as base-60 numbers); quote them to pass text.
 Resolved means a failure signature disappeared.
 Compare the node outcomes before drawing conclusions about a fix.
+A failed subtest keeps its node failed even if the parent call passes.
 Differences are evidence for review. Exit 0 means the comparison completed.
 No assertions, approvals or waivers are generated.
 """
@@ -217,8 +218,19 @@ class Evidence:
             self.record(report, "collection")
 
     def pytest_runtest_logreport(self, report):
+        """Accept a pytest TestReport for setup, call or teardown, including subtests."""
+        import pytest
+
+        require(isinstance(report, pytest.TestReport)
+                and isinstance(report.nodeid, str) and report.nodeid.isprintable() and report.nodeid.strip()
+                and isinstance(report.when, str) and report.when in ("setup", "call", "teardown")
+                and isinstance(report.outcome, str) and report.outcome in ("passed", "failed", "skipped"),
+                "invalid pytest test report")
         if report.failed:
             self.record(report, report.when)
+        # The parent call can pass after a failed subtest with the same node ID.
+        if self.nodes.get(report.nodeid) == "failed":
+            return
         if report.when == "call" or not report.passed:
             self.nodes[report.nodeid] = report.outcome
 

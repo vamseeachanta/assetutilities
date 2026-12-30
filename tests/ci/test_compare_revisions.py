@@ -160,6 +160,34 @@ def test_only_{value}():
         self.assertIn("test_only_1", output)
         self.assertIn("test_only_2", output)
 
+    def test_failed_subtest_is_not_a_failed_to_passed_transition(self):
+        for body in ("self.assertEqual(1, 2)",
+                     "with self.subTest(rate=1):\n            self.assertEqual(1, 2)"):
+            self.write("test_rates.py", f"""import unittest
+
+class TestChecks(unittest.TestCase):
+    def test_rate(self):
+        {body}
+""")
+            self.git("add", "test_rates.py")
+            self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                     "commit", "-qm", "failing rate check")
+        self.config.update(targets=["test_rates.py"], dependency_paths={})
+        output = self.compare(TESTS)
+        node = "test_rates.py::TestChecks::test_rate"
+        self.assertIn(f"| shared | {node} | call | AssertionError: 1 != 2 |", output)
+        self.assertNotIn(f"| {node} | failed |", output)
+
+    def test_parent_pass_preserves_all_subtest_failures(self):
+        # Replay the report sequence even on pytest versions without native subtests.
+        evidence = runpy.run_path(str(SCRIPT))["Evidence"]()
+        node = "test_rates.py::test_rate"
+        for outcome, detail in (("failed", "first"), ("failed", "second"), ("passed", None)):
+            evidence.pytest_runtest_logreport(pytest.TestReport(
+                node, ("test_rates.py", 0, "test_rate"), {}, outcome, detail, "call"))
+        self.assertEqual(evidence.nodes[node], "failed")
+        self.assertEqual(evidence.failures, [(node, "call", "first"), (node, "call", "second")])
+
     def test_child_python_imports_the_selected_revision(self):
         self.write("test_child.py", """import subprocess
 import sys
@@ -424,6 +452,7 @@ def test_scratch(tmp_path):
         data = dict(self.config, cases=self.cases)
         options = module["pytest_options"]
         record = module["Evidence"]().record
+        logreport = module["Evidence"]().pytest_runtest_logreport
         report = SimpleNamespace(nodeid="test_numbers.py::test_same", longrepr="failed")
         source = self.root / "export"
         self.write("export/sample.py", "")
@@ -445,6 +474,14 @@ def test_scratch(tmp_path):
                         options(*args)
                 with self.assertRaises(ValueError):
                     record(bad, "call")
+                with self.assertRaises(ValueError):
+                    logreport(bad)
+                for field in ("nodeid", "when", "outcome"):
+                    invalid = unittest.mock.Mock(spec=pytest.TestReport, nodeid="test.py",
+                                                 when="call", outcome="passed")
+                    setattr(invalid, field, bad)
+                    with self.assertRaises(ValueError):
+                        logreport(invalid)
                 with self.assertRaises(ValueError):
                     record(report, bad)
                 with self.assertRaises(ValueError):
