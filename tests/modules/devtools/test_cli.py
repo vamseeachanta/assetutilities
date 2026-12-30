@@ -1,6 +1,8 @@
 """Exercise the devtools entry point on disposable repositories."""
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,6 +31,76 @@ def run(tmp_path, monkeypatch):
         return cli.main()
 
     return invoke
+
+
+def test_propagate_utf8_commands_without_utf8_mode(tmp_path):
+    source = tmp_path / "source"
+    commands = source / ".git-commands"
+    commands.mkdir(parents=True)
+    (commands / "example.py").write_text(
+        '"""/sync\n📍 Synchroniser le dépôt."""', encoding="utf-8"
+    )
+    target = tmp_path / "target"
+    (target / ".git").mkdir(parents=True)
+
+    # Use the ASCII C locale on Linux, keeping console output independent of file I/O.
+    env = dict(
+        os.environ,
+        LC_ALL="C",
+        PYTHONCOERCECLOCALE="0",
+        PYTHONIOENCODING="utf-8",
+        PYTHONPATH=str(Path(cli.__file__).resolve().parents[2]),
+    )
+
+    def invoke(*args):
+        result = subprocess.run(
+            [sys.executable, "-X", "utf8=0", *args],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    propagate = (
+        "-m",
+        "assetutilities.devtools.cli",
+        "propagate-commands",
+        "--source",
+        "source",
+        "--repos",
+        "target",
+        "--commands",
+        "/sync",
+    )
+    invoke(*propagate, "--dry-run")
+
+    registry = '{"commands": {"/local": {"description": "📍 déjà là"}}}'
+    for repo in (source, target):
+        (repo / ".command-registry.json").write_text(registry, encoding="utf-8")
+    invoke(*propagate)
+    installed = target / ".command-registry.json"
+    entries = json.loads(installed.read_text(encoding="utf-8"))["commands"]
+    assert entries["/local"]["description"] == "📍 déjà là"
+    assert entries["/sync"]["description"] == "📍 Synchroniser le dépôt."
+    assert "📍 Synchroniser le dépôt." in (target / "COMMANDS.md").read_text(
+        encoding="utf-8"
+    )
+
+    # The registry writer escapes Unicode, so also list a hand-written UTF-8 registry.
+    installed.write_text(registry, encoding="utf-8")
+    assert "📍 déjà là" in invoke("target/slash_commands.py", "--list")
+
+
+@pytest.mark.parametrize("writer", ["create_command_registry", "create_commands_documentation"])
+def test_command_outputs_reject_malformed_names_before_writing(tmp_path, writer):
+    propagator = propagate_commands.CommandPropagator(tmp_path, tmp_path)
+    write = getattr(propagator, writer)
+    for names in ("/sync", [None], [True], [" "], ["/bad\0name"]):
+        with pytest.raises(ValueError, match="command"):
+            write(tmp_path, names)
+    assert not list(tmp_path.iterdir())
 
 
 def test_only_selected_command_is_installed(tmp_path, run):
