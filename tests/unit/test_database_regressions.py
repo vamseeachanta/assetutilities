@@ -422,6 +422,63 @@ def largest_load(db, rows, related=None, count=2):
 
 
 class TestExtremeEvents:
+    @pytest.mark.parametrize("encode,gap", [(int, None), (str, np.nan), (np.int64, " NaN ")])
+    def test_integer_gap_preserves_event_and_related_load(self, db, encode, gap):
+        midnight = pd.Timestamp("2026-01-01")
+        times = pd.date_range("2025-12-31 23:00", periods=4, freq="h")
+        readings = [midnight.value - 100, midnight.value]
+        stamps = statistics("time_ns", [*readings, gap])
+        loads = statistics("load", [5, 55, 9])
+        values = [encode(value) for value in readings] + [gap]
+        for i, (stamp, load, value) in enumerate(zip(stamps, loads, values)):
+            stamp.update(ColumnDataType="INT8", Maximum=value)
+            for row in (stamp, load):
+                row.update(StartTime=times[i], EndTime=times[i + 1])
+        db.stats = pd.DataFrame(stamps + loads)
+        cfg = {"df": "stats", "table_name": "t", "statistic": "Maximum"}
+        setting = {
+            **cfg, "column_name": "time_ns", "number_of_events": np.int32(1),
+            "related_quantities": [{**cfg, "column_name": "load"}],
+        }
+        (events,) = db.perform_extreme_event_analysis({"sets": [setting]})
+        assert events["load_Maximum"].tolist() == [55]
+        assert events["StartTime"].tolist() == [midnight]
+        assert events["time_ns_Maximum"].tolist() == [midnight.value]
+
+        report = db.prepare_input_statistics({**cfg, "x": ["StartTime"], "y": ["time_ns"]})
+        assert report["time_ns"][:2].tolist() == readings
+        assert pd.isna(report.loc[2, "time_ns"])
+
+    @pytest.mark.parametrize("offset", ["Z", "-06:00"])
+    def test_absent_quantity_preserves_start_timezone(self, db, offset):
+        start = "2020-01-01T00:00:00" + offset
+        db.stats = pd.DataFrame(statistics("load", [100])).drop(columns="EndTime")
+        db.stats["StartTime"] = start
+        cfg = {
+            "df": "stats", "table_name": "t", "statistic": "Maximum",
+            "x": ["StartTime"], "y": ["load", "wind"],
+        }
+        report = db.prepare_input_statistics(cfg)
+        assert report.columns.tolist() == ["StartTime", "load", "wind"]
+        assert report["StartTime"].dt.tz == pd.Timestamp(start).tz
+        assert report["StartTime"].tolist() == [pd.Timestamp(start)]
+        assert report["load"].tolist() == [100]
+        assert report["wind"].isna().all()
+
+    @pytest.mark.parametrize("bad", [
+        False, np.bool_(True), np.ma.masked, np.nan, None, np.timedelta64(1, "ns"),
+        np.datetime64("2020-01-01"), 1j, "bad",
+    ])
+    @pytest.mark.parametrize("field", ["temp_df", "data_set_cfg"])
+    def test_invalid_report_argument(self, db, bad, field):
+        args = {
+            "temp_df": pd.DataFrame(statistics("load", [100])),
+            "data_set_cfg": {"x": ["StartTime"], "y": ["load"], "statistic": "Maximum"},
+        }
+        args[field] = bad
+        with pytest.raises(ValueError, match=f"{field} requires"):
+            db.format_table_statistics_df(**args)
+
     @pytest.mark.parametrize("field", ["x", "y", "statistic"])
     @pytest.mark.parametrize("bad", [
         False, np.bool_(True), np.ma.masked, np.nan, None, np.timedelta64(1, "ns"),

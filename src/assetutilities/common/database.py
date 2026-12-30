@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 import os
 import re
@@ -1149,13 +1149,18 @@ class Database:
     def format_table_statistics_df(
         self, temp_df: pd.DataFrame, data_set_cfg: dict[str, Any]
     ) -> pd.DataFrame:
-        """Align a statistic named by text for lists of x and y column names.
+        """Align a statistics DataFrame using a mapping of nonblank names.
 
-        Each interval may contain gaps and at most one distinct observation
-        per quantity. Keep even intervals with no observed values.
+        x and y are lists or tuples of column names. The statistic field
+        names the values to align by StartTime and optional EndTime.
+        Keep intervals with only gaps and leave absent quantities missing.
         """
         import pandas as pd
 
+        if not isinstance(temp_df, pd.DataFrame):
+            raise ValueError("temp_df requires a statistics DataFrame")
+        if not isinstance(data_set_cfg, Mapping):
+            raise ValueError("data_set_cfg requires a mapping")
         if "x" not in data_set_cfg or "y" not in data_set_cfg:
             # Raise instead of exiting so the caller can report a misconfigured
             # data set rather than losing the whole run (issue #80).
@@ -1166,23 +1171,24 @@ class Database:
         columns = []
         for axis in ("x", "y"):
             names = data_set_cfg[axis]
-            if not isinstance(names, (list, tuple)) or any(
-                not isinstance(name, str) or not name.strip() for name in names
-            ):
+            if not isinstance(names, (list, tuple)) or any(_blank(name) for name in names):
                 raise ValueError(f"{axis} requires a list of nonblank column names")
             columns.extend(names)
         statistic = data_set_cfg.get("statistic")
-        if not isinstance(statistic, str) or not statistic.strip():
+        if _blank(statistic):
             raise ValueError("statistic requires a nonblank column name")
 
         bounds = ["StartTime"]
         if "EndTime" in temp_df:
             bounds.append("EndTime")
         measurements = []
-        for name in columns:
+        for name in dict.fromkeys(columns):
             if name in bounds:
                 continue
             values = self._statistic_series(temp_df, name, statistic, bounds)
+            # An absent quantity has no timezone to contribute to the join.
+            if values.empty:
+                continue
             if values.index.has_duplicates:
                 intervals = values.groupby(level=bounds, sort=False)
                 if intervals.nunique().gt(1).any():
@@ -1194,7 +1200,7 @@ class Database:
             return pd.DataFrame(columns=columns)
         # Outer alignment retains intervals where only one instrument reported.
         aligned = pd.concat(measurements, axis=1).sort_index().reset_index()
-        return aligned[columns]
+        return aligned.reindex(columns=columns)
 
     @staticmethod
     def _statistic_series(
@@ -1202,13 +1208,14 @@ class Database:
     ) -> pd.Series:
         """Index one statistic by dates or full year-month-day timestamps.
 
-        For one named column and statistic, all rows must declare the same
+        rows is a statistics DataFrame. The quantity and statistic names
+        must be nonblank text. All rows for a quantity must declare the same
         SQL type in DataType or ColumnDataType. Bounds are StartTime and,
         when available, EndTime. Each bound needs complete dates with one
         timezone convention per quantity (all naive or one timezone).
-        Numeric columns accept finite reals and decimal
-        values or numeric text. Nulls and NaNs (including trimmed NaN text)
-        represent gaps, never observed values.
+        Numeric columns accept finite reals, decimals or numeric text.
+        Integer series stay exact across gaps. Nulls and NaNs (including
+        trimmed NaN text) represent gaps, never observed values.
         """
         from datetime import date
         from decimal import Decimal
@@ -1289,7 +1296,8 @@ class Database:
         # Object conversion keeps an all-NaT column from exposing its
         # underlying integer sentinel as a measurement.
         values = values.astype(object)
-        numbers = pd.to_numeric(values, errors="coerce")
+        # Keep gaps in a separate mask so int64 values never need a float sentinel.
+        numbers = pd.to_numeric(values, errors="coerce", dtype_backend="numpy_nullable")
         missing = values.isna() | values.map(
             lambda value: isinstance(value, str) and value.strip().casefold() == "nan"
         )
