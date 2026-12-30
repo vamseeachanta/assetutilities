@@ -1,2 +1,2 @@
-- Embedded Excel imports and report writers reject output paths outside the run folder before modifying files.
+- Embedded Excel imports and report writers reject output paths outside the run folder before modifying files. An embedded Excel target must also be a file name: a folder, an empty or non-text name, or a link whose own entry lies outside the run folder is refused before the template is copied.
 - When no failing cases are available, the nightly health issue directs readers to the run log without guessing the cause.

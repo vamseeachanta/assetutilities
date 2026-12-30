@@ -134,11 +134,33 @@ class ExcelUtilities:
                 )
             # An embedded run must not pick a file of that name in the current folder.
             if not is_file_valid:
+                embedded = cfg["Analysis"].get("embed")
+                # An embedded target is a non-empty file name; anything else is refused
+                # before os.path.join can turn it into a folder or a type error.
+                if embedded and (
+                    not isinstance(target_file, str)
+                    or not target_file.strip()
+                    or "\x00" in target_file
+                    or target_file.endswith((os.sep, os.altsep or os.sep))
+                ):
+                    raise ValueError(
+                        f"Excel target filename must be a file name, got {target_file!r}"
+                    )
                 target_file = os.path.join(analysis_root_folder, target_file)
-                if cfg["Analysis"].get("embed"):
+                if embedded:
                     root = Path(analysis_root_folder).resolve()
-                    if not Path(target_file).resolve().is_relative_to(root):
+                    lexical = Path(target_file)
+                    # The directory entry that the copy writes and os.remove deletes,
+                    # with its last part left unresolved, and the file it points to.
+                    entry = lexical.parent.resolve() / lexical.name
+                    if not (
+                        entry.is_relative_to(root)
+                        and entry.resolve().is_relative_to(root)
+                    ):
                         raise ValueError("Excel target is outside the embedded root")
+                    # shutil.copy into a folder writes <folder>/<template name> instead.
+                    if entry.is_dir():
+                        raise ValueError("Excel target is a folder, not a file")
                 os.makedirs(os.path.dirname(target_file), exist_ok=True)
             # Copy the template file to the target file
             shutil.copy(template_file, target_file)

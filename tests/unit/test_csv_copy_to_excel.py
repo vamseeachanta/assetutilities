@@ -2,10 +2,12 @@
 # ABOUTME: Every workbook is written to a temporary folder; the tracked inputs are only read.
 
 import copy
+import datetime
 import shutil
 import time
 from pathlib import Path
 
+import numpy as np
 import openpyxl
 import pandas as pd
 import pytest
@@ -206,3 +208,90 @@ def test_no_groups_returns_the_configuration_unchanged(tmp_path):
 def test_worker_count_is_limited_by_tasks_and_kind(monkeypatch, tasks, kind, expected):
     monkeypatch.setattr("multiprocessing.cpu_count", lambda: 4)
     assert ParallelProcessingConfig.get_optimal_workers(tasks, kind) == expected
+
+
+def _embedded(root, target):
+    """One embedded group whose CSV is missing, so the copy is removed again."""
+    cfg = _cfg(root, [])
+    cfg["Analysis"]["embed"] = True
+    cfg["data"]["groups"] = [
+        {
+            "target": {"template": "template.xlsx", "filename": target},
+            "csvs": [
+                {"input": {"filename": "absent.csv"}, "target": {"sheet_name": "d"}}
+            ],
+        }
+    ]
+    return cfg
+
+
+@pytest.fixture
+def embedded_root(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    _workbook(root / "template.xlsx", data=[["template"]])
+    outside = tmp_path / "outside.xlsx"
+    outside.write_bytes(b"external workbook")
+    return root, outside
+
+
+@pytest.mark.parametrize("name", ["results", "results/", "", ".", "results/.."])
+def test_embedded_target_folder_is_refused(embedded_root, name):
+    # Copying into a folder writes <folder>/template.xlsx, here a link to outside.
+    root, outside = embedded_root
+    (root / "results").mkdir()
+    (root / "results" / "template.xlsx").symlink_to(outside)
+    with pytest.raises(ValueError):
+        ExcelUtilities().csv_copy_to_excel(_embedded(root, name))
+    assert outside.read_bytes() == b"external workbook"
+    assert (root / "results" / "template.xlsx").is_symlink()
+
+
+def test_embedded_target_link_outside_the_root_is_not_deleted(embedded_root, tmp_path):
+    # The link points inside the root, but the entry os.remove deletes is outside.
+    root, _ = embedded_root
+    inside = root / "inside.xlsx"
+    _workbook(inside, data=[["inside"]])
+    link = tmp_path / "link.xlsx"
+    link.symlink_to(inside)
+    with pytest.raises(ValueError, match="outside"):
+        ExcelUtilities().csv_copy_to_excel(_embedded(root, str(link)))
+    assert link.is_symlink()
+    assert _rows(inside, "data") == [["inside"]]
+
+
+def test_embedded_target_link_inside_the_root_still_works(embedded_root):
+    root, _ = embedded_root
+    _csv(root, "new", [1])
+    (root / "real.xlsx").write_bytes(b"")
+    (root / "alias.xlsx").symlink_to(root / "real.xlsx")
+    cfg = _embedded(root, "alias.xlsx")
+    cfg["data"]["groups"][0]["csvs"][0]["input"]["filename"] = "new.csv"
+    ExcelUtilities().csv_copy_to_excel(cfg)
+    assert _rows(root / "real.xlsx", "d") == [["name", "value"], ["new", 1]]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        None,
+        float("nan"),
+        True,
+        np.bool_(True),
+        np.int32(3),
+        np.timedelta64(1, "D"),
+        np.datetime64("2026-12-30"),
+        datetime.date(2026, 12, 30),
+        datetime.timedelta(days=1),
+        1 + 2j,
+        np.ma.masked,
+        "   ",
+        "a\x00b.xlsx",
+    ],
+)
+def test_embedded_target_must_be_a_file_name(embedded_root, name):
+    root, _ = embedded_root
+    before = sorted(p.name for p in root.iterdir())
+    with pytest.raises(ValueError, match="must be a file name"):
+        ExcelUtilities().csv_copy_to_excel(_embedded(root, name))
+    assert sorted(p.name for p in root.iterdir()) == before
