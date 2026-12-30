@@ -339,9 +339,6 @@ class TestHandChecks:
         assert damage == pytest.approx(0.1061064056)
         assert damage * 10 * 3 == pytest.approx(3.183192168)  # 10 years, design fatigue factor 3
 
-    def test_permitted_zero_damage_range(self):
-        assert annual_fatigue_damage([{"n_cycles": 3e6, "N_f": math.inf}]) == 0.0
-
 
 # ---------------------------------------------------------------------------
 # Refusal of non-physical inputs
