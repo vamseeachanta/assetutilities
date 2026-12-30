@@ -11,6 +11,8 @@ from typing import List, Dict, Optional
 import logging
 from datetime import datetime
 
+from ._validation import _blank
+
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger(__name__)
@@ -35,7 +37,7 @@ class CommandPropagator:
         self.command_registry = {}
         
     def discover_commands(self) -> Dict[str, Dict]:
-        """Discover all custom commands in the source repository."""
+        """Read UTF-8 Python commands and the optional UTF-8 source registry."""
         commands = {}
         
         for location in self.COMMAND_LOCATIONS:
@@ -67,16 +69,16 @@ class CommandPropagator:
         # Look for command registry file
         registry_file = self.source_repo / ".command-registry.json"
         if registry_file.exists():
-            with open(registry_file, 'r') as f:
+            with open(registry_file, "r", encoding="utf-8") as f:
                 self.command_registry = json.load(f)
         
         self.commands_found = commands
         return commands
     
     def _extract_command_name(self, file_path: Path) -> Optional[str]:
-        """Extract command name from file content or filename."""
+        """Extract the command name from a UTF-8 Python file or its filename."""
         try:
-            content = file_path.read_text()
+            content = file_path.read_text(encoding="utf-8")
             
             # Look for command name in docstring or comments
             import re
@@ -104,9 +106,9 @@ class CommandPropagator:
         return None
     
     def _extract_description(self, file_path: Path) -> str:
-        """Extract description from file docstring."""
+        """Extract the description from a UTF-8 Python file's docstring."""
         try:
-            content = file_path.read_text()
+            content = file_path.read_text(encoding="utf-8")
             
             # Extract docstring
             import ast
@@ -127,7 +129,7 @@ class CommandPropagator:
         return "Custom slash command"
     
     def create_command_structure(self, repo_path: Path) -> bool:
-        """Create the standard command structure in a repository."""
+        """Create UTF-8 command files under a repository directory path."""
         try:
             # Create .agent-os/commands directory
             commands_dir = repo_path / ".agent-os" / "commands"
@@ -136,13 +138,13 @@ class CommandPropagator:
             # Create __init__.py
             init_file = commands_dir / "__init__.py"
             if not init_file.exists():
-                init_file.write_text('"""Agent OS Custom Commands"""\n')
+                init_file.write_text('"""Agent OS Custom Commands"""\n', encoding="utf-8")
             
             # Create command wrapper
             wrapper_file = repo_path / "slash_commands.py"
             if not wrapper_file.exists() or self.force:
                 wrapper_content = self._generate_command_wrapper()
-                wrapper_file.write_text(wrapper_content)
+                wrapper_file.write_text(wrapper_content, encoding="utf-8")
                 wrapper_file.chmod(0o755)
             
             return True
@@ -197,7 +199,7 @@ def list_available_commands():
     registry_file = Path(__file__).parent / ".command-registry.json"
     if registry_file.exists():
         import json
-        with open(registry_file, 'r') as f:
+        with open(registry_file, "r", encoding="utf-8") as f:
             registry = json.load(f)
             for cmd, info in registry.get("commands", {}).items():
                 print(f"  {cmd:<20} - {info.get('description', 'No description')}")
@@ -275,14 +277,19 @@ if __name__ == "__main__":
     def create_command_registry(self, repo_path: Path, commands: List[str]):
         """Register discovered command names in a directory's JSON registry.
 
-        An existing registry must be an object with an optional commands object.
+        Pass a list of discovered names. An existing UTF-8 registry must be
+        a JSON object with an optional commands object.
         """
+        if not isinstance(commands, list) or any(
+            _blank(name) or name not in self.commands_found for name in commands
+        ):
+            raise ValueError("Expected a list of discovered command names")
         registry_file = repo_path / ".command-registry.json"
         
         # Load existing registry if exists
         existing_registry = {}
         if registry_file.exists():
-            with open(registry_file, 'r') as f:
+            with open(registry_file, "r", encoding="utf-8") as f:
                 existing_registry = json.load(f)
             if not isinstance(existing_registry, dict) or not isinstance(
                 existing_registry.get("commands", {}), dict
@@ -299,23 +306,26 @@ if __name__ == "__main__":
         
         # Update with new commands
         for cmd_name in commands:
-            if cmd_name in self.commands_found:
-                cmd_info = self.commands_found[cmd_name]
-                registry["commands"][cmd_name] = {
-                    "description": cmd_info["description"],
-                    "source": f".agent-os/commands/{cmd_name.lstrip('/').replace('-', '_')}.py",
-                    "type": cmd_info["type"],
-                    "last_updated": datetime.now().isoformat()
-                }
-        
+            cmd_info = self.commands_found[cmd_name]
+            registry["commands"][cmd_name] = {
+                "description": cmd_info["description"],
+                "source": f".agent-os/commands/{cmd_name.lstrip('/').replace('-', '_')}.py",
+                "type": cmd_info["type"],
+                "last_updated": datetime.now().isoformat()
+            }
+
         # Write registry
-        with open(registry_file, 'w') as f:
+        with open(registry_file, "w", encoding="utf-8") as f:
             json.dump(registry, f, indent=2)
         
         return True
     
     def create_commands_documentation(self, repo_path: Path, commands: List[str]):
-        """Create COMMANDS.md documentation file."""
+        """Write UTF-8 COMMANDS.md in a directory for a list of discovered names."""
+        if not isinstance(commands, list) or any(
+            _blank(name) or name not in self.commands_found for name in commands
+        ):
+            raise ValueError("Expected a list of discovered command names")
         doc_file = repo_path / "COMMANDS.md"
         if not self.force and (doc_file.exists() or doc_file.is_symlink()):
             return True
@@ -331,12 +341,11 @@ if __name__ == "__main__":
         ]
         
         for cmd_name in sorted(commands):
-            if cmd_name in self.commands_found:
-                cmd_info = self.commands_found[cmd_name]
-                content.append(f"### `{cmd_name}`")
-                content.append(f"{cmd_info['description']}")
-                content.append("")
-        
+            cmd_info = self.commands_found[cmd_name]
+            content.append(f"### `{cmd_name}`")
+            content.append(f"{cmd_info['description']}")
+            content.append("")
+
         content.extend([
             "## Usage",
             "",
@@ -350,7 +359,7 @@ if __name__ == "__main__":
             ""
         ])
         
-        doc_file.write_text('\n'.join(content))
+        doc_file.write_text('\n'.join(content), encoding="utf-8")
         return True
     
     def propagate_to_repository(self, repo_path: Path) -> Dict:
