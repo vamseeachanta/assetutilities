@@ -140,7 +140,9 @@ class ParallelExecutor:
         func,
         items: List[Any],
         max_workers: int = None,
-        callback=None
+        callback=None,
+        *,
+        raise_on_error: bool = False,
     ) -> List[Any]:
         """
         Execute function on items using thread pool.
@@ -151,6 +153,7 @@ class ParallelExecutor:
             items: List of items to process
             max_workers: Maximum number of worker threads
             callback: Optional callback for progress updates
+            raise_on_error: Propagate failures instead of returning None for them
             
         Returns:
             List of results
@@ -183,6 +186,8 @@ class ParallelExecutor:
                     logger.debug(f"Processed {completed}/{total} items")
                     
                 except Exception as exc:
+                    if raise_on_error:
+                        raise
                     logger.error(f"Item {item} generated an exception: {exc}")
                     results.append(None)
         
@@ -193,7 +198,9 @@ class ParallelExecutor:
         func,
         items: List[Any],
         max_workers: int = None,
-        callback=None
+        callback=None,
+        *,
+        raise_on_error: bool = False,
     ) -> List[Any]:
         """
         Execute function on items using process pool.
@@ -204,6 +211,7 @@ class ParallelExecutor:
             items: List of items to process
             max_workers: Maximum number of worker processes
             callback: Optional callback for progress updates
+            raise_on_error: Propagate failures instead of returning None for them
             
         Returns:
             List of results
@@ -236,6 +244,8 @@ class ParallelExecutor:
                     logger.debug(f"Processed {completed}/{total} items")
                     
                 except Exception as exc:
+                    if raise_on_error:
+                        raise
                     logger.error(f"Item {item} generated an exception: {exc}")
                     results.append(None)
         
@@ -263,6 +273,9 @@ class ParallelExecutor:
         if batch_size is None:
             batch_size = self.parallel_config.DEFAULT_CHUNK_SIZE
         
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
+
         # Create batches
         batches = [items[i:i + batch_size] for i in range(0, len(items), batch_size)]
         
@@ -271,7 +284,7 @@ class ParallelExecutor:
         
         logger.info(f"Processing {len(items)} items in {len(batches)} batches of size {batch_size}")
         
-        batch_results = executor_func(func, batches)
+        batch_results = executor_func(func, batches, raise_on_error=True)
         
         # Flatten results
         results = []

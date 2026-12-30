@@ -1,5 +1,14 @@
+import datetime
+import math
+import numbers
+import operator
 import os
+import re
 import shutil
+from collections.abc import Mapping
+from contextlib import closing
+from decimal import Decimal, ROUND_HALF_UP, localcontext
+from fractions import Fraction
 import io as io_module
 from PIL import Image
 import matplotlib.pyplot as plt
@@ -7,13 +16,14 @@ import matplotlib.patches as mpatches
 import matplotlib.colors as mcolors
 import numpy as np
 
-import pandas as pd
 from loguru import logger
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.utils import get_column_letter, column_index_from_string
 from openpyxl.utils.cell import coordinate_from_string
+from openpyxl.utils.datetime import WINDOWS_EPOCH, to_excel
+from openpyxl.styles.numbers import is_date_format
 from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
-from xlsxwriter.workbook import Workbook
 
 try:
     import xlwings as xw
@@ -21,10 +31,183 @@ try:
 except ImportError:
     XLWINGS_AVAILABLE = False
 
+from assetutilities.calculations._checks import require_finite
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
+from assetutilities.devtools._validation import _blank
+from ._workbooks import _staged_output, copy_reference, import_csv_sheets
 
 rfe = ReadFromExcel()
+
+
+# Only evaluate literal SEARCH patterns and literal IF results. Other formulas
+# need a cached value from Excel.
+_BRANCH = r'(?:"(?:[^"]|"")*"|[+-]?(?:\d+(?:\.\d*)?|\.\d+))'
+_SEARCH_IF = re.compile(
+    r'IF\(ISNUMBER\(SEARCH\("([^"*?~]+)",\s*(\w+)!(\$?[A-Z]+\$?\d+)\)\),'
+    rf'\s*({_BRANCH}),\s*', re.IGNORECASE,
+)
+
+
+def _search_text(value, wb):
+    """Text that Excel's SEARCH sees for a cell value, or None if not certain.
+
+    Excel searches text as is, shows logical values as TRUE and FALSE, and
+    turns numbers into General text. Dates and times are serial numbers
+    (1 January 2026 is 46023 and noon is 0.5), not Python's date text. A
+    number that General text could round or write in E notation, and any
+    other type, gives None so that no branch is guessed.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bool, np.bool_)):
+        return str(bool(value)).upper()
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta)):
+        value = to_excel(value, getattr(wb, "epoch", WINDOWS_EPOCH))
+    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    if not isinstance(value, numbers.Real) or kind in ("m", "M"):
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    if number == int(number) and abs(number) < 1e11:
+        return str(int(number))
+    text = repr(number)
+    digits = text.lstrip("-").replace(".", "").lstrip("0")
+    if "e" in text or len(digits) > 15 or abs(number) >= 1e11:
+        return None
+    return text
+
+
+_COMPARISONS = {
+    "<": operator.lt, "<=": operator.le, "=": operator.eq,
+    ">": operator.gt, ">=": operator.ge, "<>": operator.ne,
+}
+_CONDITION = re.compile(
+    r"(<=|>=|<>|[<>=])\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?)"
+)
+
+
+def _display_value(value, number_format):
+    """Format a finite real Excel reading using a text number format.
+
+    Accept finite Python and NumPy integers and floats and nonblank Excel
+    format strings of up to four sections. Test leading numeric conditions
+    before rounding or scaling. Use sign sections only without conditions.
+    Keep the reading if conditions do not identify a section reliably.
+    Preserve numeric date/time serials and unsupported fractions/exponents.
+    General keeps at least two decimal places without losing precision.
+    Accounting padding is ignored and a zero is always visible.
+    """
+    require_finite("value", value)
+    if _blank(number_format):
+        raise ValueError(f"number_format must be non-empty text, got {number_format!r}")
+
+    # Ignore quoted text, escapes, spacing (_) and fill (*) when looking
+    # for placeholders and section breaks, including the Accounting dash.
+    literal = r'"[^"]*"|[\\_*].|\[[^\]]*\]'
+    sections = re.sub(literal, lambda m: m[0].replace(";", " "), number_format).split(";")
+    if len(sections) > 4:
+        raise ValueError(f"Invalid number format {number_format!r}")
+
+    number = Decimal(str(value))
+    conditions = {}
+    for index, section in enumerate(sections):
+        for directive in re.findall(literal, section):
+            if not directive.startswith("["):
+                continue
+            test = directive[1:-1].strip()
+            if not test.startswith(("<", ">", "=")):
+                continue
+            match = _CONDITION.fullmatch(test)
+            if not match or index in conditions:
+                raise ValueError(f"Invalid number format {number_format!r}")
+            comparison, threshold = match.groups()
+            conditions[index] = _COMPARISONS[comparison](number, Decimal(threshold))
+        ops = re.sub(literal, "", section).strip()
+        if ops.casefold() in ("general", "@"):
+            continue
+        # The date detector alone also matches arbitrary words containing m or d.
+        if is_date_format(section) and re.fullmatch(
+            r"(?:am/pm|a/p|[ymdhs0:.,/ ()-])+@?", ops, re.I
+        ):
+            continue
+        if re.search(r'["\\\[\]_*a-df-z]', ops, re.I):
+            raise ValueError(f"Invalid number format {number_format!r}")
+
+    if conditions:
+        # Support one or two leading tests and an optional fallback.
+        # Text sections and uncertain layouts must never choose precision.
+        if list(conditions) not in ([0], [0, 1]):
+            return str(value)
+        index = next((i for i, matches in conditions.items() if matches), len(conditions))
+        if index >= len(sections):
+            return str(value)
+    else:
+        index = 1 if number < 0 else 2 if not number else 0
+        if index >= len(sections):
+            index = 0
+    code = sections[index]
+    operators = re.sub(literal, "", code).strip()
+    if operators.casefold() in ("general", "@"):
+        return f"{number:.2f}" if number.as_tuple().exponent >= -2 else f"{number:f}"
+    if is_date_format(code):
+        return str(value)
+    if "/" in operators:
+        mixed = re.fullmatch(r"#\s+(\?+)/(\?+)", operators)
+        if not mixed:
+            return str(value)
+        exact = Fraction(abs(number))
+        whole, remainder = divmod(exact.numerator, exact.denominator)
+        if not remainder:
+            return str(int(number))
+        if (
+            len(str(remainder)) > len(mixed[1])
+            or len(str(exact.denominator)) > len(mixed[2])
+        ):
+            return str(value)
+        sign = "-" if number < 0 else ""
+        prefix = f"{whole} " if whole else ""
+        return f"{sign}{prefix}{remainder}/{exact.denominator}"
+
+    if re.search(r"[Ee][+-]?[0#?]", operators):
+        scientific = re.fullmatch(r"0(?:\.(0+))?([Ee])([+-])(0+)", operators)
+        if not scientific:
+            return str(value)
+        decimals, marker, positive_sign, padding = scientific.groups()
+        with localcontext() as context:
+            context.rounding = ROUND_HALF_UP
+            mantissa, exponent = f"{number:.{len(decimals or '')}E}".split("E")
+        # Decimal assigns zero an exponent based on its stored precision.
+        power = int(exponent) if number else 0
+        sign = "-" if power < 0 else positive_sign.rstrip("-")
+        return f"{mantissa}{marker}{sign}{abs(power):0{len(padding)}d}"
+
+    numeric = re.search(r"[0#?,]*\.?[0#?]+|[0#?,]*[0#?]", operators)
+    if not numeric:
+        return str(value)  # Literal-only section, e.g. a dash for zero.
+    whole, _, fraction = numeric[0].partition(".")
+    required = len(fraction) - len(fraction.lstrip("0"))
+    places = len(fraction)
+    if "%" in operators:
+        number *= 100
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        grouping = "," if re.search(r"[0#?],+[0#?]", whole) else ""
+        text = f"{number:{grouping}.{places}f}"
+    if places:
+        # Optional decimals (# and ?) drop trailing zeros; 0 keeps them.
+        integer, decimals = text.split(".")
+        decimals = decimals[:required] + decimals[required:].rstrip("0")
+        text = f"{integer}.{decimals}"  # Excel keeps the point: 2 under 0.## is "2."
+    if "0" not in whole:
+        # No mandatory integer digit: 0.49 under #.00 shows .49, as in Excel.
+        sign = "-" if text.startswith("-") else ""
+        body = text.lstrip("-")
+        if body == "0" or body.startswith("0."):
+            body = body[1:]
+        text = sign + body if body else "0"
+    return text + ("%" if "%" in code else "")
 
 
 class ExcelUtilities:
@@ -50,15 +233,7 @@ class ExcelUtilities:
         return cfg
 
     def cross_reference_values_from_closed_workbooks_xlsxwriter(self, cfg):
-        workbook = Workbook(
-            cfg["files"]["target"]["path"] + cfg["files"]["target"]["workbook"]
-        )
-        worksheet = workbook.add_worksheet(cfg["files"]["target"]["worksheet"])
-        worksheet.write_formula("A2", "=VLOOKUP(B3,'Sheet2'!$B$2:$R$2199,17,FALSE)")
-        # TODO did not work with abstraction
-        # worksheet.write_formula(cell_range, cell_formula)
-        worksheet.write_formula("A3", "[S01-Dyn-FC180-2.5mHs.xlsx]EditingTable'!BH5")
-        workbook.close()
+        copy_reference(cfg["files"])
 
     def get_data(self, cfg):
         pass
@@ -118,12 +293,23 @@ class ExcelUtilities:
                 self._export_with_openpyxl(io, file, io_basename, cfg)
 
     def csv_copy_to_excel(self, cfg):
+        """Import configured CSV groups using distinct template and output paths.
+
+        Each template must be an existing workbook named by nonblank text
+        or a path-like object returning text, relative to the root or absolute.
+        Report missing CSVs after processing the other workbook groups.
+        """
+        missing = []
         groups = cfg["data"]["groups"]
         for group in groups:
             analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
-            template_file = group["target"]["template"]
-            is_file_valid, template_file = is_file_valid_func(
-                template_file, analysis_root_folder
+            template_name = group["target"].get("template")
+            if isinstance(template_name, os.PathLike):
+                template_name = os.fspath(template_name)
+            if not isinstance(template_name, str) or not template_name.strip():
+                raise ValueError(f"Template workbook must be a file name, got {template_name!r}")
+            template_found, template_file = is_file_valid_func(
+                template_name, analysis_root_folder
             )
             target_file = group["target"]["filename"]
             is_file_valid = False
@@ -135,56 +321,28 @@ class ExcelUtilities:
             if not is_file_valid:
                 target_file = os.path.join(analysis_root_folder, target_file)
                 os.makedirs(os.path.dirname(target_file), exist_ok=True)
-            # Copy the template file to the target file
-            shutil.copy(template_file, target_file)
-            logger.debug(f"Template file copied to: {target_file}")
-            csvs = group["csvs"]
-            logger.info(f"For Excel file: {target_file}:")
-            for csv in csvs:
-                inputs_csv = csv["input"]["filename"]
-                is_file_valid, inputs_csv = is_file_valid_func(
-                    inputs_csv, analysis_root_folder
+            # A blank or missing template would start an empty workbook and
+            # replace the report; the template and the report must also differ.
+            if not template_found or not os.path.isfile(template_file):
+                raise FileNotFoundError(f"Template workbook {template_name!r} not found")
+            if os.path.exists(target_file) and os.path.samefile(template_file, target_file):
+                raise shutil.SameFileError(
+                    f"Template and target are the same file: {target_file}"
                 )
-                if not is_file_valid:
-                    logger.debug(f"File {inputs_csv} not found. Skipping {target_file}")
-                    logger.debug(f"Skipping {target_file}  .. FAIL")
-                    if os.path.exists(target_file):
-                        logger.info(f"Removing {target_file} as it is not updated")
-                        os.remove(target_file)
-                    # The workbook is gone, so its other sheets cannot be written.
+            imports = []
+            for csv in group["csvs"]:
+                found, path = is_file_valid_func(
+                    csv["input"]["filename"], analysis_root_folder
+                )
+                if not found:
+                    missing.append(str(path))
                     break
-                else:
-                    df = pd.read_csv(inputs_csv)
-                    wb = load_workbook(
-                        target_file, data_only=False
-                    )  # Keep formulas intact
-                    sheet_name = csv["target"]["sheet_name"]
-                    wb_sheetnames = wb.sheetnames
-                    if sheet_name not in wb_sheetnames:
-                        logger.info(
-                            f"Sheet {sheet_name} does not exist in {target_file}."
-                        )
-                        wb.create_sheet(sheet_name)
-                    worksheet = wb[sheet_name]
-                    for row in worksheet["A1:BZ1000"]:
-                        for cell in row:
-                            cell.value = None
-                    wb.save(target_file)
-                    with pd.ExcelWriter(
-                        target_file,
-                        mode="a",
-                        engine="openpyxl",
-                        if_sheet_exists="overlay",
-                    ) as writer:
-                        df.to_excel(
-                            writer,
-                            sheet_name=sheet_name,
-                            index=False,
-                            startrow=0,
-                            startcol=0,
-                        )
-                    logger.info(f"   ... Copying data in {inputs_csv} to {worksheet}")
-    
+                imports.append((path, csv["target"]["sheet_name"]))
+            else:
+                import_csv_sheets(target_file, template_file, imports)
+        if missing:
+            raise FileNotFoundError(f"CSV not found: {', '.join(missing)}")
+
     def _export_with_xlwings(self, io, file, io_basename, cfg):
         """Export Excel ranges using xlwings (requires Excel)"""
         app = None
@@ -250,60 +408,47 @@ class ExcelUtilities:
                     logger.debug(f"Excel did not close cleanly: {e}")
     
     def _export_with_openpyxl(self, io, file, io_basename, cfg):
-        """Export Excel ranges using openpyxl (no Excel required)"""
+        """Export configured A1 ranges, propagating formatting and write failures.
+
+        Accept a nonblank text workbook path or text path-like object, a
+        nonblank text basename and file and analysis configuration mappings.
+        Missing sheets and unreadable input workbooks are logged and skipped.
+        """
+        if isinstance(io, os.PathLike):
+            io = os.fspath(io)
+        if _blank(io) or "\x00" in io or _blank(io_basename) or "\x00" in io_basename:
+            raise ValueError("Expected a workbook path and basename")
+        if not isinstance(file, Mapping) or not isinstance(cfg, Mapping):
+            raise ValueError("Expected file and analysis configuration mappings")
+
         try:
-            # Load both versions - one for data, one for formulas
-            wb_data = load_workbook(io, data_only=True)  # This has calculated values where available
-            wb_formulas = load_workbook(io, data_only=False)  # This has formulas
-            
-            # Also keep a reference to both workbooks for cross-referencing
-            self.wb_data = wb_data
-            self.wb_formulas = wb_formulas
+            wb_data = load_workbook(io, data_only=True)
+            wb_formulas = load_workbook(io, data_only=False)
         except Exception as e:
             logger.error(f"Failed to load workbook {io}: {e}")
             return
-        
-        for sheetname in file["sheet_name"]:
-            if sheetname not in wb_data.sheetnames:
-                logger.warning(f"Sheet {sheetname} not found in {io}, skipping...")
-                continue
-            
-            ws_data = wb_data[sheetname]
-            ws_formulas = wb_formulas[sheetname]
-            
-            for array_range in file["range"]:
-                start_cell = array_range[0]
-                end_cell = array_range[1]
-                
-                output_basename = (
-                    io_basename + "_" + sheetname + "_" + 
-                    array_range[0] + array_range[1]
-                )
-                
-                for ext in file["output_extension"]:
-                    output_filename = output_basename + "." + ext
-                    if file["output_dir"] is not None and os.path.isdir(
-                        file["output_dir"]
-                    ):
-                        output_filename = os.path.join(
-                            file["output_dir"], output_filename
-                        )
-                    else:
-                        output_filename = os.path.join(
-                            cfg["Analysis"]["result_folder"], output_filename
-                        )
-                    
-                    try:
+
+        with closing(wb_data), closing(wb_formulas):
+            self.wb_data = wb_data
+            self.wb_formulas = wb_formulas
+            for sheetname in file["sheet_name"]:
+                if sheetname not in wb_data.sheetnames:
+                    logger.warning(f"Sheet {sheetname} not found in {io}, skipping...")
+                    continue
+
+                folder = file["output_dir"]
+                if folder is None or not os.path.isdir(folder):
+                    folder = cfg["Analysis"]["result_folder"]
+                for start, end in file["range"]:
+                    for ext in file["output_extension"]:
+                        name = f"{io_basename}_{sheetname}_{start}{end}.{ext}"
+                        output = os.path.join(folder, name)
                         self._export_range_as_image_openpyxl(
-                            ws_data, ws_formulas, wb_data, wb_formulas, start_cell, end_cell, output_filename
+                            wb_data[sheetname], wb_formulas[sheetname],
+                            wb_data, wb_formulas, start, end, output,
                         )
-                        logger.info(f"Exported {sheetname}!{start_cell}:{end_cell} to {output_filename}")
-                    except Exception as e:
-                        logger.error(f"Failed to export range to image: {e}")
-        
-        wb_data.close()
-        wb_formulas.close()
-    
+                        logger.info(f"Exported {sheetname}!{start}:{end} to {output}")
+
     def _evaluate_simple_formula(self, formula, wb, depth=0):
         """Evaluate simple Excel formulas for data extraction"""
         # Prevent infinite recursion
@@ -360,64 +505,54 @@ class ExcelUtilities:
                 # This is a same-sheet reference, return it as-is to be handled later
                 return formula
             
-            # Handle IF(ISNUMBER(SEARCH(...))) formulas
-            if 'IF(ISNUMBER(SEARCH(' in formula:
-                # Parse the search pattern
-                import re
-                # This is a complex formula, try to parse and evaluate
-                if 'inputs!A' in formula:
-                    # Get the referenced cell value
-                    match = re.search(r'inputs!([A-Z]\d+)', formula)
-                    if match and 'inputs' in wb.sheetnames:
-                        cell_ref = match.group(1)
-                        input_val = str(wb['inputs'][cell_ref].value or '')
-                        
-                        # Parse search patterns
-                        search_patterns = re.findall(r'SEARCH\("([^"]+)"', formula)
-                        
-                        # Parse IF results
-                        if_results = re.findall(r'"([^"]+)"', formula)
-                        
-                        # Evaluate based on patterns
-                        for pattern in search_patterns:
-                            if pattern.lower() in input_val.lower():
-                                # Return the corresponding result
-                                if 'l015' in pattern and 'l015' in input_val:
-                                    return 0.15
-                                elif 'l095' in pattern and 'l095' in input_val:
-                                    return 0.95
-                                elif '125km3' in pattern and '125km3' in input_val:
-                                    return "125K m3"
-                                elif '180km3' in pattern and '180km3' in input_val:
-                                    return "180K m3"
-                                elif '_pb' in pattern and '_pb' in input_val:
-                                    return "Port"
-                                elif '_sb' in pattern and '_sb' in input_val:
-                                    return "SB"
-                                elif 'hwl' in pattern.lower() and 'hwl' in input_val.lower():
-                                    return "HHWL"
-                                elif 'lwl' in pattern.lower() and 'lwl' in input_val.lower():
-                                    return "LLWL"
-                                elif '_cl_' in pattern and '_cl_' in input_val:
-                                    return "Colinear"
-                                elif '_ncl_' in input_val:
-                                    return "Non-colinear"
-            
-            # If we can't evaluate, return empty string instead of [Formula]
-            return ""
+            # Each false branch can be another SEARCH-based IF. Validate the
+            # entire chain before using a literal, even if the first test hits.
+            tests = []
+            pos = 1
+            while match := _SEARCH_IF.match(formula, pos):
+                tests.append(match.groups())
+                pos = match.end()
+            if not tests or not formula.endswith(")" * len(tests)):
+                return ""
+            branch = formula[pos:-len(tests)]
+            if not re.fullmatch(_BRANCH, branch):
+                return ""
+            for pattern, sheet, address, yes in tests:
+                cell = wb[sheet][address]
+                if cell.value is None or cell.data_type in ("f", "e"):
+                    return None
+                text = _search_text(cell.value, wb)
+                if text is None:
+                    return None  # Needs a value calculated by Excel.
+                if pattern.casefold() in text.casefold():
+                    branch = yes
+                    break
+            if branch.startswith('"'):
+                return branch[1:-1].replace('""', '"')
+            return float(branch)
         except Exception as e:
             logger.debug(f"Could not evaluate formula {formula}: {e}")
             return ""
     
     def _export_range_as_image_openpyxl(self, worksheet_data, worksheet_formulas, wb_data, wb_formulas, start_cell, end_cell, output_path):
-        """Export a range of cells from Excel worksheet as an image using matplotlib"""
-        
-        # Parse cell coordinates
+        """Render an A1 range from the paired data and formula sheets to a file.
+
+        Accept openpyxl worksheets with their workbooks, ordered A1 cell
+        addresses and a nonblank text or text path-like output filename.
+        Blank, logical, text and date/time cells bypass numeric formatting.
+        """
+        for sheet, book in ((worksheet_data, wb_data), (worksheet_formulas, wb_formulas)):
+            if not isinstance(sheet, Worksheet) or not isinstance(book, Workbook) or sheet.parent is not book:
+                raise ValueError("Expected an openpyxl worksheet and its workbook")
+        if _blank(start_cell) or _blank(end_cell):
+            raise ValueError("Expected two A1 cell addresses")
         start_col_letter, start_row = coordinate_from_string(start_cell)
         end_col_letter, end_row = coordinate_from_string(end_cell)
         start_col = column_index_from_string(start_col_letter)
         end_col = column_index_from_string(end_col_letter)
-        
+        if start_col > end_col or start_row > end_row:
+            raise ValueError("Expected an ordered cell range")
+
         # Get actual column widths from Excel
         col_widths = []
         for col in range(start_col, end_col + 1):
@@ -523,41 +658,14 @@ class ExcelUtilities:
                         else:
                             value = cell_formula.value
                 
-                # Format the value based on number format
                 if value is None:
                     formatted_value = ""
-                elif isinstance(value, str):
-                    # String values pass through as-is
-                    formatted_value = value
-                elif isinstance(value, (int, float)):
-                    # Special handling for percentages that were evaluated from formulas
-                    # If it's 0.15 or 0.95, these are load percentages
-                    if value in [0.15, 0.95]:
-                        if cell_formula.number_format and '%' in cell_formula.number_format:
-                            formatted_value = f"{value:.0%}"  # Show as 15% or 95%
-                        else:
-                            formatted_value = f"{value:.2f}"  # Show as 0.15 or 0.95
-                    # Apply number formatting
-                    elif cell_formula.number_format:
-                        try:
-                            if '%' in cell_formula.number_format:
-                                formatted_value = f"{value:.1%}"
-                            elif '0.00' in cell_formula.number_format:
-                                formatted_value = f"{value:.2f}"
-                            elif '0' in cell_formula.number_format and '.' not in cell_formula.number_format:
-                                formatted_value = str(int(value))
-                            else:
-                                formatted_value = f"{value:.2f}"
-                        except (ValueError, OverflowError):
-                            formatted_value = str(value)
-                    else:
-                        if value == int(value):
-                            formatted_value = str(int(value))
-                        else:
-                            formatted_value = f"{value:.2f}"
+                elif isinstance(value, (bool, np.bool_)):
+                    formatted_value = str(bool(value)).upper()
+                elif isinstance(value, numbers.Real):
+                    formatted_value = _display_value(value, cell_formula.number_format)
                 else:
                     formatted_value = str(value)
-                
                 row_data.append(formatted_value)
                 
                 # Get cell background color (use formula sheet for formatting)
@@ -692,6 +800,9 @@ class ExcelUtilities:
                 cell.set_linewidth(0.5)
         
         # Adjust layout and save
-        plt.tight_layout(pad=0.05)
-        plt.savefig(output_path, dpi=200, bbox_inches='tight', pad_inches=0.05)
-        plt.close(fig)
+        try:
+            plt.tight_layout(pad=0.05)
+            with _staged_output(output_path) as staged:
+                plt.savefig(staged, dpi=200, bbox_inches='tight', pad_inches=0.05)
+        finally:
+            plt.close(fig)
