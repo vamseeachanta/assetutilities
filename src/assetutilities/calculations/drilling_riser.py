@@ -6,6 +6,7 @@ Length is checked but does not enter the ratio. The attribution to Kim
 """
 
 import warnings as _warnings
+from inspect import signature as _signature
 
 from ._moved import resolve as _resolve
 from ._precision import guard_pressure_boundary as _guard_pressure_boundary
@@ -37,7 +38,12 @@ def __dir__():
 
 def __getattr__(name: str):
     if name == "kim_natural_frequency_with_pressure":
-        return _guard_pressure_boundary(_resolve(_TARGET, name), __name__)
+        screen = _resolve(_TARGET, name)
+        # digitalmodel #5901 added mode_number and replaced W/pi² with
+        # taut-string tension. That engine owns its cancellation check.
+        if "mode_number" in _signature(screen).parameters:
+            return screen
+        return _guard_pressure_boundary(screen, __name__)
     if name in __all__:
         return _resolve(_TARGET, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

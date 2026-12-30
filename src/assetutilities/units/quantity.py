@@ -99,8 +99,9 @@ class ProvenanceEntry:
 class TrackedQuantity:
     """A pint.Quantity wrapper that records provenance for every operation.
 
-    Magnitudes and numeric operands must be finite, unmasked real scalars
-    or arrays. Absolute temperatures start at zero kelvin. Intervals are signed.
+    Magnitudes and numeric operands must be finite, unmasked real scalars,
+    sequences or arrays. Absolute temperatures start at zero kelvin.
+    Temperature differences are signed.
     Arithmetic returns a new quantity with one more step in its history.
     Comparisons convert units and leave the history out, so 1 m equals 100 cm.
     Array quantities compare element by element, as NumPy arrays do.

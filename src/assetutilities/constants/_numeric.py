@@ -5,18 +5,22 @@ from numbers import Complex, Number, Real
 
 
 def _refused_type(value) -> bool:
-    """Reject durations (NumPy integers), booleans and complex values."""
+    """Reject flags, durations and non-real complex numbers."""
+    # NumPy durations can satisfy both Number and Real.
     if getattr(getattr(value, "dtype", None), "kind", None) == "m":
         return True
     return isinstance(value, bool) or (isinstance(value, Complex) and not isinstance(value, Real))
 
 
 def check_magnitude(name, value, minimum=None):
-    """Check a finite real scalar or unmasked numeric array against an inclusive minimum.
+    """Check a finite real scalar or unmasked numeric sequence or array.
 
-    Flags, complex numbers, dates, durations, missing values, text and object
-    arrays raise ValueError naming the argument and any invalid index.
-    The optional lower bound uses the same units as the input.
+    The optional minimum is inclusive and in the same units as the magnitude.
+
+    Booleans and complex numbers are refused (#369): a flag passed in place of
+    a magnitude would otherwise convert as 1 or 0. Values that are not numbers
+    (None, strings, dates, object arrays) raise ValueError naming the argument
+    (#400), not the TypeError that ``np.isfinite`` would raise.
     """
     if isinstance(value, Number):
         if _refused_type(value):
@@ -30,7 +34,12 @@ def check_magnitude(name, value, minimum=None):
     # Keep the scalar conversions usable without importing NumPy.
     import numpy as np
 
-    # np.asarray strips a mask and exposes the value underneath.
+    # Inspect types that can lose their meaning during array coercion.
+    # Leave ordinary elements to the vectorized check below.
+    if isinstance(value, (list, tuple)):
+        for i, item in enumerate(value):
+            if isinstance(item, (list, tuple, np.ndarray, bool, np.bool_, np.timedelta64)):
+                check_magnitude(f"{name}[{i}]", item, minimum)
     if np.ma.is_masked(value):
         index = np.unravel_index(np.ma.getmaskarray(value).argmax(), np.shape(value))
         suffix = "".join(f"[{int(i)}]" for i in index)
