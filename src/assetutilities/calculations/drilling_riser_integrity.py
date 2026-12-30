@@ -1,10 +1,4 @@
-"""Compatibility imports for digitalmodel.drilling_riser.integrity.
-
-For annual_fatigue_damage, use positive infinity for N_f only when the
-governing fatigue method permits zero damage for that range under the
-actual loading spectrum. Under variable-amplitude loading, ranges below
-the fatigue limit can still contribute damage.
-"""
+"""Compatibility imports for digitalmodel.drilling_riser.integrity."""
 
 import warnings as _warnings
 

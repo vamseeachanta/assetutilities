@@ -20,7 +20,9 @@ The script uses synthetic arguments for public numeric functions in calculations
 
 The 143 baseline calls yielded 1,717 mutations using NaN, both infinities, a negative value and extra below-absolute-zero temperatures. The CSV omits existing `ValueError` refusals. Four rows record a former division by zero. Other rows show a returned value or a summary of the record. Baselines and observed outputs document previous behaviour. Regression tests use separate hand calculations.
 
-Each `fixed` row now raises `ValueError`. Each `valid` row has a reason. The 130 signed cases include compression, pressure differences, offsets, receipts and workbook conventions. The two non-finite exceptions are a NaN table query that propagates NaN and positive infinite cycles to failure when the governing method permits zero damage for that range under the actual loading spectrum. A rerun emits the retained rows with status `open` for review. These probes sample the listed interfaces and branches.
+Each `fixed` row now raises `ValueError`. Each `valid` row has a reason. The 130 signed cases include compression, pressure differences, offsets, receipts and workbook conventions. The two non-finite exceptions are a NaN table query that propagates NaN and positive infinity for cycles to failure in the drilling riser damage sum. A rerun emits the retained rows with status `open` for review. These probes sample the listed interfaces and branches.
+
+For `annual_fatigue_damage`, use positive infinity for `N_f` only when the governing method permits zero damage for that range under the actual loading spectrum. Under variable-amplitude loading, ranges below the fatigue limit can still contribute damage. In the [worked example](../../tests/modules/calculations/test_drilling_riser_integrity_functions.py), the 40 MPa range adds 0.076106 to annual damage.
 
 ## digitalmodel callers
 
