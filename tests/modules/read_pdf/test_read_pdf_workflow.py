@@ -137,17 +137,34 @@ def test_blank_page_has_empty_text(tmp_path):
 
 @pytest.mark.parametrize("library", ["tabula", "camelot"])
 def test_optional_table_dispatch_stays_serializable(library):
-    """A synthetic one-cell table must survive a safe YAML round trip."""
+    """Small measurements and blanks must survive a safe YAML round trip."""
     from types import SimpleNamespace
     from unittest.mock import patch
     import pandas as pd
 
-    frame = pd.DataFrame({"synthetic": ["value"]})
+    frame = pd.DataFrame(
+        {"synthetic": ["value"], "k_m2": [4e-11], 2: [float("nan")]}
+    )
     tables = [SimpleNamespace(df=frame)] if library == "camelot" else [frame]
     method = "from_pdf_camelot" if library == "camelot" else "from_pdf_tabula"
     cfg = {"library": library, "files": {"from_pdf": [{"io": "unused", "page": 1}]}}
     with patch.object(ReadPDF, method, return_value=tables) as handler:
         result = ReadPDF().read_pdf(cfg)
     handler.assert_called_once_with(cfg, 0)
-    assert result == [{"tables": [[{"synthetic": "value"}]]}]
+    assert result == [{"tables": [[{"synthetic": "value", "k_m2": 4e-11, "2": None}]]}]
     assert yaml.safe_load(yaml.safe_dump(result)) == result
+
+
+def test_reprocessing_one_label_keeps_both_pages(tmp_path):
+    cfg = {
+        "library": "PyPDF2",
+        "Analysis": {"result_folder": tmp_path},
+        "files": {"from_pdf": [
+            {"io": SAMPLE, "page": page, "label": "Report"} for page in (1, 2)
+        ]},
+    }
+    reader = ReadPDF()
+    first, second = reader.read_pdf(cfg)
+    assert reader.read_pdf(cfg, file_index=1) == [second]
+    for page, entry in enumerate((first, second), 1):
+        assert f"sample page {page}" in Path(entry["output_file"]).read_text(encoding="utf-8")

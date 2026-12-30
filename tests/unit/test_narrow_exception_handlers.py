@@ -133,8 +133,12 @@ class TestVisualizationSave:
         viz.plt = types.SimpleNamespace(savefig=savefig, close=lambda: None)
         return viz, calls
 
-    def test_too_large_an_image_is_saved_at_100_dpi(self, tmp_path):
-        viz, calls = self._visualization(tmp_path, ValueError("Image size too large"))
+    @pytest.mark.parametrize(
+        "error",
+        [ValueError("Image size too large"), OverflowError("Exceeded cell block limit in Agg")],
+    )
+    def test_large_plot_is_saved_at_100_dpi(self, tmp_path, error):
+        viz, calls = self._visualization(tmp_path, error)
         viz.save_and_close()
         assert calls == [800, 100]
 

@@ -17,7 +17,25 @@ class EditPDF:
         else:
             raise KeyError("PDF library not programmed")
 
+    @staticmethod
+    def _output_path(cfg, file_name, pages):
+        return PathResolver.resolve_beside_input(
+            file_name,
+            f"{os.path.basename(file_name)}_page_{pages[0]}-{pages[1]}.pdf",
+            cfg,
+        )
+
     def process_cfg_files(self, cfg, file_index=None):
+        # Embedded runs flatten input directories into a single results folder.
+        if (cfg.get("Analysis") or {}).get("embed"):
+            outputs = set()
+            for entry in cfg["files"]:
+                for pages in entry["pages"]:
+                    output = os.path.normcase(self._output_path(cfg, entry["io"], pages))
+                    if output in outputs:
+                        raise ValueError(f"Duplicate PDF output: {output}")
+                    outputs.add(output)
+
         if file_index is None:
             for file_index in range(0, len(cfg["files"])):
                 self.from_pdf_PyPDF2(cfg, file_index)
@@ -39,11 +57,7 @@ class EditPDF:
                 if page_num in page_range:
                     pdf_writer.add_page(page)
 
-            output = PathResolver.resolve_beside_input(
-                file_name,
-                f"{os.path.basename(file_name)}_page_{pages[0]}-{pages[1]}.pdf",
-                cfg,
-            )
+            output = self._output_path(cfg, file_name, pages)
             with open(output, "wb") as out:
                 pdf_writer.write(out)
 
