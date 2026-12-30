@@ -39,13 +39,10 @@ def _check_quantity(name: str, quantity: pint.Quantity) -> None:
 
 
 def _prepare_magnitude(value: Any, name: str = "value") -> Any:
-    """Accept finite real scalars and arrays, widening floats before scaling."""
-    if isinstance(value, (list, tuple)):
-        # Check each input before NumPy can turn a flag or mask into a number.
-        value = np.asarray(
-            [_prepare_magnitude(item, f"{name}[{i}]") for i, item in enumerate(value)]
-        )
+    """Validate finite, unmasked real scalars, sequences or arrays before scaling."""
     check_magnitude(name, value)
+    if isinstance(value, (list, tuple)):
+        value = np.asarray(value)
     if isinstance(value, (np.float16, np.float32)):
         return float(value)
     if isinstance(value, np.ndarray) and value.dtype.kind == "f" and value.itemsize < 8:
@@ -272,16 +269,23 @@ class TrackedQuantity:
         return []
 
     def _other_qty(self, other: Any, name: str = "other") -> Any:
-        # The exposed array can be edited after construction.
+        """Accept finite, unmasked real operands, bare or in tracked or Pint units.
+
+        Absolute temperatures must be at least zero kelvin. Intervals are signed.
+        """
         self.validate()
         if isinstance(other, TrackedQuantity):
             other = other._quantity
-        if isinstance(other, pint.Quantity):
-            _check_quantity(name, other)
+        elif isinstance(other, pint.Quantity):
+            # Widen before both the absolute-zero check and any offset conversion.
+            magnitude = _prepare_magnitude(other.magnitude, name)
+            if magnitude is not other.magnitude:
+                other = other._REGISTRY.Quantity(magnitude, other.units)
         elif self._is_operand(other):
-            other = _prepare_magnitude(other, name)
+            return _prepare_magnitude(other, name)
         else:
             raise TypeError(f"Unsupported {name} operand: {type(other).__name__}")
+        _check_quantity(name, other)
         return other
 
     @staticmethod

@@ -102,7 +102,7 @@ TrackedQuantity(1.0, "m") == TrackedQuantity(1.0, "s")     # False
 TrackedQuantity(1.0, "m") < TrackedQuantity(1.0, "s")      # raises UnitMismatchError
 ```
 
-- Temperature equality allows an absolute difference of `1e-12` K to account for rounding during conversion. Other quantities use Pint equality.
+- Temperature equality allows an absolute difference of `1e-12` K to account for rounding during conversion. Tracked quantities widen float16 and float32 Pint readings before checking absolute zero and converting to kelvin. Other quantities use Pint equality.
 - Array comparisons use NumPy broadcasting. A temperature reading and a temperature interval compare unequal at every position.
 - A tracked quantity has no hash, so it cannot be a dictionary key or a member of a set.
 

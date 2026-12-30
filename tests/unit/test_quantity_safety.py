@@ -14,7 +14,12 @@ from datetime import datetime, timedelta
 import numpy as np
 import pytest
 
-from assetutilities.units import CalculationAuditLog, TrackedQuantity, UnitSystemPolicy
+from assetutilities.units import (
+    CalculationAuditLog,
+    TrackedQuantity,
+    UnitSystemPolicy,
+    get_registry,
+)
 from assetutilities.units.domains.energy import convert_energy_units
 from assetutilities.units.domains.metocean import convert_pressure, convert_speed
 from assetutilities.units.input_parser import parse_config_section, parse_config_value
@@ -132,6 +137,27 @@ def test_temperature_equality():
     assert freezing != TrackedQuantity(0, "delta_degC")
     assert freezing == TrackedQuantity(32, "degF")
     assert (freezing == TrackedQuantity([0, 32], "degF")).tolist() == [False, True]
+
+
+@pytest.mark.parametrize(
+    "unit, values, expected",
+    [
+        ("degF", [32, 32.125, 32.25], [True, False, False]),
+        ("degC", [0, 0.0625, 0], [True, False, True]),
+    ],
+)
+def test_pint_temperature_equality_before_kelvin_rounding(unit, values, expected):
+    freezing = TrackedQuantity(0, "degC")
+    readings = get_registry().Quantity(np.array(values, dtype=np.float16), unit)
+    np.testing.assert_array_equal(freezing == readings, expected)
+    np.testing.assert_array_equal(freezing != readings, np.logical_not(expected))
+    assert readings.magnitude.dtype == np.float16
+
+
+def test_pint_temperature_comparison_checks_absolute_zero_before_rounding():
+    readings = get_registry().Quantity(np.array([-273.25], dtype=np.float16), "degC")
+    with pytest.raises(ValueError, match=r"other\[0\] must be at least"):
+        operator.eq(TrackedQuantity(0, "K"), readings)
 
 
 def test_kelvin_difference_is_an_interval():
