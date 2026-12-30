@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 from typing import Any, Optional
 
 # Reader imports
@@ -10,8 +11,8 @@ from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
 # the run-log file is still configured by ApplicationManager via set_logging.
 from assetutilities.common.logging_setup import logger
 from assetutilities.common.file_management import FileManagement
-from assetutilities.common.update_deep import AttributeDict
-from assetutilities.common.yml_utilities import WorkingWithYAML
+from assetutilities.common.update_deep import AttributeDict, update_deep_dictionary
+from assetutilities.common.yml_utilities import WorkingWithYAML, resolve_placeholders
 from assetutilities.engine_registry import runner_registry
 
 library_name = "assetutilities"
@@ -56,22 +57,33 @@ def engine(
     """
     if overrides and (embed or not config_flag):
         raise ValueError("overrides need the default path: merge them into cfg instead")
+    configured = config_flag and not embed
     loaded_from_file = cfg is None
     if cfg is None:
         if inputfile is None:
             raise ValueError("engine() needs an input file or a configuration (cfg)")
         app_manager.validate_arguments_run_methods(inputfile, argv=[])
-        cfg = wwyaml.ymlInput(inputfile, updateYml=None)
+        cfg = wwyaml.ymlInput(
+            inputfile, updateYml=None, resolve_placeholders=not configured
+        )
         if not cfg:
             raise ValueError(f"no configuration found in {inputfile}")
         cfg = AttributeDict(cfg)
 
-    if "basename" in cfg:
-        basename = cfg["basename"]
-    elif "meta" in cfg:
-        basename = cfg["meta"]["basename"]
+    # Only the selector is needed to load defaults. The application manager
+    # renders the complete configuration after merging defaults and overrides.
+    context = cfg
+    if overrides:
+        context = update_deep_dictionary(deepcopy(dict(cfg)), overrides)
+    if "basename" in context:
+        basename = context["basename"]
+    elif "meta" in context:
+        basename = context["meta"]["basename"]
     else:
         raise ValueError("basename not found in cfg")
+
+    if configured:
+        basename = resolve_placeholders(basename, context)
 
     if embed:
         # ---- EMBEDDABLE RUN PATH (the crux #3282 uses) ----
@@ -97,6 +109,11 @@ def engine(
             inputfile if loaded_from_file else None,
             root_folder=root_folder,
         )
+        if (
+            cfg_base.get("basename", basename) != basename
+            or cfg_base.get("meta", {}).get("basename", basename) != basename
+        ):
+            raise ValueError("Configured basename disagrees with the selected workflow")
         cfg_base = fm.router(cfg_base)
         result_folder_dict, cfg_base = app_manager.configure_result_folder(
             None, cfg_base

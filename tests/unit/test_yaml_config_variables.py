@@ -159,6 +159,60 @@ def test_engine_loads_example_through_standard_cfg_path(tmp_path, monkeypatch):
     assert list((tmp_path / "results").glob("*.yml"))
 
 
+def test_engine_override_makes_expression_valid(tmp_path):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    source.write_text(
+        "basename: yaml_utilities\n"
+        "parts: 0\n"
+        'portion: "{{ 12 / parts }}"\n'
+        "file_management: {flag: false}\n",
+        encoding="utf-8",
+    )
+    result = engine(inputfile=str(source), overrides={"parts": 3})
+    assert result["portion"] == "4.0"
+
+
+@pytest.mark.parametrize(
+    "selector", ['basename: "{{ workflow }}"', 'meta: {basename: "{{ workflow }}"}']
+)
+def test_engine_override_selects_defaults_and_runner(tmp_path, monkeypatch, selector):
+    from assetutilities.engine import engine
+    from assetutilities.engine_registry import FileManagementRunner
+
+    source = tmp_path / "input.yml"
+    source.write_text(
+        "workflow: yaml_utilities\n" + selector + "\nfile_management: {flag: false}\n",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def record_run(self, cfg):
+        calls.append(cfg["Analysis"]["basename"])
+        return cfg
+
+    monkeypatch.setattr(FileManagementRunner, "run", record_run)
+    result = engine(inputfile=str(source), overrides={"workflow": "file_management"})
+    assert calls == ["file_management"]
+    assert result["basename"] == "file_management"
+    assert result["file_management"]["filename"]["extension"] == []
+
+
+def test_engine_rejects_changed_selector_after_defaults(tmp_path):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    source.write_text(
+        """basename: "{{ 'file_management' if default is defined else 'yaml_utilities' }}"
+file_management: {flag: false}
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="basename"):
+        engine(inputfile=str(source))
+
+
 @pytest.mark.parametrize(
     "filename", ["variable_example_1.yml", "variable_example_2.yml"]
 )
