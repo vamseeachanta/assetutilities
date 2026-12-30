@@ -18,7 +18,7 @@ Method, stated here and in every result:
   end of years 1 to ``n`` with the same present value,
   :func:`~assetutilities.calculations.lifecycle_cost.annual_equivalent_cost`.
 
-The module header names ISO 15663-2:2001 (BS EN ISO 15663-2) as its basis;
+The module header names ISO 15663-2:2001 (BS ISO 15663-2:2001) as its basis;
 its clause text has not been checked against a licensed copy, so the tool
 cites the formulas as standard discounted cash flow.
 """
@@ -302,7 +302,7 @@ def mcp_tool(payload: dict) -> dict:
             "address": FUNCTION_ADDRESS,
             "method_reference": (
                 "Standard discounted cash flow and the capital recovery factor. "
-                "The module header names ISO 15663-2:2001 (BS EN ISO 15663-2); "
+                "The module header names ISO 15663-2:2001 (BS ISO 15663-2:2001); "
                 "its clause text has not been checked against a licensed copy"
             ),
             "data": "none; the caller supplies the cost and output streams",

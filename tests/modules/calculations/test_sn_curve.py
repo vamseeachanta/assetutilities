@@ -2,14 +2,16 @@
 # ABOUTME: The pinned values were computed on main before the callers used the helper (#290).
 """Tests of :mod:`assetutilities.calculations.sn_curve`.
 
-Reference: DNV-RP-C203 (October 2011), section 2.4.4, Table 2-1 (in air) and
-Table 2-2 (seawater with cathodic protection), D-curve. The same constants are
+DNV-RP-C203 (October 2011) gives equation (2.4.1) in section 2.4.3.
+The D-curve rows are in Table 2-1 (air, section 2.4.4) and Table 2-2
+(seawater with cathodic protection, section 2.4.5). The same constants are
 in digitalmodel ``fatigue/c203_sn_tables.py`` (class D of ``BILINEAR``).
 """
 import math
 
 import pytest
 
+from assetutilities.calculations import sn_curve
 from assetutilities.calculations.riser_viv import sn_d_curve_cycles, viv_fatigue_damage
 from assetutilities.calculations.scr_fatigue import (
     fatigue_damage_tdz,
@@ -29,6 +31,10 @@ from assetutilities.calculations.wellhead_fatigue import (
 LOG_A1_AIR = 12.164  # Table 2-1, D
 LOG_A1_CP = 11.764  # Table 2-2, D
 LOG_A2 = 15.606  # Tables 2-1 and 2-2, D
+
+
+def test_curve_form_reference():
+    assert "section 2.4.3, equation (2.4.1)" in sn_curve.__doc__
 
 
 class TestTableValues:
