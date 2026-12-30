@@ -8,7 +8,7 @@ import shutil
 import stat
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import List, Dict, Optional
 import logging
 from datetime import datetime
@@ -18,6 +18,7 @@ from ._validation import _blank
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger(__name__)
+_NO_ROLLBACK = object()
 
 
 @contextmanager
@@ -38,27 +39,71 @@ def _installation_lock(repo_path: Path):
         yield
 
 
-def _remove_new_command(path: Path, installed: os.stat_result):
-    """Leave replacements and local edits made since the copy alone."""
+def _move_new_command(source: Path, target: Path):
+    """Move a private command to an unused file path on the same filesystem."""
+    for path in (source, target):
+        if not isinstance(path, Path) or _blank(path.name) or "\0" in str(path):
+            raise ValueError("expected a command file path")
+    if os.name == "nt":
+        # Windows rename refuses an occupied destination, even for read-only files.
+        source.rename(target)
+    else:
+        os.link(source, target, follow_symlinks=False)
+        source.unlink()
+
+
+def _remove_new_command(path: Path, installed: os.stat_result, contents: bytes):
+    """Roll back a command Path using its pre-publication stat and exact bytes."""
+    if not isinstance(path, Path) or _blank(path.name) or "\0" in str(path):
+        raise ValueError("expected a command file path")
+    if not isinstance(installed, os.stat_result) or not isinstance(contents, bytes):
+        raise TypeError("expected the installed command's stat and bytes")
     try:
-        current = path.lstat()
+        if not os.path.samestat(path.lstat(), installed):
+            return
     except FileNotFoundError:
         return
-    if (
-        not os.path.samestat(current, installed)
-        or current.st_size != installed.st_size
-        or current.st_mtime_ns != installed.st_mtime_ns
-        or current.st_ctime_ns != installed.st_ctime_ns
-    ):
-        return
+
+    # Take the directory entry atomically. Never unlink the public name, even
+    # if an editor replaces it between the initial identity check and rename.
+    directory = Path(mkdtemp(dir=path.parent, prefix=".rollback-"))
+    candidate = directory / path.name
     try:
-        path.unlink(missing_ok=True)
-    except PermissionError:
-        # Windows refuses to delete read-only copies made by copy2.
-        if current.st_mode & stat.S_IWRITE or not os.path.samestat(path.lstat(), installed):
-            raise
-        path.chmod(current.st_mode | stat.S_IWRITE)
-        path.unlink(missing_ok=True)
+        try:
+            path.rename(candidate)
+        except FileNotFoundError:
+            return
+        for step in ("unlink", "chmod", "retry"):
+            current = candidate.lstat()
+            if (
+                not os.path.samestat(current, installed)
+                or current.st_size != installed.st_size
+                or current.st_mtime_ns != installed.st_mtime_ns
+                or candidate.read_bytes() != contents
+            ):
+                return
+            if step == "chmod":
+                # Windows refuses to unlink read-only files. Check the bytes
+                # both before changing permissions and before retrying.
+                candidate.chmod(current.st_mode | stat.S_IWRITE)
+                continue
+            try:
+                candidate.unlink()
+                return
+            except PermissionError:
+                if step == "retry" or current.st_mode & stat.S_IWRITE:
+                    raise
+    finally:
+        # Never recursively clean this directory. If another save occupies
+        # the public path, preserve both files and report the recovery path.
+        if candidate.exists() or candidate.is_symlink():
+            try:
+                _move_new_command(candidate, path)
+            except OSError as exc:
+                message = f"Could not restore {path}, saved file at {candidate}"
+                logger.error(message)
+                raise OSError(message) from exc
+        directory.rmdir()
 
 
 class CommandPropagator:
@@ -273,13 +318,20 @@ if __name__ == "__main__":
 '''
     
     def copy_command_files(
-        self, repo_path: Path, *, rollback: Optional[ExitStack] = None
+        self, repo_path: Path, *, rollback=_NO_ROLLBACK
     ) -> List[str]:
         """Copy discovered commands into a prepared repository directory.
 
-        An optional per-repository ExitStack can undo new files if a later
-        step fails. Existing files replaced under --force are never removed.
+        Pass a directory Path and omit rollback or supply an ExitStack to
+        undo new files if a later step fails. Existing files replaced under
+        --force are never removed.
         """
+        if not isinstance(repo_path, Path) or any(
+            _blank(part) or "\0" in part for part in repo_path.parts
+        ):
+            raise ValueError("expected a repository directory path")
+        if rollback is not _NO_ROLLBACK and not isinstance(rollback, ExitStack):
+            raise TypeError("rollback must be an ExitStack")
         copied_files = []
         
         commands_dir = repo_path / ".agent-os" / "commands"
@@ -302,15 +354,14 @@ if __name__ == "__main__":
             for cmd_name, (source_file, target_file) in targets.items():
                 try:
                     if not self.force or not (target_file.exists() or target_file.is_symlink()):
-                        # Claim the path before copy2 can leave a partial file.
-                        target_file.touch(exist_ok=False)
-                        claimed = target_file.lstat()
-                        try:
-                            shutil.copy2(source_file, target_file)
-                        finally:
-                            installed = target_file.lstat()
-                            if os.path.samestat(claimed, installed):
-                                cleanup.callback(_remove_new_command, target_file, installed)
+                        # Snapshot the completed copy before editors can see it.
+                        with TemporaryDirectory(dir=commands_dir) as directory:
+                            staged = Path(directory) / target_file.name
+                            shutil.copy2(source_file, staged)
+                            installed = staged.lstat()
+                            contents = staged.read_bytes()
+                            _move_new_command(staged, target_file)
+                            cleanup.callback(_remove_new_command, target_file, installed, contents)
                     else:
                         shutil.copy2(source_file, target_file)
                 except Exception as e:
@@ -320,7 +371,7 @@ if __name__ == "__main__":
                 logger.debug(f"    Copied {cmd_name}")
 
             undo = cleanup.pop_all()
-            if rollback is not None:
+            if rollback is not _NO_ROLLBACK:
                 rollback.callback(undo.close)
 
         return copied_files
@@ -417,8 +468,14 @@ if __name__ == "__main__":
         """Install discovered commands in one target repository directory.
 
         Skip the source directory. A malformed registry or an incomplete
-        installation fails the target and leaves new commands uninstalled.
+        installation fails the target. Rollback removes unchanged new copies
+        and preserves edits. If a later save blocks restoration, the error
+        identifies the private directory containing the earlier save.
         """
+        if not isinstance(repo_path, Path) or any(
+            _blank(part) or "\0" in part for part in repo_path.parts
+        ):
+            raise ValueError("expected a repository directory path")
         result = {
             "repo": repo_path.name,
             "success": False,

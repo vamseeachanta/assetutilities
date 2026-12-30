@@ -390,20 +390,185 @@ def test_read_only_copy_removed_on_publish_failure(tmp_path, run, monkeypatch):
     source.chmod(0o444)
     command = tmp_path / "good" / COMMANDS / "alpha.py"
     unlink = Path.unlink
+    attempts = []
 
     def windows_unlink(path, *args, **kwargs):
-        if path == command and not path.stat().st_mode & 0o200:
-            raise PermissionError("read only")
+        if path.name == command.name:
+            attempts.append(path)
+            if not path.stat().st_mode & 0o200:
+                raise PermissionError("read only")
         return unlink(path, *args, **kwargs)
 
     def denied(*args):
+        patch.setattr(Path, "unlink", windows_unlink)
         raise PermissionError("publication failed")
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "unlink", windows_unlink)
         patch.setattr(Path, "replace", denied)
         assert run("propagate-commands", "--repos", "good") == 1
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1] != command
     assert not command.exists()
     assert run("propagate-commands", "--repos", "good") == 0
     assert command.read_text() == "# new"
     assert not source.stat().st_mode & 0o200
+
+
+@pytest.mark.parametrize("edit", ["denial", "chmod"])
+def test_rollback_rechecks_read_only_copy_before_retry(tmp_path, run, monkeypatch, edit):
+    source = tmp_path / "source" / COMMANDS / "alpha.py"
+    source.chmod(0o444)
+    command = tmp_path / "good" / COMMANDS / "alpha.py"
+    unlink, chmod = Path.unlink, Path.chmod
+    attempts = []
+
+    def edit_on_chmod(path, *args, **kwargs):
+        chmod(path, *args, **kwargs)
+        if path.name == command.name:
+            path.write_bytes(b"# independent edit")
+
+    def edit_on_denial(path, *args, **kwargs):
+        if path.name == command.name and not attempts:
+            attempts.append(path)
+            if edit == "denial":
+                path.chmod(0o644)
+            raise PermissionError("read only")
+        return unlink(path, *args, **kwargs)
+
+    def fail_documentation(*args):
+        monkeypatch.setattr(Path, "unlink", edit_on_denial)
+        monkeypatch.setattr(Path, "chmod", edit_on_chmod)
+        raise PermissionError("documentation failed")
+
+    monkeypatch.setattr(
+        propagate_commands.CommandPropagator, "create_commands_documentation", fail_documentation
+    )
+    assert run("propagate-commands", "--repos", "good") == 1
+    assert attempts
+    assert command.read_bytes() == b"# independent edit"
+    assert not source.stat().st_mode & 0o200
+
+
+def test_rollback_checks_bytes_when_copy2_preserves_metadata(tmp_path, run, monkeypatch):
+    command = tmp_path / "good" / COMMANDS / "alpha.py"
+    saved = tmp_path / "saved.py"
+    saved.write_bytes(b"# own")
+    lstat = Path.lstat
+
+    def fail_after_save(*args):
+        installed = command.lstat()
+        propagate_commands.shutil.copystat(command, saved)
+        propagate_commands.shutil.copy2(saved, command)
+        # On Windows ctime can remain the creation time after an in-place save.
+        monkeypatch.setattr(
+            Path, "lstat", lambda path: installed if path == command else lstat(path)
+        )
+        raise PermissionError("documentation failed")
+
+    monkeypatch.setattr(
+        propagate_commands.CommandPropagator, "create_commands_documentation", fail_after_save
+    )
+    assert run("propagate-commands", "--repos", "good") == 1
+    assert command.read_bytes() == b"# own"
+
+
+@pytest.mark.parametrize("when", ["claim", "unlink"])
+def test_save_during_rollback_survives(tmp_path, run, monkeypatch, when):
+    command = tmp_path / "good" / COMMANDS / "alpha.py"
+    saved = tmp_path / "saved.py"
+    # A replacement can even have identical contents and modification time.
+    saved.write_bytes(b"# new" if when == "claim" else b"# own")
+    identity = saved.stat()
+    rename, unlink = Path.rename, Path.unlink
+
+    def racing_rename(path, target):
+        if when == "claim" and path == command:
+            propagate_commands.shutil.copystat(command, saved)
+            saved.replace(command)
+        return rename(path, target)
+
+    def racing_unlink(path, *args, **kwargs):
+        if path.name == command.name and saved.exists():
+            saved.replace(command)
+        return unlink(path, *args, **kwargs)
+
+    def fail_documentation(*args):
+        monkeypatch.setattr(Path, "rename", racing_rename)
+        monkeypatch.setattr(Path, "unlink", racing_unlink)
+        raise PermissionError("documentation failed")
+
+    monkeypatch.setattr(
+        propagate_commands.CommandPropagator, "create_commands_documentation", fail_documentation
+    )
+    assert run("propagate-commands", "--repos", "good") == 1
+    assert not saved.exists()
+    assert os.path.samestat(command.stat(), identity)
+    assert command.read_bytes() == (b"# new" if when == "claim" else b"# own")
+    assert _installed(command.parent) == ["alpha.py"]
+
+
+def test_rollback_retains_both_saves_if_restore_is_occupied(tmp_path, run, monkeypatch, caplog):
+    command = tmp_path / "good" / COMMANDS / "alpha.py"
+    saved = tmp_path / "saved.py"
+    saved.write_bytes(b"# first")
+    rename = Path.rename
+
+    def two_saves(path, target):
+        if path != command:
+            return rename(path, target)
+        saved.replace(command)
+        moved = rename(path, target)
+        command.write_bytes(b"# second")
+        return moved
+
+    def fail_documentation(*args):
+        monkeypatch.setattr(Path, "rename", two_saves)
+        raise PermissionError("documentation failed")
+
+    monkeypatch.setattr(
+        propagate_commands.CommandPropagator, "create_commands_documentation", fail_documentation
+    )
+    assert run("propagate-commands", "--repos", "good") == 1
+    assert command.read_bytes() == b"# second"
+    recovered, = command.parent.glob("*/alpha.py")
+    assert recovered.read_bytes() == b"# first"
+    assert str(recovered) in caplog.text
+
+
+def test_copy_rejects_invalid_arguments_before_installing(tmp_path, run):
+    from datetime import datetime, timedelta
+
+    import numpy as np
+
+    propagator = propagate_commands.CommandPropagator(tmp_path / "source", tmp_path)
+    propagator.discover_commands()
+    target = tmp_path / "good"
+    propagator.create_command_structure(target)
+    for invalid in (
+        True, np.bool_(False), np.ma.masked, np.nan, None, np.int32(1), 1j,
+        np.timedelta64(1, "ns"), np.datetime64("2026-01-01"), timedelta(), datetime.now(),
+        "", " ", "bad\0path", Path(" "), Path("bad\0path"),
+    ):
+        with pytest.raises((ValueError, TypeError)):
+            propagator.copy_command_files(invalid)
+        with pytest.raises((ValueError, TypeError)):
+            propagator.propagate_to_repository(invalid)
+        with pytest.raises((ValueError, TypeError)):
+            propagator.copy_command_files(target, rollback=invalid)
+    assert _installed(target / COMMANDS) == []
+
+
+def test_command_saved_during_copy_is_not_overwritten(tmp_path, run, monkeypatch):
+    command = tmp_path / "good" / COMMANDS / "alpha.py"
+    saved = tmp_path / "saved.py"
+    saved.write_bytes(b"# own")
+    copy = propagate_commands.shutil.copy2
+
+    def racing_copy(source, target):
+        saved.replace(command)
+        return copy(source, target)
+
+    monkeypatch.setattr(propagate_commands.shutil, "copy2", racing_copy)
+    assert run("propagate-commands", "--repos", "good") == 1
+    assert command.read_bytes() == b"# own"
+    assert not (tmp_path / "good" / ".command-registry.json").exists()
