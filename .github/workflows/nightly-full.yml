@@ -108,7 +108,7 @@ jobs:
     timeout-minutes: 10
     name: Update main health issue
     needs: full-tests
-    if: always()
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -131,4 +131,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: bash scripts/ci/nightly_health_issue.sh "${{ needs.full-tests.result }}" nightly-results
+        run: |
+          # Actions compares strings without regard to case.
+          [ "$GITHUB_REF" = refs/heads/main ] || exit 0
+          bash scripts/ci/nightly_health_issue.sh "${{ needs.full-tests.result }}" nightly-results

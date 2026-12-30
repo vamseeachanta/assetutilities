@@ -187,8 +187,16 @@ def _has_angle(ureg: pint.UnitRegistry, unit: pint.Unit) -> bool:
 
 def _custom_units(units: tuple[pint.Unit, ...]) -> list[str]:
     """Custom units in the expressions, also behind a prefix (kiloBOE)."""
-    names = {name for unit in units for name in unit._units}
-    return [c for c in CUSTOM_UNITS if any(name.endswith(c) for name in names)]
+    # Match canonical spellings only. MMCF is a unit in its own right,
+    # and the US_ in US_therm is not a Pint prefix.
+    names = {
+        base
+        for unit in units
+        for name in unit._units
+        for prefix, base, _ in unit._REGISTRY.parse_unit_name(name)
+        if prefix + base == name
+    }
+    return [c for c in CUSTOM_UNITS if c in names]
 
 
 def _notes(custom: list[str], units: tuple[pint.Unit, ...]) -> list[str]:
