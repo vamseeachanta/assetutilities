@@ -85,12 +85,12 @@ class TestUnitCheckedBinding:
         assert total(TrackedQuantity(100, "cm"), scale=2.0).magnitude == pytest.approx(6.0)
         assert total(1.0) == 3.0
 
-    def test_tracked_value_without_a_declared_unit_keeps_its_provenance(self):
-        @unit_checked(_return="m")
+    def test_dimensionless_value_without_a_declared_unit_keeps_its_provenance(self):
+        @unit_checked(_return="dimensionless")
         def double(a):
             return 2 * a
 
-        result = double(TrackedQuantity(3, "m", source="survey"))
+        result = double(TrackedQuantity(300, "percent", source="survey"))
         assert result.magnitude == 6
         assert result.provenance[0].source == "survey"
 
