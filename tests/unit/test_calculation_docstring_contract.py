@@ -23,9 +23,11 @@ What counts as stated:
   Only numeric return annotations (and none) are checked.
 - **Reference.** The docstring has a nonempty section headed ``Reference``,
   ``References``, ``Ref``, ``Source`` or ``Standard`` (at any indent; inside
-  ``Args:`` only a bare heading counts, underlined or at column 0, so
-  ``source: ...`` and an indented ``reference:`` stay arguments),
-  and its text never counts as a return unit, or it cites a
+  ``Args:``, at the indent of the argument entries only a bare heading counts,
+  underlined or at column 0, so ``source: ...`` and ``reference:`` there stay
+  arguments; deeper, inside a description, it starts a reference block that
+  runs until the indent drops back), and its text never counts as a return or
+  argument unit, or it cites a
   standard (``API``, ``DNV``, ``ISO``, ``ASME``, ``BS``, ``NORSOK`` and the
   others in ``_STANDARD``) or an author and year (``Achenbach, 1968``).
 
@@ -245,20 +247,36 @@ def _sections(doc: str) -> dict[str, list[str]]:
     """Split a Google- or NumPy-style docstring into named sections."""
     out: dict[str, list[str]] = {"summary": []}
     current = "summary"
+    entry_indent = None  # indent of the argument entries in Args or Parameters
+    nested = None  # indent of a reference heading inside an argument description
     lines = doc.splitlines()
     for i, line in enumerate(lines):
         if set(line.strip()) == {"-"}:  # NumPy underline
             continue
+        indent = len(line) - len(line.lstrip())
+        if nested is not None and line.strip():
+            if indent > nested:  # still the cited text: never an argument unit
+                out["references"].append(line)
+                continue
+            current, nested = "args", None  # back at an entry or a section
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         reference = _REFERENCE_HEADING.fullmatch(line)
         if reference and current == "args":
-            # Inside Args or Parameters, "source: ...", "    reference:" and
-            # "source : float" are argument entries. Only a bare heading ends
-            # it: underlined NumPy-style at any indent, or with a colon at column 0.
             bare = reference.group(1) is None or not reference.group(1).strip()
             underlined = bool(nxt) and set(nxt) == {"-"}
             colon = line.rstrip().endswith(":") and not line[:1].isspace()
-            if not bare or not (colon or underlined):
+            if bare and underlined:
+                pass  # a NumPy-style References section at any indent
+            elif entry_indent is not None and indent > entry_indent:
+                # Deeper than the entries, it sits inside a description: the
+                # citation is kept out of that argument's text.
+                nested = indent
+                out.setdefault("references", []).append(reference.group(1) or "")
+                continue
+            elif not (bare and colon):
+                # At the entry indent, "source: ...", "    reference:" and
+                # "source : float" are argument entries. Only a bare heading
+                # with a colon at column 0 ends the arguments.
                 reference = None
         if reference:
             current = "references"
@@ -274,7 +292,10 @@ def _sections(doc: str) -> dict[str, list[str]]:
                 "yields": "returns",
             }.get(name, name)
             out.setdefault(current, [])
+            entry_indent = None
             continue
+        if current == "args" and entry_indent is None and line.strip():
+            entry_indent = indent
         out[current].append(line)
     return out
 
@@ -590,7 +611,7 @@ def test_argument_named_like_a_heading_stays_an_argument(monkeypatch, entry):
     [
         ("    References\n    ----------\n    Memo 12.\n", []),
         ("References:\n    Memo 12.\n", []),
-        ("    References:\n        Memo 12.\n", ["no reference line"]),
+        ("    References:\n        Memo 12.\n", []),
     ],
 )
 def test_reference_headings_after_arguments(tail, expected):
@@ -599,6 +620,42 @@ def test_reference_headings_after_arguments(tail, expected):
 
     func.__doc__ = "Pressure.\n\nParameters\n----------\ndepth : float\n    m.\n\n" + tail
     assert check(func) == expected
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        # NumPy: heading inside the description of depth (second reader, round 3).
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth.\n\n"
+        "    References:\n        Morison et al. (1950), pressure in Pa.\n",
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth.\n"
+        "    Source: Morison et al. (1950), pressure in Pa.\n",
+        # Google: the same heading below an entry at four spaces.
+        "Pressure.\n\nArgs:\n    depth: Water depth.\n\n"
+        "        References:\n            Morison et al. (1950), pressure in Pa.\n",
+    ],
+)
+def test_indented_reference_inside_argument_supplies_no_unit(doc):
+    def func(depth: float) -> None:
+        pass
+
+    func.__doc__ = doc
+    assert check(func) == ["depth: no unit"]
+    assert any("Morison" in line for line in _sections(inspect.getdoc(func))["references"])
+
+
+def test_arguments_after_an_indented_reference_are_still_read():
+    def func(depth: float, source: float) -> None:
+        pass
+
+    func.__doc__ = (
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth in m.\n\n"
+        "    References:\n        Morison et al. (1950).\n"
+        "source : float\n    Source pressure in Pa.\n"
+    )
+    assert check(func) == []
+    func.__doc__ = func.__doc__.replace("in Pa.", "level.")
+    assert check(func) == ["source: no unit"]
 
 
 def test_numpy_argument_named_source_stays_an_argument():
