@@ -24,7 +24,8 @@ What counts as stated:
 - **Reference.** The docstring has a nonempty section headed ``Reference``,
   ``References``, ``Ref``, ``Source`` or ``Standard``. Inside an argument
   description a reference block ends at the next argument entry or section
-  heading, even an indented one. At entry level, names such as ``source``
+  heading, even an indented one. The leftmost entry seen so far sets the
+  argument indent when colons align. At entry level, names such as ``source``
   stay arguments unless the heading stands alone with a NumPy underline or
   a colon at column zero. Reference text cannot supply an argument or return
   unit. A docstring can also cite a
@@ -286,8 +287,8 @@ def _sections(doc: str) -> dict[str, list[str]]:
             current = "references"
             out.setdefault(current, []).append(reference.group(1) or "")
             continue
-        if current == "args" and entry_indent is None and line.strip():
-            entry_indent = indent
+        if current == "args" and line.strip():
+            entry_indent = indent if entry_indent is None else min(entry_indent, indent)
         out[current].append(line)
     return out
 
@@ -671,6 +672,24 @@ def test_indented_reference_inside_argument_supplies_no_unit(doc):
     func.__doc__ = doc
     assert check(func) == ["depth: no unit"]
     assert any("Morison" in line for line in _sections(inspect.getdoc(func))["references"])
+
+
+def test_aligned_parameter_colons_keep_citation_units_out_of_the_rate(monkeypatch):
+    from assetutilities.calculations.lifecycle_cost import net_present_value
+
+    doc = (
+        "Compute net present value.\n\nParameters\n----------\n"
+        "        costs : sequence of float\n            Cash flows in USD.\n"
+        "discount_rate : float\n    Annual discount rate.\n"
+        "    References:\n        Budget (2025), costs in USD.\n\n"
+        "Returns\n-------\n    Net present value in USD.\n"
+    )
+    monkeypatch.setattr(net_present_value, "__doc__", doc)
+    assert check(net_present_value) == ["discount_rate: no unit"]
+
+    with_unit = doc.replace("rate.", "rate as a fraction.")
+    monkeypatch.setattr(net_present_value, "__doc__", with_unit)
+    assert check(net_present_value) == []
 
 
 def test_arguments_after_an_indented_reference_are_still_read():
