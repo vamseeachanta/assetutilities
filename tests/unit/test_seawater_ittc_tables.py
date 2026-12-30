@@ -6,8 +6,10 @@ and Seawater Properties", https://www.ittc.info/media/4048/75-02-01-03.pdf
 - Table 3 (p. 8): standard seawater, absolute salinity 35.16504 g/kg, 1 to 30 degC.
 - Table 4 (p. 11): 15 degC, absolute salinity 10 to 40 g/kg.
 
-The table density is TEOS-10, the code is EOS-80, which takes practical salinity:
-SP = SA x 35 / 35.16504 (ITTC Eq. 3).
+The tables use TEOS-10 density. EOS-80 takes practical salinity (SP).
+For this comparison we assume zero absolute salinity anomaly, so absolute
+salinity (SA) equals reference salinity (SR). Inverting the reference scale
+then gives SP = SA x 35 / 35.16504 (ITTC §3, Equations 3 and 4).
 """
 
 import math
@@ -69,3 +71,14 @@ def test_out_of_range_input_is_refused(function, t, s, field):
 @pytest.mark.parametrize("t, s", [(0, 0), (0, 42), (40, 0), (40, 42)])
 def test_range_limits_are_accepted(function, t, s):
     assert function(t, s) > 0
+
+
+def test_ittc_salinity_assumption():
+    # The first TEOS-10 gsw_SA_from_SP sample has a nonzero anomaly.
+    # https://www.teos-10.org/pubs/gsw/html/gsw_SA_from_SP.html
+    sp_zero_anomaly = 34.711778344814114 * 35 / 35.16504
+    assert sp_zero_anomaly == pytest.approx(34.548865637, abs=1e-9)
+    assert sp_zero_anomaly != pytest.approx(34.5487, abs=1e-6)
+    basis = " ".join(__doc__.split())
+    assert "zero absolute salinity anomaly" in basis
+    assert "Equations 3 and 4" in basis

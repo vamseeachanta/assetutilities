@@ -135,7 +135,7 @@ assetutilities.calculations.drilling_riser.vandiver_lock_in_velocity,natural_fre
 assetutilities.calculations.drilling_riser.vandiver_lock_in_velocity,natural_frequency_hz,nan,nan,5.0,fixed,Frequencies and diameters must be positive and finite. Speed and Strouhal number must be finite.
 assetutilities.calculations.drilling_riser.vandiver_lock_in_velocity,strouhal_number,inf,0.0,5.0,fixed,Frequencies and diameters must be positive and finite. Speed and Strouhal number must be finite.
 assetutilities.calculations.drilling_riser.vandiver_lock_in_velocity,strouhal_number,nan,nan,5.0,fixed,Frequencies and diameters must be positive and finite. Speed and Strouhal number must be finite.
-assetutilities.calculations.drilling_riser_integrity.annual_fatigue_damage,sea_states[0].N_f,inf,0.0,0.1,valid,Positive infinity denotes unlimited cycles below the fatigue limit. This state adds zero damage.
+assetutilities.calculations.drilling_riser_integrity.annual_fatigue_damage,sea_states[0].N_f,inf,0.0,0.1,valid,Positive infinity gives zero damage. Use it only when the fatigue method permits zero damage for this range under the actual loading spectrum.
 assetutilities.calculations.lifecycle_cost.annual_equivalent_cost,discount_rate,-0.1,0.4263157894736842,0.5761904761904763,valid,Discount rates above -1 leave the discount base positive.
 assetutilities.calculations.lifecycle_cost.annual_equivalent_cost,life_years,inf,0.1,0.5761904761904763,fixed,Infinite service life yields a misleading finite annuity.
 assetutilities.calculations.lifecycle_cost.annual_equivalent_cost,npv,-1.0,-0.5761904761904763,0.5761904761904763,valid,Signed cash flows allow receipts and negative present cost.

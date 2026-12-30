@@ -12,7 +12,7 @@ A fragment holds the entry exactly as it will read under `## [Unreleased]`: an o
 ### Drilling riser integrity: invalid inputs are refused
 
 - `calculations.drilling_riser_integrity` raises `ValueError` naming the argument for
-  negative or non-finite inputs (#274).
+  negative or non-finite cycle counts (#274).
 ```
 
 `python scripts/release/changelog_fragments.py check` validates the fragments; every pull request

@@ -20,7 +20,7 @@ The script uses synthetic arguments for public numeric functions in calculations
 
 The 143 baseline calls yielded 1,717 mutations using NaN, both infinities, a negative value and extra below-absolute-zero temperatures. The CSV omits existing `ValueError` refusals. Four rows record a former division by zero. Other rows show a returned value or a summary of the record. Baselines and observed outputs document previous behaviour. Regression tests use separate hand calculations.
 
-Each `fixed` row now raises `ValueError`. Each `valid` row has a reason. The 130 signed cases include compression, pressure differences, offsets, receipts and workbook conventions. The two non-finite exceptions are a NaN table query that propagates NaN and positive infinite cycles to failure below a fatigue limit. A rerun emits the retained rows with status `open` for review. These probes sample the listed interfaces and branches.
+Each `fixed` row now raises `ValueError`. Each `valid` row has a reason. The 130 signed cases include compression, pressure differences, offsets, receipts and workbook conventions. The two non-finite exceptions are a NaN table query that propagates NaN and positive infinite cycles to failure when the governing method permits zero damage for that range under the actual loading spectrum. A rerun emits the retained rows with status `open` for review. These probes sample the listed interfaces and branches.
 
 ## digitalmodel callers
 
