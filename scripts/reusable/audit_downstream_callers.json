@@ -1,0 +1,9 @@
+{
+  "name": "audit_downstream_callers",
+  "need": "Use before changing a Python API to find downstream callers and possible local copies.",
+  "replaces": "Searching sibling repositories by hand for imports, re-exports, call sites and same-named definitions.",
+  "input": "callers.yaml with qualified symbols and consumers listing local checkout path, Git revision and optional source directory.",
+  "output": "Markdown on stdout with resolved commits, evidence, repository-relative paths, line numbers and review candidates.",
+  "example": "python scripts/reusable/audit_downstream_callers.py callers.yaml",
+  "minutes_saved_per_use": 15
+}
