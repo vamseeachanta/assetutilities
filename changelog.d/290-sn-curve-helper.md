@@ -1,7 +1,7 @@
 ### S-N curves: one helper for every single- and two-slope curve
 
 - `calculations.sn_curve.sn_cycles_to_failure` gives cycles to failure on a one- or two-slope
-  curve (DNV-RP-C203, October 2011, section 2.4.4). `scr_fatigue.fatigue_damage_tdz`,
+  curve (DNV-RP-C203, October 2011, section 2.4.3, equation (2.4.1)). `scr_fatigue.fatigue_damage_tdz`,
   `scr_fatigue.scr_sn_fatigue_life`, `tlp_well_system.wellhead_fatigue_accumulation`,
   `wellhead_fatigue.sn_cycles_to_failure` and the `riser_viv` D-curve all call it (#290).
   Results for valid inputs are unchanged; tests pin the values computed before the change.
