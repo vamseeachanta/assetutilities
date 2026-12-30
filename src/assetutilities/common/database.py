@@ -1204,7 +1204,9 @@ class Database:
 
         For one named column and statistic, all rows must declare the same
         SQL type in DataType or ColumnDataType. Bounds are StartTime and,
-        when available, EndTime. Numeric columns accept finite reals and decimal
+        when available, EndTime. Each bound needs complete dates with one
+        timezone convention per quantity (all naive or one timezone).
+        Numeric columns accept finite reals and decimal
         values or numeric text. Nulls and NaNs (including trimmed NaN text)
         represent gaps, never observed values.
         """
@@ -1242,7 +1244,16 @@ class Database:
                 for value in data[bound]
             ):
                 raise ValueError(f"{bound} requires a complete date for each interval")
-            data[bound] = pd.to_datetime(data[bound], format="ISO8601", errors="coerce")
+            # Vectorized ISO parsing can copy an earlier offset onto a naive
+            # timestamp. Parse each value independently before building the index.
+            parsed = [
+                pd.to_datetime(value, format="ISO8601", errors="coerce")
+                for value in data[bound]
+            ]
+            try:
+                data[bound] = pd.DatetimeIndex(parsed)
+            except ValueError as exc:
+                raise ValueError(f"{bound} requires a consistent timezone") from exc
             if data[bound].isna().any():
                 raise ValueError(f"{bound} requires a timestamp for each interval")
         values = data.set_index(bounds)[statistic].rename(column)

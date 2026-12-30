@@ -6,7 +6,7 @@ import zipfile
 import pytest
 import requests
 
-from assetutilities.common.download_data.dwnld_from_zipurl import DownloadDataFromURL
+from assetutilities.common.download_data.dwnld_from_zipurl import DownloadDataFromURL, _read_member
 
 
 @pytest.fixture(autouse=True)
@@ -62,14 +62,33 @@ def download_members(monkeypatch, tmp_path, members):
     response.status_code = 200
     response._content = archive.getvalue()
     monkeypatch.setattr(requests, "get", lambda *args, **kwargs: response)
-    cfg = {"input_data": {"out_directory": tmp_path}}
-    DownloadDataFromURL().download_and_process_zip("https://example.invalid/wells.zip", cfg)
+    cfg = {"input_data": {
+        "out_directory": tmp_path, "urls": ["https://example.invalid/wells.zip"],
+    }}
+    DownloadDataFromURL().router(cfg)
 
 
 def test_all_depths_are_written(monkeypatch, tmp_path):
     data = "depth\n" + "".join(f"{n}\n" for n in range(1, 201))
     download_members(monkeypatch, tmp_path, {"log.csv": data})
     assert (tmp_path / "wells_log.csv").read_text() == data
+
+
+def test_missing_timestamp_preserves_all_integer_keys(monkeypatch, tmp_path):
+    # The first two keys are 100 ns apart, below the 256 ns float spacing here.
+    rows = [f"{1767225600000000000 + i * 100},{15 if i == 0 else 100.5}," for i in range(100)]
+    data = "\n".join(["time_ns,load,missing", *rows, ",50,", ""])
+    download_members(monkeypatch, tmp_path, {"log.csv": data})
+    assert (tmp_path / "wells_log.csv").read_text() == data
+
+
+def test_zip_reader_requires_archive_and_member_objects():
+    with zipfile.ZipFile(io.BytesIO(), "w") as archive:
+        archive.writestr("table.csv", "value\n1\n")
+        with pytest.raises(ValueError, match="member"):
+            _read_member(archive, "table.csv")
+        with pytest.raises(ValueError, match="archive"):
+            _read_member(None, archive.infolist()[0])
 
 
 @pytest.mark.parametrize("name,data", [

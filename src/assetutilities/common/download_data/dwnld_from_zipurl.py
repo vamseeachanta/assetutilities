@@ -31,9 +31,13 @@ def _url_list(urls: Any) -> list[str]:
 
 
 def _read_member(archive, member):
+    """Read a ZipInfo from its open ZipFile as CSV text, skipping unreadable tables."""
+    if not isinstance(archive, zipfile.ZipFile) or not isinstance(member, zipfile.ZipInfo):
+        raise ValueError("Expected a ZIP archive and a ZipInfo member")
     with archive.open(member) as stream:
         try:
-            return pd.read_csv(stream, sep=",", encoding="ISO-8859-1", low_memory=False)
+            # A blank in an integer column must not round other keys through float.
+            return pd.read_csv(stream, encoding="ISO-8859-1", dtype=str, na_filter=False)
         except Exception as exc:
             logger.warning(f"Could not read {member.filename} as CSV: {exc}")
             return None

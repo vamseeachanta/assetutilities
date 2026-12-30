@@ -294,6 +294,15 @@ def test_empty_case_list(tmp_path):
         FileConcatenate().concatenate_files_2d_array(cfg)
 
 
+@pytest.mark.parametrize("bad", [*INVALID_SCALARS, np.int32(1), "broken"])
+def test_invalid_case_definition(tmp_path, bad):
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path}, "input": [bad]}
+    with pytest.raises(ValueError, match="case definition"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    with pytest.raises(ValueError, match="configuration"):
+        FileConcatenate().concatenate_files_2d_array(bad)
+
+
 @pytest.mark.parametrize("layout", ["same-group", "later-group", "earlier-group", "symlink"])
 def test_case_cannot_replace_another_cases_input(tmp_path, layout):
     new = tmp_path / "new.dat"
@@ -446,6 +455,21 @@ def test_windows_case_aliases_preserve_outputs(tmp_path, ending):
     with pytest.raises(ValueError, match="file_extension"):
         FileConcatenate().concatenate_files_2d_array(cfg)
     assert not list(tmp_path.glob("case*"))
+
+
+@pytest.mark.parametrize("alias", ["first.", "first ", "first./nested", r"first \nested"])
+def test_windows_case_directory_aliases_precede_all_writes(tmp_path, alias):
+    cfg = {"Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"}, "input": []}
+    for load, directory in [(300, "first"), (50, alias)]:
+        source = tmp_path / str(load)
+        source.write_text(f"LOAD={load}\n")
+        cfg["input"].append({
+            "output_dir": directory, "output_basename": "case", "file_extension": "dat",
+            "input_files": [[source]], "input_file_labels": [[""]],
+        })
+    with pytest.raises(ValueError, match="output_dir"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert set(tmp_path.iterdir()) == {tmp_path / "300", tmp_path / "50"}
 
 
 @pytest.mark.parametrize("collision", ["input", "output", "own-output", "symlink", "hardlink"])

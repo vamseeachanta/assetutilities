@@ -3,7 +3,8 @@ import itertools
 import os
 import shutil
 import tempfile
-from pathlib import Path
+from collections.abc import Mapping
+from pathlib import Path, PureWindowsPath
 
 # Reader imports
 from assetutilities.calculations._checks import require_non_negative
@@ -118,7 +119,8 @@ class FileConcatenate:
         Root, output directory and existing inputs require nonblank text paths
         or PathLike objects. Names, extension and labels are text components.
         Only an empty label is omitted. A case may replace its own input only
-        if no other case reads it. Extensions cannot end in a space or period.
+        if no other case reads it. Directory names and extensions cannot end
+        in a space or period. Configuration and case definitions are mappings.
         An optional batch uses a boolean flag. Enabled batches require a
         boolean extension switch and a nonblank, single-line command.
         """
@@ -126,10 +128,14 @@ class FileConcatenate:
         batches = []
         destinations = set()
         protected_inputs = set()
-        root = cfg["Analysis"]["analysis_root_folder"]
-        if not isinstance(cfg["input"], (list, tuple)) or not cfg["input"]:
+        if not isinstance(cfg, Mapping) or not isinstance(cfg.get("Analysis"), Mapping):
+            raise ValueError("Case configuration requires an Analysis mapping")
+        root = cfg["Analysis"].get("analysis_root_folder")
+        if not isinstance(cfg.get("input"), (list, tuple)) or not cfg["input"]:
             raise ValueError("input requires at least one case definition")
         for idx, input_set in enumerate(cfg["input"]):
+            if not isinstance(input_set, Mapping):
+                raise ValueError("Each case definition must be a mapping")
             input_file_labels = input_set.get("input_file_labels")
             input_files_2d = input_set.get("input_files")
             if not isinstance(input_files_2d, (list, tuple)) or not input_files_2d:
@@ -144,6 +150,13 @@ class FileConcatenate:
                 text = os.fspath(value) if isinstance(value, os.PathLike) else value
                 if _blank(text) or "\0" in text:
                     raise ValueError(f"{field} requires a nonblank path")
+                # Windows strips these suffixes even on directories that do
+                # not exist yet. Check components before resolving or writing.
+                if any(
+                    part != ".." and part.endswith((" ", "."))
+                    for part in PureWindowsPath(text).parts
+                ):
+                    raise ValueError(f"{field} directory names cannot end in a space or period")
             output_dir = Path(root) / output_dir
             file_extension = input_set.get("file_extension", "dat")
             for field, value in (

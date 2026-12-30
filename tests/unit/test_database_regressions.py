@@ -504,6 +504,23 @@ class TestExtremeEvents:
         with pytest.raises(ValueError, match="EndTime"):
             largest_load(db, rows)
 
+    @pytest.mark.parametrize("reverse", [False, True])
+    @pytest.mark.parametrize("mixed", ["both", "StartTime", "EndTime"])
+    def test_mixed_offsets_cannot_change_event_matches(self, db, reverse, mixed):
+        load = statistics("load", [9, 100])
+        wind = dict(load[1], TableName="w", ColumnName="wind", Maximum="5")
+        other = dict(wind, Maximum="55")
+        for bound in ("StartTime", "EndTime"):
+            for row in (*load, wind, other):
+                row[bound] += "T00:00:00"
+            if mixed in ("both", bound):
+                load[0][bound] += "-06:00"
+                other[bound] += "-06:00"
+        if reverse:
+            load.reverse()
+        with pytest.raises(ValueError, match="timezone"):
+            largest_load(db, load + [wind, other], "wind", count=np.int32(1))
+
     @pytest.mark.parametrize("repeated", [5, 55])
     def test_unselected_repeated_wind(self, db, repeated):
         wind = statistics("wind", [5, 55], "w")
