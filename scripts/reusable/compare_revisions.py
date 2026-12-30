@@ -9,8 +9,9 @@ abs_tol and rel_tol per case. Neither tolerance hides the underlying values.
 For pytest, map dependency names to import directories in dependency_paths.
 Use {} for no extra packages. Pytest selects configuration inside the snapshot
 before the worker fixes the node ID root and limits conftest lookup. Each run
-has a private pytest cache outside the export. Failure signatures replace the
-snapshot and scratch roots in native, escaped and forward-slash paths.
+has a private pytest cache outside the export. Node IDs and failure messages
+replace snapshot and scratch roots in native, escaped and forward-slash paths.
+IDs use <source> and <tmp> so literal relative parameters stay distinct.
 Unquoted YAML times such as 12:30 are refused (YAML 1.1
 reads them as base-60 numbers); quote them to pass text.
 Resolved means a failure signature disappeared.
@@ -183,6 +184,20 @@ def calculate(cases):
     return results
 
 
+def normalize_paths(field, text):
+    """Accept a printable nodeid or a nonblank, possibly multiline failure message."""
+    require(isinstance(field, str) and field in ("nodeid", "message"), "invalid pytest field")
+    require(isinstance(text, str) and text.strip() and "\0" not in text, "invalid pytest text")
+    require(field != "nodeid" or text.isprintable(), "invalid pytest node ID")
+    source = "<source>" if field == "nodeid" else "."
+    # Replace the nested snapshot first. Pytest IDs and OSError can escape
+    # backslashes, while WindowsPath repr uses slashes.
+    for root, label in ((str(Path.cwd()), source), (tempfile.gettempdir(), "<tmp>")):
+        for spelling in (repr(root)[1:-1], root, root.replace("\\", "/")):
+            text = text.replace(spelling, label)
+    return text
+
+
 class Evidence:
     """Collect structured pytest reports, including setup and teardown failures."""
 
@@ -191,27 +206,26 @@ class Evidence:
         self.failures = []
 
     def pytest_collection_finish(self, session):
-        self.nodes = {item.nodeid: "unrun" for item in session.items}
+        """Accept a pytest session with a list of items bearing printable node IDs."""
+        items = getattr(session, "items", None)
+        require(isinstance(items, list), "invalid pytest session")
+        self.nodes = {normalize_paths("nodeid", getattr(item, "nodeid", None)): "unrun"
+                      for item in items}
 
     def record(self, report, phase):
         """Take a failed pytest report with a printable node ID and its pytest phase."""
         require(isinstance(phase, str) and phase in ("collection", "setup", "call", "teardown"),
                 "invalid pytest phase")
-        require(isinstance(getattr(report, "nodeid", None), str) and report.nodeid.isprintable(),
-                "invalid pytest report")
+        node = normalize_paths("nodeid", getattr(report, "nodeid", None))
         detail = getattr(report, "longrepr", None)
         crash = getattr(detail, "reprcrash", None)
         message = getattr(crash, "message", None) if crash else getattr(report, "longreprtext", detail)
-        require(isinstance(message, str) and message.strip(), "missing pytest failure detail")
+        message = normalize_paths("message", message)
         if not crash:
             message = message.strip().splitlines()[-1]
-        # OSError escapes backslashes, while WindowsPath repr uses slashes.
-        # Replace the snapshot first because it lies under the temporary root.
-        for root, label in ((str(Path.cwd()), "."), (tempfile.gettempdir(), "<tmp>")):
-            for spelling in (repr(root)[1:-1], root, root.replace("\\", "/")):
-                message = message.replace(spelling, label)
         message = re.sub(r" at 0x[0-9a-fA-F]+>", ">", message)
-        self.failures.append((report.nodeid, phase, " ".join(message.split())))
+        self.failures.append((node, phase, " ".join(message.split())))
+        return node
 
     def pytest_collectreport(self, report):
         if report.failed:
@@ -222,17 +236,16 @@ class Evidence:
         import pytest
 
         require(isinstance(report, pytest.TestReport)
-                and isinstance(report.nodeid, str) and report.nodeid.isprintable() and report.nodeid.strip()
                 and isinstance(report.when, str) and report.when in ("setup", "call", "teardown")
                 and isinstance(report.outcome, str) and report.outcome in ("passed", "failed", "skipped"),
                 "invalid pytest test report")
-        if report.failed:
-            self.record(report, report.when)
+        node = (self.record(report, report.when) if report.failed
+                else normalize_paths("nodeid", report.nodeid))
         # The parent call can pass after a failed subtest with the same node ID.
-        if self.nodes.get(report.nodeid) == "failed":
+        if self.nodes.get(node) == "failed":
             return
         if report.when == "call" or not report.passed:
-            self.nodes[report.nodeid] = report.outcome
+            self.nodes[node] = report.outcome
 
 
 def pytest_options(source, scratch, targets):

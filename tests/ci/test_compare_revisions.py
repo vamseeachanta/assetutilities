@@ -160,6 +160,37 @@ def test_only_{value}():
         self.assertIn("test_only_1", output)
         self.assertIn("test_only_2", output)
 
+    def test_identical_revisions_share_path_parameter_failures(self):
+        self.write("test_file.py", """from pathlib import Path
+import tempfile
+import pytest
+
+source = Path(__file__).parent
+
+@pytest.mark.parametrize("path", [
+    str(source / "input.csv"),
+    (source / "other.csv").as_posix(),
+    (Path(tempfile.gettempdir()) / "input.csv").as_posix(),
+    "./input.csv",
+])
+def test_file(path):
+    assert Path(path).is_file()
+""")
+        self.git("add", "test_file.py")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                 "commit", "-qm", "path parameters")
+        self.config.update(baseline="HEAD", targets=["test_file.py"], dependency_paths={})
+        output = self.compare(TESTS)
+        self.assertIn("Selected nodes: 4 baseline, 4 candidate", output)
+        self.assertEqual(output.count("| shared |"), 4, output)
+        # On Windows pytest escapes the separator and Markdown escapes it again.
+        sep = "/" if os.name != "nt" else "\\\\" * 2
+        for path in (f"&lt;source>{sep}input.csv", "&lt;source>/other.csv",
+                     "&lt;tmp>/input.csv", "./input.csv"):
+            self.assertIn(f"| shared | test_file.py::test_file[{path}] | call |", output)
+        for unexpected in ("| new |", "| unverified |", "| resolved |", "| Node ID | Baseline |"):
+            self.assertNotIn(unexpected, output)
+
     def test_failed_subtest_is_not_a_failed_to_passed_transition(self):
         for body in ("self.assertEqual(1, 2)",
                      "with self.subTest(rate=1):\n            self.assertEqual(1, 2)"):
@@ -451,6 +482,7 @@ def test_scratch(tmp_path):
         sha = self.git("rev-parse", "HEAD")
         data = dict(self.config, cases=self.cases)
         options = module["pytest_options"]
+        collect = module["Evidence"]().pytest_collection_finish
         record = module["Evidence"]().record
         logreport = module["Evidence"]().pytest_runtest_logreport
         report = SimpleNamespace(nodeid="test_numbers.py::test_same", longrepr="failed")
@@ -472,6 +504,12 @@ def test_scratch(tmp_path):
                              (source, self.root, bad), (source, self.root, [bad])):
                     with self.assertRaises(ValueError):
                         options(*args)
+                for session in (bad, SimpleNamespace(items=bad), SimpleNamespace(items=[bad]),
+                                SimpleNamespace(items=[SimpleNamespace(nodeid=bad)])):
+                    with self.assertRaises(ValueError):
+                        collect(session)
+                with self.assertRaises(ValueError):
+                    module["normalize_paths"](bad, "test.py")
                 with self.assertRaises(ValueError):
                     record(bad, "call")
                 with self.assertRaises(ValueError):
@@ -486,6 +524,9 @@ def test_scratch(tmp_path):
                     record(report, bad)
                 with self.assertRaises(ValueError):
                     record(SimpleNamespace(nodeid=bad, longrepr="failed"), "call")
+                if not isinstance(bad, str):  # Failure messages can span lines.
+                    with self.assertRaises(ValueError):
+                        record(SimpleNamespace(nodeid=report.nodeid, longrepr=bad), "call")
                 with self.assertRaises(ValueError):
                     module["run_tests"](targets, bad)
                 with self.assertRaises(ValueError):
@@ -493,7 +534,7 @@ def test_scratch(tmp_path):
         for target in ("::test_same", "sample.py::"):
             with chdir(source), self.assertRaises(ValueError):
                 options(source, self.root, [target])
-        for detail in (None, True, np.nan, "", "   "):
+        for detail in ("", "   ", "bad\0text"):
             with self.assertRaises(ValueError):
                 record(SimpleNamespace(nodeid=report.nodeid, longrepr=detail), "call")
 
