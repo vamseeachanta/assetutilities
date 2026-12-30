@@ -56,6 +56,19 @@ def test_the_repository_fragments_are_valid() -> None:
     assert cf.UNRELEASED in text.split("\n"), "fold needs the [Unreleased] heading"
 
 
+def test_nested_branch_fragment_cannot_be_omitted(tmp_path: Path) -> None:
+    root = repo(tmp_path, {"flat.md": "- keep"})
+    nested = root / "changelog.d/pump/update.md"
+    nested.parent.mkdir()
+    nested.write_text("- entry")
+    for args in [("check",), ("fold", "--version", "0.3.0")]:
+        result = run(root, *args)
+        assert result.returncode == 1 and "pump" in result.stderr
+    assert (root / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+    assert (root / "changelog.d/flat.md").read_text() == "- keep"
+    assert nested.read_text() == "- entry"
+
+
 def test_fold_into_unreleased_sorts_by_name_and_deletes_the_fragments(tmp_path: Path) -> None:
     root = repo(tmp_path, {"5200-b.md": "- b (#5200): second.\n",
                            "5100-a.md": "- a (#5100): first,\n  over two lines.\n"})
@@ -110,6 +123,10 @@ def test_windows_line_endings_are_normalised(tmp_path: Path) -> None:
     ("5100-a.md", "\n  \n", "empty"),
     ("5100-a.md", "a (#5100): no list item\n", "start with a list item"),
     ("5100-a.md", "- a\n### Added\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n   ##\t[0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n[0.3.0]\n---\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n[0.3.0]\n  ===\n", "no further headings"),
     ("5100-a.md", "## [Unreleased]\n- a\n", "start with a list item"),
     ("5100-a.md", "### Title only\n", "start with a list item"),
     ("5100-a.md", "### A\n### B\n- a\n", "start with a list item"),
@@ -147,11 +164,29 @@ def test_missing_unreleased_heading_is_refused(tmp_path: Path) -> None:
     assert (root / "changelog.d" / "5100-a.md").exists()
 
 
-@pytest.mark.parametrize("args", [("--version", "two"), ("--version", "2.2.0", "--date", "15/01/2027")])
+@pytest.mark.parametrize("args", [
+    ("--version", "two"),
+    ("--version", "0.3.0.1"),
+    ("--version", "0.03.0"),
+    ("--version", "0.3.0-rc.01"),
+    ("--version", "0.3.0+build..1"),
+    ("--version", "2.2.0", "--date", "15/01/2027"),
+    ("--version", "2.2.0", "--date", "2027-02-29"),
+    ("--version", "2.2.0", "--date", "20270201"),
+])
 def test_bad_version_or_date_is_refused(tmp_path: Path, args: tuple[str, ...]) -> None:
     root = repo(tmp_path, {"5100-a.md": "- a\n"})
     assert run(root, "fold", *args).returncode == 1
     assert (root / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+    assert (root / "changelog.d/5100-a.md").read_text() == "- a\n"
+
+
+def test_leap_day_and_semver_suffixes_are_preserved(tmp_path: Path) -> None:
+    root = repo(tmp_path, {"entry.md": "- versioned"})
+    version = "0.3.0-rc-test.1+build.007"
+    result = run(root, "fold", "--version", version, "--date", "2028-02-29")
+    assert result.returncode == 0, result.stderr
+    assert f"## [{version}] - 2028-02-29" in (root / "CHANGELOG.md").read_text()
 
 
 def test_check_counts_valid_fragments(tmp_path: Path) -> None:

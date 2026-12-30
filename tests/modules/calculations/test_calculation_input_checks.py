@@ -78,8 +78,8 @@ BAD = [
     ("324", lambda: dr.jacobsen_suppression_damage_ratio(0.5, -1.0), "suppression_effectiveness"),
     ("324", lambda: dr.jacobsen_suppression_damage_ratio(-0.5, 0.5), "unsuppressed_damage"),
     ("324", lambda: dr.jacobsen_suppression_damage_ratio(NAN, 0.5), "unsuppressed_damage"),
-    # #325 buckled riser, missing weight or length
-    ("325", lambda: dr.kim_natural_frequency_with_pressure(0.1, 20000.0, 0.0, 100.0, 5000.0, 100000.0), "buckled"),
+    # #325 negative radicand, missing weight or length
+    ("325", lambda: dr.kim_natural_frequency_with_pressure(0.1, 20000.0, 0.0, 100.0, 5000.0, 100000.0), "negative radicand"),
     ("325", lambda: _kim(riser_weight_lbf=0.0), "riser_weight_lbf"),
     ("325", lambda: _kim(riser_length_ft=0.0), "riser_length_ft"),
     ("325", lambda: _kim(riser_length_ft=NAN), "riser_length_ft"),
@@ -204,7 +204,7 @@ def test_valid_result_unchanged(name):
         assert result == pytest.approx(expected, rel=1e-15, abs=0.0)
 
 
-def test_kim_at_the_buckling_limit_returns_zero():
+def test_kim_at_exact_cancellation_returns_zero():
     # 1 + (0 - p) * A / (W / pi^2) = 0 exactly when p * A = W / pi^2
     weight = 1e6
     area = 10.0

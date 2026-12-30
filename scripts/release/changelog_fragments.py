@@ -36,7 +36,14 @@ UNRELEASED = "## [Unreleased]"
 # Files in changelog.d that are not fragments.
 NOT_FRAGMENTS = {"README.md"}
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.md$")
-VERSION = re.compile(r"^\d+\.\d+\.\d+(?:[-.+][0-9A-Za-z.]+)?$")
+# Numeric core and prerelease identifiers forbid leading zeros. Build IDs allow them.
+NUMBER = r"(?:0|[1-9][0-9]*)"
+PRERELEASE = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+VERSION = re.compile(
+    rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+    rf"(?:-{PRERELEASE}(?:\.{PRERELEASE})*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
 
 
 class FragmentError(ValueError):
@@ -53,10 +60,13 @@ def fragment_paths(directory: Path) -> list[Path]:
     """Every fragment file, sorted by name. A missing directory holds none."""
     if not directory.is_dir():
         return []
-    return sorted(
-        (p for p in directory.iterdir() if p.is_file() and p.name not in NOT_FRAGMENTS and not p.name.startswith(".")),
-        key=lambda p: p.name,
-    )
+    paths = []
+    for path in sorted(directory.iterdir(), key=lambda p: p.name):
+        if path.is_dir():
+            raise FragmentError(f"{path.name}: keep fragments directly in changelog.d (replace '/' with '-')")
+        if path.is_file() and path.name not in NOT_FRAGMENTS and not path.name.startswith("."):
+            paths.append(path)
+    return paths
 
 
 def read_fragment(path: Path) -> Fragment:
@@ -79,10 +89,16 @@ def read_fragment(path: Path) -> Fragment:
         raise FragmentError(f"{path.name}: start with a list item ('- module (#N): ...'), "
                             "optionally after one '### Title' line")
     for number, line in enumerate(lines[first:], first + 1):
-        if line.startswith("#"):
-            raise FragmentError(f"{path.name}:{number}: no further headings; fold places the entry under its section")
         if line.startswith(("<<<<<<<", ">>>>>>>", "=======")):
             raise FragmentError(f"{path.name}:{number}: conflict marker")
+        # Markdown permits up to three spaces before a heading or its underline.
+        underlined = (
+            number > first + 1
+            and lines[number - 2].strip()
+            and re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", line)
+        )
+        if line.startswith("#") or re.match(r" {1,3}#{1,6}(?:[ \t]|$)", line) or underlined:
+            raise FragmentError(f"{path.name}:{number}: no further headings; fold places the entry under its section")
     return Fragment(path, text)
 
 
@@ -109,8 +125,15 @@ def fold_text(changelog: str, fragments: list[Fragment], version: str | None = N
         raise FragmentError(f"CHANGELOG.md has no '{UNRELEASED}' heading") from None
     body = [f.text for f in fragments]
     head, rest = lines[: start + 1], lines[start + 1:]
+    if date is not None:
+        try:
+            parsed = _dt.date.fromisoformat(date)
+        except ValueError:
+            raise FragmentError(f"invalid calendar date {date!r}, expected YYYY-MM-DD") from None
+        if parsed.isoformat() != date:
+            raise FragmentError(f"date {date!r} is not YYYY-MM-DD")
     if version is not None:
-        if not VERSION.match(version):
+        if not VERSION.fullmatch(version):
             raise FragmentError(f"version {version!r} is not MAJOR.MINOR.PATCH")
         heading = f"## [{version}] - {date or _dt.date.today().isoformat()}"
         if any(line.strip().startswith(f"## [{version}]") for line in lines):
@@ -153,8 +176,6 @@ def main(argv: list[str] | None = None) -> int:
             count = len(read_fragments(directory))
             print(f"{count} changelog fragment(s) valid")
             return 0
-        if args.date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
-            raise FragmentError(f"date {args.date!r} is not YYYY-MM-DD")
         count = len(fragment_paths(directory))
         text = fold(changelog, directory, args.version, args.date, args.dry_run)
     except FragmentError as exc:

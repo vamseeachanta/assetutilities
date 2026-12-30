@@ -81,7 +81,8 @@ def guard_pressure_boundary(screen, public_module):
         if compression > reference:
             raise ValueError(
                 "internal_pressure_psi gives a negative radicand. The legacy "
-                "screen indicates a buckled riser (assetutilities #325)"
+                "model gives no real frequency with the assumed W/pi² reference force "
+                "(assetutilities #325)"
             )
         if compression == reference:
             # Exact decimal cancellation leaves a zero radicand, whatever
@@ -93,9 +94,29 @@ def guard_pressure_boundary(screen, public_module):
 
     # Pickle must look up the guarded function at its public import path.
     checked.__module__ = public_module
-    checked.__doc__ = (
-        "Legacy screen (#325). The Kim attribution is unverified. The sign "
-        "of the radicand is checked against the decimal pressure and area "
-        "inputs using the original reference force in lbf.\n\n" + (screen.__doc__ or "")
-    )
+    # The pinned engine's docstring draws a physical conclusion from the sign.
+    checked.__doc__ = """Return the legacy pressure-adjusted frequency in Hz (#325).
+
+    The assumed reference force is W/pi² in lbf. Its attribution to Kim
+    (1975) is unverified. The model multiplies the vacuum frequency by
+    sqrt(1 + (external pressure - internal pressure) * area / reference force).
+
+    All inputs must be finite. The decimal pressure and area inputs
+    determine the sign of the radicand.
+
+    Args:
+        fn_vacuum_hz: Positive vacuum frequency in Hz.
+        internal_pressure_psi: Non-negative bore pressure in psi.
+        external_pressure_psi: Non-negative external pressure in psi.
+        pipe_cross_section_in2: Non-negative bore area in square inches.
+        riser_length_ft: Positive suspended length in ft, checked but unused.
+        riser_weight_lbf: Positive total weight W in lbf.
+
+    Returns:
+        Adjusted frequency in Hz, zero at exact cancellation.
+
+    Raises:
+        ValueError: Invalid input or a negative radicand. With a negative
+            radicand the model gives no real frequency.
+    """
     return checked
