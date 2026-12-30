@@ -20,7 +20,7 @@ What counts as stated:
 - **Unit of the return value.** The text under ``Returns:``, or the summary
   line when there is no ``Returns:`` section, names a unit in the same way.
   Only numeric return annotations (and none) are checked.
-- **Reference.** The docstring has a line that starts with ``Reference``,
+- **Reference.** The docstring has a nonempty section headed ``Reference``,
   ``References``, ``Ref``, ``Source`` or ``Standard``, or it cites a
   standard (``API``, ``DNV``, ``ISO``, ``ASME``, ``BS``, ``NORSOK`` and the
   others in ``_STANDARD``) or an author and year (``Achenbach, 1968``).
@@ -179,8 +179,8 @@ _NO_UNIT = re.compile(
 _TOKEN = re.compile(r"[^\s,;:()\[\]{}=]+")
 _EXPONENT = re.compile(r"(\^?-?[0-9]+|[²³⁻¹])+$")
 
-_REFERENCE_LINE = re.compile(
-    r"^\s*(references?|ref\.?|sources?|standards?)\b\s*:?", re.IGNORECASE | re.MULTILINE
+_REFERENCE_HEADING = re.compile(
+    r"(?:references?|ref\.?|sources?|standards?)\s*(?::(.*))?", re.IGNORECASE
 )
 _STANDARD = re.compile(
     r"\b(API|DNV|DNVGL|ISO|ASME|BS|EN|NORSOK|ABS|IEC|ASTM|AISC|NACE|ITTC|NIST|OCIMF"
@@ -193,7 +193,7 @@ _AUTHOR_YEAR = re.compile(
 
 _SECTION = re.compile(
     r"^\s*(Args|Arguments|Parameters|Returns?|Yields|Raises|Notes?|Examples?|"
-    r"References?|Attributes|See Also|Warnings?)\s*:?\s*$"
+    r"Attributes|See Also|Warnings?)\s*:?\s*$"
 )
 _NUMERIC = (float, int)
 
@@ -225,10 +225,14 @@ def states_unit(text: str) -> bool:
     return any(_is_unit_token(tok) for tok in _TOKEN.findall(text))
 
 
-def states_reference(doc: str) -> bool:
-    """True when the docstring has a reference line, a standard or an author-year."""
+def states_reference(doc: str, sections: dict[str, list[str]] | None = None) -> bool:
+    """True for a nonempty reference section, a standard or an author-year."""
+    if sections is None:
+        sections = _sections(doc)
     return bool(
-        _REFERENCE_LINE.search(doc) or _STANDARD.search(doc) or _AUTHOR_YEAR.search(doc)
+        any(line.strip() for line in sections.get("references", []))
+        or _STANDARD.search(doc)
+        or _AUTHOR_YEAR.search(doc)
     )
 
 
@@ -239,6 +243,11 @@ def _sections(doc: str) -> dict[str, list[str]]:
     lines = doc.splitlines()
     for i, line in enumerate(lines):
         if set(line.strip()) == {"-"}:  # NumPy underline
+            continue
+        reference = _REFERENCE_HEADING.fullmatch(line)
+        if reference:
+            current = "references"
+            out.setdefault(current, []).append(reference.group(1) or "")
             continue
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         match = _SECTION.match(line)
@@ -326,7 +335,7 @@ def check(func) -> list[str]:
         text = " ".join(sections.get("returns") or sections["summary"][:1])
         if not states_unit(text):
             problems.append("return: no unit")
-    if not states_reference(doc):
+    if not states_reference(doc, sections):
         problems.append("no reference line")
     return problems
 
@@ -482,6 +491,29 @@ def _numpy_style(depth, salinity_ppt):
 )
 def test_checker_rules(func, expected):
     assert check(func) == expected
+
+
+@pytest.mark.parametrize("heading", ["Reference", "Source"])
+def test_reference_units_do_not_supply_return_unit(monkeypatch, heading):
+    doc = _no_return_unit.__doc__.replace(
+        "Source: API RP 2A.", f"{heading}: derived from pressure (Pa) times area (m²)."
+    )
+    monkeypatch.setattr(_no_return_unit, "__doc__", doc)
+    assert check(_no_return_unit) == ["return: no unit"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Standard deviation of stress in MPa.",
+        "Reference stress in MPa.",
+        "Return a stress in MPa.\n\n    Reference:",
+    ],
+)
+def test_prose_and_empty_headings_are_not_references(monkeypatch, text):
+    doc = _no_reference.__doc__.replace("Return a stress in MPa.", text)
+    monkeypatch.setattr(_no_reference, "__doc__", doc)
+    assert check(_no_reference) == ["no reference line"]
 
 
 @pytest.mark.parametrize(

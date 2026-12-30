@@ -1,0 +1,1 @@
+- The calculation docstring check now keeps reference units out of return values and rejects empty reference headings and ordinary prose as sources (#283).
