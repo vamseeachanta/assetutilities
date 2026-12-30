@@ -226,6 +226,7 @@ def test_gates_runner_routing(
         ("workflow_dispatch", "refs/heads/main"),
         ("workflow_dispatch", "refs/heads/Main"),
         ("workflow_dispatch", "refs/heads/MAIN"),
+        ("workflow_dispatch", "refs/heads/main-extra"),
         ("workflow_dispatch", "refs/tags/main"),
     ],
 )
@@ -764,8 +765,10 @@ def test_push_keeps_only_selected_case_timings(tmp_path: Path) -> None:
     "families,expected",
     [
         ("Liberation Sans Narrow", 1),
+        ("Other Liberation Sans", 1),
         ("Liberation Sans", 0),
         ("Other,Liberation Sans", 0),
+        ("Other,Liberation Sans,Third", 0),
     ],
 )
 def test_nightly_pool_requires_liberation_sans(families, expected):
