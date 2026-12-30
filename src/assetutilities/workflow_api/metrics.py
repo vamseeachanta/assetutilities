@@ -161,7 +161,9 @@ def make_metric_definition(
       lists and tuples with at least one non-blank text or finite numeric
       value. Null entries may accompany content. Booleans are refused.
     - Interval rules require two ordered decimal endpoints separated by
-      ``..``, without spaces, brackets or exponents.
+      ``..``, without spaces, brackets or exponents. Descriptive rules must
+      not contain ``..`` or be enclosed in parentheses or square brackets
+      (including mixed or reversed brackets), regardless of separator.
     - ``metric_id`` MUST be whole-prefix-owned by ``algorithm_id`` (single owner).
     - ``metric_definition_id`` is an :func:`identity.canonical_digest` binding
       metric_id + algorithm_id + definition_version + the full body; a changed field
@@ -191,10 +193,14 @@ def make_metric_definition(
             "(directionality is ALWAYS required -- use 'none' when not meaningful)"
         )
     interval = _INTERVAL_RULE.fullmatch(quality_rule)
+    stripped = quality_rule.strip()
     if interval:
         if Decimal(interval.group(1)) > Decimal(interval.group(2)):
             raise MetricsError(f"quality_rule interval {quality_rule!r} is empty")
-    elif ".." in quality_rule or re.fullmatch(r"\s*\[[^,]+,[^,]+\]\s*", quality_rule):
+    elif ".." in quality_rule or (
+        stripped.startswith(("[", "]", "("))
+        and stripped.endswith(("]", "[", ")"))
+    ):
         raise MetricsError(f"malformed quality_rule interval {quality_rule!r}")
     if not is_owned_prefix(metric_id, algorithm_id):
         raise MetricsError(
