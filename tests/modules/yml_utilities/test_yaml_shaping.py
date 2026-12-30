@@ -52,3 +52,54 @@ def test_shaping_emits_scalar_pairs_in_flow_style(tmp_path):
     text = destination.read_text(encoding="utf-8-sig")
     assert "- [1, 2]" in text
     assert "- [3, 4]" in text
+
+
+def test_failed_dump_preserves_previous_yaml(tmp_path):
+    import numpy as np
+    from ruamel.yaml.representer import RepresenterError
+
+    path = tmp_path / "load.yml"
+    path.write_bytes(b"load_kN: 80\n")
+    with pytest.raises(RepresenterError):
+        save_yml({"load_kN": np.float64(12.5)}, path)
+    assert path.read_bytes() == b"load_kN: 80\n"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_read_only_yaml_is_not_replaced(tmp_path):
+    path = tmp_path / "load.yml"
+    path.write_bytes(b"load_kN: 80\n")
+    path.chmod(0o444)
+    try:
+        with pytest.raises(PermissionError):
+            save_yml({"load_kN": 10}, path)
+        assert path.read_bytes() == b"load_kN: 80\n"
+        assert list(tmp_path.iterdir()) == [path]
+    finally:
+        path.chmod(0o600)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"mode": "r"}, {"encoding": None}, {"newline": None}],
+)
+def test_invalid_atomic_write_options_do_not_replace_output(tmp_path, options):
+    from assetutilities.common._atomic import atomic_open
+
+    path = tmp_path / "load.yml"
+    path.write_bytes(b"load_kN: 80\n")
+    with pytest.raises(ValueError):
+        with atomic_open(path, **options):
+            pass
+    assert path.read_bytes() == b"load_kN: 80\n"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_blank_atomic_destination_is_refused(tmp_path, monkeypatch):
+    from assetutilities.common._atomic import atomic_open
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError):
+        with atomic_open("   "):
+            pass
+    assert not list(tmp_path.iterdir())

@@ -42,10 +42,11 @@ class FromString:
         return new_string
 
     def get_value_by_delimiter(self, cfg: dict[str, Any]) -> Any:
-        """Select a one-based integer field in delimited text.
+        """Read a one-based Python or NumPy integer column from delimited text.
 
-        Supply text, a nonempty delimiter (space splits on whitespace),
-        an integer column from 1 through the field count and a data type.
+        Supply a mapping with text, delimiter, column and data_type. A
+        space splits on whitespace. Other nonempty delimiters split literally.
+        The column must be between 1 and the field count, inclusive.
         Use float for finite ASCII decimal or scientific notation and
         str or string for unconverted text.
         """
