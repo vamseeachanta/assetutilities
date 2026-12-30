@@ -1,8 +1,9 @@
 """Read back synthetic load cases through the public report generator."""
 
+import multiprocessing
 import os
 import stat
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextvars import Context
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -252,6 +253,37 @@ def test_only_contexts_without_a_selection_follow_the_latest_report():
     assert Context().run(DocumentDOM.current) is second
     first.select()
     assert other.run(DocumentDOM.current) is second
+
+
+def _run_trial_before_report(tmp_path):
+    from assetutilities.common.reportgen import explain_function
+
+    @explain_function()
+    def check(case, load_kn):
+        status = "PASS" if load_kn <= 150 else "FAIL"
+        return f"{case} {load_kn / 150:.2f} {status}"
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(check, "Trial", 75).result() == "Trial 0.50 PASS"
+        generator = ReportGenerator()
+        generator.initialize_from_config(config(tmp_path, []))
+        generator.dom.switch_to_section("Results")
+        assert check("LC1", 90) == "LC1 0.60 PASS"
+        assert pool.submit(check, "LC2", np.int32(180)).result() == "LC2 1.20 FAIL"
+        generator.flush_report()
+
+
+def test_reused_worker_follows_first_report_after_trial(tmp_path):
+    # Start with no report, regardless of selections made by earlier tests.
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn")
+    ) as process:
+        process.submit(_run_trial_before_report, tmp_path).result()
+
+    text = (tmp_path / "loads.out.md").read_text()
+    assert text.count("LC1 0.60 PASS") == 1
+    assert text.count("LC2 1.20 FAIL") == 1
+    assert "Trial" not in text
 
 
 def test_reused_worker_follows_reports_without_configured_sections(tmp_path):

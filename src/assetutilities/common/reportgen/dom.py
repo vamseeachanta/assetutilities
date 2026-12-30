@@ -39,7 +39,7 @@ class DocumentDOM:
     LATEX_DELIM: str = "$"
 
     _active = ContextVar("active_report")
-    _last_selected: Optional["DocumentDOM"] = None
+    _shared: "DocumentDOM"
     _local_only = ContextVar("local_report_selection_only", default=False)
 
     @classmethod
@@ -51,21 +51,14 @@ class DocumentDOM:
 
     @classmethod
     def current(cls) -> "DocumentDOM":
-        """Use the local selection, or the last selected report in a new context.
-
-        Leave the fallback unbound so a reused worker follows later selections.
-        Only create a report if no context has selected one yet.
-        """
-        document = cls._active.get(cls._last_selected)
-        if document is None:
-            return cls().select()
-        return document
+        """Return the local selection or the shared document without binding it."""
+        return cls._active.get(cls._shared)
 
     def select(self) -> "DocumentDOM":
         """Select this document locally and for workers without a selection."""
         self._active.set(self)
         if not self._local_only.get():
-            DocumentDOM._last_selected = self
+            DocumentDOM._shared = self
         return self
 
     def __init__(self):
@@ -258,9 +251,5 @@ class DocumentDOM:
         )
 
 
-"""
-
-untracked (in git) issues and backlog
-
-
-"""
+# Calls before the first selection share a document without selecting it.
+DocumentDOM._shared = DocumentDOM()

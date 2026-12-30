@@ -91,8 +91,9 @@ it. Constructing a generator or rejecting its configuration leaves the
 selection unchanged.
 
 `@explain_function()` uses the local selection first. A worker without one
-uses the report most recently selected in any context. If no report has ever
-been selected, the first decorated call creates and selects a document.
+uses the most recently selected report. Before the first selection, calls
+go to a shared temporary document. A trial call leaves the worker free to
+follow the first configured report. The trial stays out of that report.
 
 For one shared report, select the section before submitting work and wait for
 all calls to finish before flushing. A reused worker follows later selections
