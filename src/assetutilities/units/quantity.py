@@ -61,6 +61,8 @@ class ProvenanceEntry:
 class TrackedQuantity:
     """A pint.Quantity wrapper that records provenance for every operation.
 
+    Magnitudes must be finite, unmasked real scalars, sequences or arrays.
+    Absolute temperatures start at zero kelvin. Temperature differences are signed.
     Arithmetic returns a new quantity with one more step in its history.
     Comparisons convert units and leave the history out, so 1 m equals 100 cm.
     Array quantities compare element by element, as NumPy arrays do.
@@ -78,6 +80,7 @@ class TrackedQuantity:
         registry: Any = None,
     ) -> None:
         ureg = registry or get_registry()
+        check_magnitude("value", value)
         self._quantity = ureg.Quantity(value, unit)
         _check_quantity("value", self._quantity)
         self._provenance: list[ProvenanceEntry] = [

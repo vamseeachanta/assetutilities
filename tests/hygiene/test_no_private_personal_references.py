@@ -7,6 +7,7 @@ the words out of plain-text search but do not make them confidential.
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import re
@@ -33,9 +34,12 @@ CLIENT_RULE = "client-reference"
 def _contains_name(
     data: bytes, digests: tuple[tuple[int, str], ...] = PRIVATE_NAME_DIGESTS
 ) -> bool:
-    if b"\0" in data:
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = data.decode("utf-16", errors="replace")
+    elif b"\0" in data:
         return False
-    text = data.decode("utf-8", errors="surrogateescape")
+    else:
+        text = data.decode("utf-8", errors="surrogateescape")
     return any(
         hashlib.sha256(word.casefold()[:length].encode("utf-8")).hexdigest() == digest
         for word in set(re.findall(r"[^\W_]+", text))
@@ -88,6 +92,17 @@ def test_tracked_text_and_paths_have_no_client_reference() -> None:
     matches = _private_name_files(ROOT, CLIENT_REFERENCE_DIGESTS)
     if matches:
         pytest.fail(f"{CLIENT_RULE}: " + ", ".join(matches), pytrace=False)
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_utf16_task_author(encoding: str) -> None:
+    task = ROOT / "docs/sub_ci-cd/scheduled_task.xml"
+    xml = task.read_text(encoding="utf-16")
+    xml, count = re.subn(r"<Author>.*?</Author>", "<Author>restricted</Author>", xml)
+    assert count == 1
+    data = ("\ufeff" + xml).encode(encoding)
+    digest = hashlib.sha256(b"restricted").hexdigest()
+    assert _contains_name(data, ((10, digest),))
 
 
 @pytest.mark.parametrize(

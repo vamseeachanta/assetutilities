@@ -70,6 +70,18 @@ def test_custom_unit_round_trip_reports_its_source(unit):
     assert back["result"]["value"] == pytest.approx(2.5, rel=1e-12)
 
 
+def test_us_therm_does_not_claim_the_custom_therm_source():
+    # NIST SP 811, Appendix B.8 distinguishes the US therm.
+    out = convert(1, "US_therm", "J")
+    assert out["result"]["value"] == pytest.approx(105_480_400)
+    assert out["custom_units"] == []
+
+
+def test_prefixed_custom_therm_keeps_its_source():
+    out = convert(1, "J", "ktherm")
+    assert [u["unit"] for u in out["custom_units"]] == ["therm"]
+
+
 def test_tcf_is_a_billion_mcf():
     assert convert(1, "TCF", "MCF")["result"]["value"] == pytest.approx(1e9)
 

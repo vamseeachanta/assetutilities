@@ -212,9 +212,14 @@ def test_no_caveats_cli_fails(tmp_path):
 def test_pipeline_discloses_simplified_expressions(built):
     html = (built / "pipeline_dnv.html").read_text(encoding="utf-8")
     guide = (ROOT / "docs/api/gallery-guide.md").read_text(encoding="utf-8")
+    from assetutilities.calculations import pipeline_dnv
+
+    for text in (html, guide, pipeline_dnv.__doc__):
+        assert "assumed" in text.lower()
+        assert all(clause in text for clause in ("D201", "D202", "D605"))
     for text in (html, guide):
         assert "library-simplified" in text
-        assert "do not reproduce" in text
+        assert "equation comparisons are assumed" in text
         assert "burst and combined-loading" in text
     for row in payload(built, "pipeline_dnv")["containment"]:
         assert "library-simplified burst" in row["basis"]

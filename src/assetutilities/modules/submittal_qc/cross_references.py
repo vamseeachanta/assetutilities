@@ -39,6 +39,8 @@ def _rows(table: Any, label: str, fields: list[str]) -> list[Mapping[str, Any]]:
         repeated = sorted({c for c in table.columns[table.columns.duplicated()] if c in fields})
         if repeated:
             raise ValueError(f"{label} has repeated column(s) {repeated}")
+        if not len(table.columns):
+            return [{} for _ in table.index]
         return table.to_dict("records")
     if isinstance(table, (str, bytes, Mapping)) or not isinstance(table, Iterable):
         raise ValueError(f"{label} must be a DataFrame or a list of dicts, got {table!r}")
