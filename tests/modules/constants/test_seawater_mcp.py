@@ -42,10 +42,10 @@ def test_fixture_case(case):
 
 
 def test_ittc_point_is_closer_than_the_stated_tolerance():
-    # The issue's test case: kinematic viscosity about 1.1883e-6 m2/s.
+    # ITTC 2011 Table 4 at 15 degC and 35 g/kg.
     # The pre-#285 salinity factor gave 1.1582e-6 (2.5 % low); this guards it.
     nu = mcp_tool(BASE)["result"]["kinematic_viscosity_m2_s"]
-    assert abs(nu / 1.1883e-6 - 1.0) < 0.002
+    assert abs(nu / 1.1889e-6 - 1.0) < 0.001
 
 
 def test_fixture_names_this_tool():
@@ -106,3 +106,33 @@ def test_non_object_payload_is_refused():
 def test_range_limits_are_accepted_not_clipped():
     out = mcp_tool({"temperature_c": 40, "salinity_g_per_kg": 42})
     assert out["inputs"] == {"temperature_c": 40.0, "salinity_g_per_kg": 42.0}
+
+
+def test_reference_composition_at_practical_salinity_35():
+    from assetutilities.constants.seawater import seawater_kinematic_viscosity
+
+    # TEOS-10 uPS, UNESCO paper 44 and Sharqawy et al. (2010), Eqs. 22-23.
+    result = mcp_tool({**BASE, "salinity_g_per_kg": 35.16504})["result"]
+    assert result["density_kg_m3"] == pytest.approx(1025.972754, abs=1e-6)
+    assert result["dynamic_viscosity_pa_s"] == pytest.approx(0.001220278741, abs=1e-12)
+    nu = 1.189387083e-6
+    assert result["kinematic_viscosity_m2_s"] == pytest.approx(nu, abs=1e-15)
+    assert seawater_kinematic_viscosity(15, 35) == pytest.approx(nu, abs=1e-15)
+
+
+def test_ittc_comparison_uses_table_4_and_reference_salinity():
+    from assetutilities.constants import seawater, seawater_mcp
+
+    nu = mcp_tool(BASE)["result"]["kinematic_viscosity_m2_s"]
+    deviation = (nu / 1.1889e-6 - 1) * 100
+    for doc in (seawater.seawater_dynamic_viscosity.__doc__, seawater_mcp.__doc__):
+        assert "1.1889e-6" in doc
+        assert f"{deviation:.4f} %" in doc
+
+
+def test_pure_water_method_and_derived_uncertainty():
+    out = mcp_tool({**BASE, "salinity_g_per_kg": 0})
+    assert out["result"]["dynamic_viscosity_pa_s"] == pytest.approx(0.001137723419, abs=1e-12)
+    assert "23" in out["method"]["dynamic_viscosity"]
+    assert "1.5 %" in out["tolerance"]["dynamic_viscosity_pa_s"]
+    assert "density" in out["tolerance"]["kinematic_viscosity_m2_s"]

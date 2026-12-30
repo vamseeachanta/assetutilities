@@ -3,7 +3,6 @@
 import importlib.util
 import json
 import re
-import tomllib
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -175,37 +174,31 @@ def test_reused_work_directory_rejects_undeclared_requirements(tmp_path):
     assert after == before
 
 
-@pytest.mark.parametrize(
-    "requirement",
-    [
-        'argparse;python_version<"2.7"\n',
-        "requests==2.28.0 \\\n    --hash=sha256:abcd\n",
-    ],
-    ids=["quoted-marker", "continuation"],
-)
-def test_documented_unescaped_requirement_limit(tmp_path, requirement):
-    # The current writer interpolates strings without TOML escaping.
-    # These supported requirement-file forms therefore fail TOML parsing.
-    case = {"name": "TOML escaping limit", "files": {"requirements.txt": requirement}}
-    with pytest.raises(tomllib.TOMLDecodeError):
+def test_quoted_marker_round_trips(tmp_path):
+    marker = 'argparse;python_version<"2.7"'
+    case = {"name": "Quoted marker", "files": {"requirements.txt": marker}}
+    actual = builder.compute_case(tmp_path / "case", case)
+    assert actual["generated_runtime"] == [marker]
+
+
+@pytest.mark.parametrize("suffix", [" --hash=sha256:abcd", " \\\n    --hash=sha256:abcd"])
+def test_unsupported_pip_options_stop_generation(tmp_path, suffix):
+    case = {"name": "Hash option", "files": {"requirements.txt": "requests==2.28.0" + suffix}}
+    with pytest.raises(ValueError, match="requirements.txt"):
         builder.compute_case(tmp_path / "case", case)
+    assert not (tmp_path / "case" / "pyproject.toml").exists()
 
 
-def test_hash_options_and_distribution_aliases_remain_strings(tmp_path):
+def test_distribution_aliases_remain_strings(tmp_path):
     case = {
         "name": "String identity limits",
-        "files": {
-            "requirements.txt": (
-                "Foo_Bar==1.0\nfoo-bar==1.0\n" "requests==2.28.0 --hash=sha256:abcd\n"
-            )
-        },
+        "files": {"requirements.txt": "Foo_Bar==1.0\nfoo-bar==1.0\n"},
     }
     actual = builder.compute_case(tmp_path / "case", case)
-    # The two spellings remain 2 strings; the hash-bearing line adds 1: 2+1=3.
-    expected = ["Foo_Bar==1.0", "foo-bar==1.0", "requests==2.28.0 --hash=sha256:abcd"]
+    expected = ["Foo_Bar==1.0", "foo-bar==1.0"]
     assert actual["runtime"] == expected
     assert sorted(actual["generated_runtime"]) == expected
-    assert actual["runtime_count"] == actual["distinct_count"] == 3
+    assert actual["runtime_count"] == actual["distinct_count"] == 2
 
 
 @pytest.mark.slow  # 8 to 33 s on the GitHub runner: starts Chrome

@@ -176,3 +176,28 @@ class TestDeprecationShims:
         for module in (materials, casing_grades, pipeline_dnv, casing_pipe):
             with pytest.raises(AttributeError):
                 getattr(module, "NOT_A_NAME")
+
+
+@pytest.mark.parametrize("field", ["smys_pa", "smus_pa"])
+@pytest.mark.parametrize("bad", [float("inf"), float("nan"), 0, -1, True])
+def test_invalid_specified_strength(field, bad):
+    values = {"smys_pa": 360e6, "smus_pa": 460e6, field: bad}
+    with pytest.raises(ValueError, match=field):
+        SteelGrade("G", reference="caller", **values)
+
+
+def test_only_ultimate_strength_can_be_unpublished():
+    assert SteelGrade("G", 360e6, None, "caller").smus_pa is None
+    with pytest.raises(ValueError, match="smys_pa"):
+        SteelGrade("G", None, 460e6, "caller")
+
+
+@pytest.mark.parametrize("field", ["smys_pa", "smus_pa"])
+def test_duration_is_not_a_strength(field):
+    import numpy as np
+
+    values = {"smys_pa": np.int32(360_000_000), "smus_pa": np.int32(460_000_000)}
+    SteelGrade("G", reference="caller", **values)
+    values[field] = np.timedelta64(2, "ns")
+    with pytest.raises(ValueError, match=field):
+        SteelGrade("G", reference="caller", **values)

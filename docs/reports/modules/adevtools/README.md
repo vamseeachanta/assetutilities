@@ -17,9 +17,9 @@
 - Acceptance limits: counts and rebuild comparisons require exact equality.
   Evidence covers the supplied input strings and the chart-name check only.
   Package resolution, installation acceptance, performance, comment saving and
-  other browsers remain unevaluated. Quoted markers and continuation lines can
-  produce invalid TOML; hash options and alternate package spellings remain
-  literal strings.
+  other browsers remain unevaluated. Quoted markers round-trip through TOML.
+  Hash options and continuation lines stop generation. Alternate package
+  spellings count separately.
 
 ## Rebuild and checks
 

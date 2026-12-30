@@ -85,7 +85,7 @@ $POINTS
 <p>For the supplementary inch and bar checks, the cited definitions are combined with decimal prefixes. Their arithmetic is <var>l</var><sub>mm</sub> = <var>l</var><sub>in</sub> × <var>c</var><sub>m/in</sub> / <var>c</var><sub>m/mm</sub> and <var>p</var><sub>MPa</sub> = <var>p</var><sub>bar</sub> × <var>c</var><sub>Pa/bar</sub> / <var>c</var><sub>Pa/MPa</sub>. Here <var>p</var> denotes pressure and each <var>c</var> carries the units indicated by its subscript. The factors are given in <a href="#ref-nist">Reference 1, Appendix B.8 and Section 4.3, Table 5</a> and reproduced with locators in <a href="#source-register">Table A1</a>.</p>
 <h3>4.2 Comparison criteria</h3>
 <p>The hand-calculated anchors are compared with an absolute tolerance of 10<sup>−12</sup> in their respective output units. Rounded chart payloads are compared with a tolerance of 10<sup>−10</sup> m. These are report-test criteria selected to detect changed arithmetic while allowing binary floating-point rounding; the tests are identified in <a href="#repository-records">Section 9.2</a>.</p>
-<p>The unrounded length is retained in the calculation payload. Its rounded display follows <a href="#ref-nist">Reference 1, Appendix B.7.2</a>. The additional arithmetic digits do not establish measurement precision. Finite numeric input is ASSUMED - to be confirmed at the calling interface, because the conversion functions do not enforce an input-validation policy.</p>
+<p>The unrounded length is retained in the calculation payload. Its rounded display follows <a href="#ref-nist">Reference 1, Appendix B.7.2</a>. The additional arithmetic digits do not establish measurement precision. Conversions accept finite real scalars and numeric NumPy arrays. Flags, durations, complex values and masked entries are refused. Callers provide the units.</p>
 </section>
 <section id="method">
 <h2>5 Methodology and Interfaces</h2>
@@ -123,9 +123,9 @@ $POINTS
 <h2>8 Limits and Recommendations</h2>
 <p>The limits of use are defined by the arithmetic interface and available source evidence. Recommendations are tied to the documented behaviour and open-source conversion guidance.</p>
 <h3>8.1 Limits of use</h3>
-<p>Unit labels, dimensional compatibility, finite-input checks, measurement uncertainty and physically admissible signs are not enforced by the conversion helpers. Incorrectly labelled inputs therefore remain a caller risk. The pressure reciprocal is stored with finite decimal precision; the scope of the exact-definition example is not extended to every pressure route.</p>
-<p>The seawater functions describe a surface-pressure envelope, while hydrostatic pressure uses a fixed nominal density. Input bounds are documented without runtime guards. Correlation accuracy and numerical validity outside the documented envelope remain NOT_EVALUATED here. Numerical envelope values are not adopted as operating limits because the cited scientific source has not been opened for this report.</p>
-<p>Material records and environmental scalars are not a substitute for a supplied material specification or site basis. Record immutability does not prevent registry mutation. A missing steel key returns no record, so a result check is required before field access. The scientific attribution and grade consistency concerns in the repository pack remain unresolved by this documentation.</p>
+<p>The conversion helpers check finite inputs, nonnegative mass and depth, and absolute temperature limits. Callers supply units and measurement uncertainty. Incorrectly labelled inputs therefore remain a caller risk. The pressure reciprocal is stored with finite decimal precision; the scope of the exact-definition example is not extended to every pressure route.</p>
+<p>The seawater functions describe a surface-pressure envelope, while hydrostatic pressure uses a fixed nominal density. Density and kinematic viscosity take practical salinity. Dynamic viscosity and the MCP input take salinity in g/kg. All check the input ranges before calculation. Correlation accuracy and numerical validity outside the documented envelope remain NOT_EVALUATED here. Numerical envelope values are not adopted as operating limits because the cited scientific source has not been opened for this report.</p>
+<p>Material records and environmental scalars are not a substitute for a supplied material specification or site basis. Steel records require finite positive specified strengths. Callers can still modify their grade tables. A missing steel key returns no record, so a result check is required before field access. The scientific attribution and grade consistency concerns in the repository pack remain unresolved by this documentation.</p>
 <h3>8.2 Recommendations</h3>
 <p>For immediate conversion use, explicit source and target units are to be recorded at the calling interface and finite inputs are to be checked before arithmetic. Rounding is to be selected for the actual measurement precision and intended use, following <a href="#ref-nist">Reference 1, Sections 7.9 and B.7.2</a>. The unrounded value is to be preserved for subsequent calculations.</p>
 <p>Before either parallel grade representation is used for material selection, the maintainer is to reconcile its basis against the applicable specification and add a cross-representation assertion. Before seawater outputs are used in an engineering assessment, the applicable correlation, pressure convention and source envelope are to be established and checked at the interface. These actions follow the implementation gaps documented in <a href="#repository-records">Section 9.2</a>; design acceptance remains NOT_EVALUATED until that evidence is supplied.</p>
@@ -156,7 +156,7 @@ $POINTS
 <div class="table-wrap"><table><caption>Data register. No missing physical quantity is assigned a numerical value.</caption><thead><tr><th>Item</th><th>Disposition</th><th>Basis or action</th></tr></thead><tbody>
 <tr><td>Published input and rounded presentation</td><td>$LENGTH_FT ft; $ROUNDED_M m</td><td>Reference 1, Appendix B.7.2. The calculation output is $LENGTH_M m.</td></tr>
 <tr><td>Supplementary unit inputs</td><td>$INCH in; $BAR bar</td><td>Selected unit-identity checks using Reference 1, Appendix B.8.</td></tr>
-<tr><td>Finite input and explicit units</td><td>ASSUMED - to be confirmed</td><td>The calling interface is to establish both before conversion.</td></tr>
+<tr><td>Finite input and explicit units</td><td>Finiteness checked</td><td>The caller supplies units and the conversion checks each magnitude.</td></tr>
 <tr><td>Measurement uncertainty and physical span</td><td>NOT_EVALUATED</td><td>The public example is used as arithmetic; no actual measurement is supplied.</td></tr>
 <tr><td>Capacity and site operating limit</td><td>NOT_EVALUATED</td><td>No material, load, geometry or site criterion is supplied.</td></tr>
 <tr><td>Seawater and material source assessment</td><td>NOT_EVALUATED</td><td>Applicable public scientific evidence or a supplied specification is required.</td></tr>
@@ -186,6 +186,8 @@ $POINTS
 <div class="controls"><button id="add-comment" type="button">Add comment</button><button id="save-comments" type="button">Save beside report</button><button id="download-comments" type="button">Download comments</button></div>
 <label for="import-comments">Open a saved comment file</label><input id="import-comments" type="file" accept="application/json,.json">
 <p id="comment-status" role="status">No comments saved.</p><ol id="comments-list"></ol>
+<h3>Continual improvement</h3>
+<p>Keep conversion factors traceable to their definitions and compare future seawater model updates with published tables on the same salinity scale.</p>
 </section>
 </main></div>
 <script id="calculation-data" type="application/json">$DATA</script>
