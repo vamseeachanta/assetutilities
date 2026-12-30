@@ -106,6 +106,15 @@ def test_every_worked_number_consistency_check(report_builder):
         )
 
 
+@pytest.mark.parametrize("section", ["s8", "s9"])
+def test_buckle_arrest_force_and_pressure_limit(report_builder, section):
+    html = report_builder["render_report"]()
+    body = re.search(rf'<section id="{section}">(.*?)</section>', html, re.S)[1]
+    passage = next(line for line in body.splitlines() if "buckle" in line.lower())
+    assert "force in newtons" in passage
+    assert "pressure" in passage and "192" in passage
+
+
 def test_committed_report_rebuild_consistency(report_builder, tmp_path):
     report_builder["build"](tmp_path)
     committed = (OUTPUT / "report.html").read_text(encoding="utf-8")

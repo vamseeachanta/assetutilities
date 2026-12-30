@@ -46,8 +46,24 @@ def test_only_riser_functions_moved_from_tlp():
         with pytest.warns(
             DeprecationWarning, match="moved to digitalmodel.subsea.riser.tlp"
         ):
-            assert getattr(well, name) is getattr(tlp, name)
+            public = getattr(well, name)
+        if name == "riser_tensioner_stroke":
+            assert public(5, 1, 3) == 0  # 4 m vertical leg, 3 m offset
+            public = getattr(public, "__wrapped__", public)
+        assert public is getattr(tlp, name)
     assert well.tendon_effective_tension(5, -3) == 8
+
+
+def test_already_positive_down_stroke_passes_through(monkeypatch):
+    from assetutilities.calculations import tlp_well_system as well
+    from digitalmodel.subsea.riser import tlp
+
+    def positive_down(length, delta_vert, delta_horiz):
+        return ((length - delta_vert) ** 2 + delta_horiz**2) ** 0.5 - length
+
+    monkeypatch.setattr(tlp, "riser_tensioner_stroke", positive_down)
+    with pytest.warns(DeprecationWarning, match="moved to"):
+        assert well.riser_tensioner_stroke is positive_down
 
 
 def test_module_imports_do_not_require_the_downstream_engine():
