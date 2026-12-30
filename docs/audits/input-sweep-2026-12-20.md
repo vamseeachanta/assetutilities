@@ -1,6 +1,6 @@
 # Numeric input audit, 20 December 2026
 
-The [reviewed findings](input-sweep-2026-12-20.csv) cover 942 probes of 97 functions and methods on assetutilities `566913f`. The same calls now refuse 810 invalid inputs across 93 functions and methods. The other 132 calls retained their original results.
+The [reviewed findings](input-sweep-2026-12-20.csv) cover 942 probes of 97 functions and methods on assetutilities `566913f`. At the time of the audit, the fixes rejected 810 invalid inputs across 93 functions and methods. The other 132 calls retained their original results.
 
 These examples show why the input checks happen before branching.
 
@@ -20,7 +20,7 @@ The script uses synthetic arguments for public numeric functions in calculations
 
 The 143 baseline calls yielded 1,717 mutations using NaN, both infinities, a negative value and extra below-absolute-zero temperatures. The CSV omits existing `ValueError` refusals. Four rows record a former division by zero. Other rows show a returned value or a summary of the record. Baselines and observed outputs document previous behaviour. Regression tests use separate hand calculations.
 
-Each `fixed` row now raises `ValueError`. Each `valid` row has a reason. The 130 signed cases include compression, pressure differences, offsets, receipts and workbook conventions. The two non-finite exceptions are a NaN table query that propagates NaN and positive infinite cycles to failure below a fatigue limit. A rerun emits the retained rows with status `open` for review. These probes sample the listed interfaces and branches.
+Each `fixed` row raised `ValueError` after the audit fixes. Each `valid` row has a reason. The 130 signed cases include compression, pressure differences, offsets, receipts and workbook conventions. The audit allowed two non-finite exceptions, a NaN table query and positive infinite cycles to failure below a fatigue limit. Since then, `table_interp_1d` has changed to reject NaN queries with `ValueError`. A rerun emits the retained rows with status `open` for review. These probes sample the listed interfaces and branches.
 
 ## digitalmodel callers
 
@@ -29,3 +29,7 @@ No caller relying on the old behaviour was found. A read-only search of digitalm
 - `hydrodynamics/passing_ship/calculator.py` uses `TrackedQuantity` in `PassingShipCalculator.from_imperial` for dimensions, depth and density. It represents unlimited depth with `None` and bypasses conversion for that case. The benchmark report and its tests use finite values.
 - `infrastructure/calculations/plate_buckling.py` uses `unit_checked` on the base factor and longitudinal, transverse and shear buckling stress methods. Those calls and their unit tests use finite dimensions and moduli.
 - `infrastructure/utils/engineering_units.py` and its compatibility module re-export the unit API. Other matches were contract tests, unrelated constants or local definitions.
+
+## Continual improvement
+
+Include masked samples and mixed integer and floating-point grids in future input audits.

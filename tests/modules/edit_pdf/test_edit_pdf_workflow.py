@@ -85,3 +85,30 @@ def test_numpy_integer_pages_are_accepted(tmp_path):
     EditPDF().edit_pdf({"files": [{"io": str(source), "pages": [[np.int32(1), np.int64(3)]]}]})
     reader = PdfReader(f"{source}_page_1-3.pdf")
     assert [page.mediabox.width for page in reader.pages] == [100, 200, 300]
+
+
+def test_embedded_duplicate_outputs_rejected_before_writing(tmp_path):
+    source = tmp_path / "report.pdf"
+    _pdf(source, [400, 600])
+    files = [{"io": str(source), "pages": [[1, 2], [np.int32(1), 2]]}]
+    results = tmp_path / "results"
+    results.mkdir()
+    cfg = {"Analysis": {"embed": True, "result_folder": str(results)}, "files": files}
+    with pytest.raises(ValueError, match="Duplicate PDF output"):
+        EditPDF().edit_pdf(cfg)
+    assert not list(results.iterdir())
+
+
+@pytest.mark.parametrize("invalid", [
+    True, np.bool_(False), np.ma.masked, np.nan, 1j, datetime.timedelta(days=1),
+    datetime.datetime(2026, 1, 1), np.timedelta64(1, "ns"), np.datetime64("2026-01-01"), "0",
+])
+def test_invalid_pdf_selection_is_refused(tmp_path, invalid):
+    source = tmp_path / "report.pdf"
+    _pdf(source, [400])
+    cfg = {"files": [{"io": source, "pages": [[1, 1]]}]}
+    with pytest.raises(ValueError):
+        EditPDF().process_cfg_files(cfg, invalid)
+    with pytest.raises(ValueError):
+        EditPDF().process_cfg_files(invalid, np.int32(0))
+    assert list(tmp_path.iterdir()) == [source]

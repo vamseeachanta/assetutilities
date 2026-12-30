@@ -234,7 +234,6 @@ def curve(x, y, title, xlabel, ylabel):
 
 def pipeline_page():
     # Synthetic arithmetic fixture, not a material grade or standard safety factor.
-    # These library-simplified expressions do not reproduce standard equations.
     inputs = {
         "D": 1.0,
         "thickness_m": [0.01, 0.02, 0.03],
@@ -269,6 +268,7 @@ def pipeline_page():
             {
                 "check": "containment",
                 "reference": "D201",
+                "reference_status": "assumed",
                 "basis": "library-simplified burst expression",
                 "engineering_acceptance": "NOT_EVALUATED",
                 "pressure_Pa": pressure,
@@ -290,6 +290,7 @@ def pipeline_page():
     combined = {
         "check": "combined loading",
         "reference": "D605",
+        "reference_status": "assumed",
         "basis": "library-simplified bending, pressure and axial interaction",
         "engineering_acceptance": "NOT_EVALUATED",
         "pressure_Pa": inputs["delta_p_Pa"],
@@ -299,8 +300,10 @@ def pipeline_page():
     results = {
         "engineering_acceptance": "NOT_EVALUATED",
         "comparison_standard": "DNV-OS-F101 (October 2013), Section 5",
+        "reference_status": "assumed",
         "burst": {
             "reference": "D202",
+            "reference_status": "assumed",
             "basis": "library-simplified thin-wall expression",
             "engineering_acceptance": "NOT_EVALUATED",
         },
@@ -315,8 +318,8 @@ def pipeline_page():
         inputs,
         results,
         COMMON_CAVEATS
-        + " The burst and combined-loading routines use library-simplified expressions; "
-        "they do not reproduce the cited standard equations. Containment screening inherits "
+        + " The burst and combined-loading routines use library-simplified expressions. "
+        "Containment screening inherits "
         "the simplified burst capacity. Linked docstrings do not establish standard compliance "
         "for this demonstration. Buckle arrest is not evaluated.",
         [
@@ -337,11 +340,9 @@ def pipeline_page():
             "burst",
         )
         + table(checks + [combined]),
-        "Comparison only against DNV-OS-F101 (October 2013), Section 5. "
-        "D201 covers pressure containment, D202 burst resistance and D605 "
-        "load-controlled combined loading under internal overpressure. "
-        "The library-simplified expressions omit pressure-test limits and use "
-        "a different diameter basis and a linear pressure term. "
+        "For DNV-OS-F101 (October 2013), Section 5 references and equation comparisons are assumed "
+        "pending verification against an authorized copy. Assumed references include "
+        "D201 for pressure containment, D202 for burst resistance and D605 for combined loading. "
         "Pb=(2t/D) min(fy alpha_U, fu alpha_U / material divisor) alpha_fab; "
         "U=P gamma_m gamma_SCPC/Pb. Combined loading uses (M/Mc)^2 + delta_p/pc + |S|/Sc. "
         "Each resistance is divided by gamma_m gamma_SC. The pressure column gives local "

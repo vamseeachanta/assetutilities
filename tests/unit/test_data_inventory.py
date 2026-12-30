@@ -435,6 +435,33 @@ def test_relative_root_and_unusual_names(tmp_path, monkeypatch, suffix):
     assert json.loads(json.dumps(report)) == report
 
 
+@pytest.mark.parametrize("suffix", [".", " "], ids=["dot", "space"])
+def test_windows_ambiguous_name_is_partial(tmp_path, suffix, monkeypatch, capsys):
+    """Only the 3-byte file is safe to count through an ordinary Windows path."""
+    name = "report.txt" + suffix
+    (tmp_path / "report.txt").write_bytes(b"abc")
+    exact = tmp_path
+    if sys.platform == "win32":
+        exact = Path("\\\\?\\" + str(tmp_path))
+    (exact / name).write_bytes(b"different")
+    try:
+        # Extended Windows paths and POSIX paths preserve both names.
+        full = inventory(exact, hash_contents=True)
+        assert full["logical_bytes"] == 12
+        assert full["duplicate_groups"] == []
+
+        monkeypatch.setattr(sys, "platform", "win32")
+        assert main([str(tmp_path), "--hash"]) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert report["status"] == "PARTIAL"
+        assert report["logical_bytes"] == 3
+        assert report["errors"] == [{"path": name, "error": "EINVAL"}]
+        assert report["duplicate_status"] == "NOT_EVALUATED"
+        assert report["duplicate_groups"] == []
+    finally:
+        (exact / name).unlink()
+
+
 def test_same_length_replacement_invalidates_hash(
     tmp_path, monkeypatch, stale_error_mapping
 ):

@@ -1,7 +1,6 @@
-import io
-
 import pandas as pd
-from loguru import logger
+
+from assetutilities.calculations._checks import require_non_negative
 
 
 class CSVUtilities:
@@ -9,41 +8,37 @@ class CSVUtilities:
         pass
 
     def read_zip_file_with_latin1(self, cfg) -> pd.DataFrame:
-        """
-        Reads a file from a ZIP archive with Latin-1 encoding.
-        """
+        """Read a seekable binary CSV stream as UTF-8 with Latin-1 fallback.
 
-        cfg_Zipext_file = cfg["csv_utilities"]["file"]
-        delimiter = (
-            cfg["csv_utilities"]["delimiter"]
-            if "delimiter" in cfg["csv_utilities"]
-            else ","
-        )
-        nrows = (
-            cfg["csv_utilities"]["nrows"] if "nrows" in cfg["csv_utilities"] else None
-        )
+        csv_utilities requires file. Optional settings are a single-character
+        delimiter, a nonnegative integer nrows (None for all rows) and a
+        Boolean headerless (default False).
+        """
+        options = cfg["csv_utilities"]
+        stream = options["file"]
+        if not pd.api.types.is_file_like(stream):
+            raise ValueError("file must be a binary CSV stream")
+        headerless = options.get("headerless", False)
+        if not isinstance(headerless, bool):
+            raise ValueError("csv_utilities.headerless must be a boolean")
+        nrows = options.get("nrows")
+        if nrows is not None:
+            require_non_negative("nrows", nrows)
+            if not pd.api.types.is_integer(nrows):
+                raise ValueError("nrows must be an integer")
+        delimiter = options.get("delimiter", ",")
+        if not isinstance(delimiter, str) or len(delimiter) != 1:
+            raise ValueError("delimiter must be a single character")
+
+        kwargs = {
+            "sep": delimiter,
+            "header": None if headerless else "infer",
+            "nrows": nrows,
+            "on_bad_lines": "warn",
+            "low_memory": False,
+        }
         try:
-            text_file = io.TextIOWrapper(cfg_Zipext_file)
-            df = pd.read_csv(
-                text_file,
-                sep=delimiter,
-                on_bad_lines="warn",
-                low_memory=False,
-                nrows=nrows,
-            )
+            return pd.read_csv(stream, encoding="utf-8", **kwargs)
         except UnicodeDecodeError:
-            cfg_Zipext_file.seek(0)
-            text_file = io.TextIOWrapper(cfg_Zipext_file, encoding="latin-1")
-            df = pd.read_csv(
-                text_file,
-                sep=delimiter,
-                on_bad_lines="warn",
-                low_memory=False,
-                nrows=nrows,
-            )
-        except Exception as e:
-            logger.error(f"Error reading CSV file: {e}")
-            raise
-        return df
-
-    # TODO: Add more methods as needed for CSV utilities
+            stream.seek(0)
+            return pd.read_csv(stream, encoding="latin-1", **kwargs)
