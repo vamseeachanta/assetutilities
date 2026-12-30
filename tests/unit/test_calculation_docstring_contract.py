@@ -18,10 +18,14 @@ What counts as stated:
   checked: ``float``, ``int``, numeric sequences and arrays, and arguments
   without an annotation. Strings, booleans, mappings and objects carry no unit.
 - **Unit of the return value.** The text under ``Returns:``, or the summary
-  line when there is no ``Returns:`` section, names a unit in the same way.
+  line when there is no ``Returns:`` section at all, names a unit in the same
+  way. An empty ``Returns:`` section fails; it does not fall back to the summary.
   Only numeric return annotations (and none) are checked.
 - **Reference.** The docstring has a nonempty section headed ``Reference``,
-  ``References``, ``Ref``, ``Source`` or ``Standard``, or it cites a
+  ``References``, ``Ref``, ``Source`` or ``Standard`` (at any indent; inside
+  ``Args:`` only a bare heading counts, underlined or at column 0, so
+  ``source: ...`` and an indented ``reference:`` stay arguments),
+  and its text never counts as a return unit, or it cites a
   standard (``API``, ``DNV``, ``ISO``, ``ASME``, ``BS``, ``NORSOK`` and the
   others in ``_STANDARD``) or an author and year (``Achenbach, 1968``).
 
@@ -40,6 +44,7 @@ import re
 import typing
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import assetutilities.calculations
@@ -180,7 +185,7 @@ _TOKEN = re.compile(r"[^\s,;:()\[\]{}=]+")
 _EXPONENT = re.compile(r"(\^?-?[0-9]+|[²³⁻¹])+$")
 
 _REFERENCE_HEADING = re.compile(
-    r"(?:references?|ref\.?|sources?|standards?)\s*(?::(.*))?", re.IGNORECASE
+    r"\s*(?:references?|ref\.?|sources?|standards?)\s*(?::(.*))?", re.IGNORECASE
 )
 _STANDARD = re.compile(
     r"\b(API|DNV|DNVGL|ISO|ASME|BS|EN|NORSOK|ABS|IEC|ASTM|AISC|NACE|ITTC|NIST|OCIMF"
@@ -244,12 +249,21 @@ def _sections(doc: str) -> dict[str, list[str]]:
     for i, line in enumerate(lines):
         if set(line.strip()) == {"-"}:  # NumPy underline
             continue
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         reference = _REFERENCE_HEADING.fullmatch(line)
+        if reference and current == "args":
+            # Inside Args or Parameters, "source: ...", "    reference:" and
+            # "source : float" are argument entries. Only a bare heading ends
+            # it: underlined NumPy-style at any indent, or with a colon at column 0.
+            bare = reference.group(1) is None or not reference.group(1).strip()
+            underlined = bool(nxt) and set(nxt) == {"-"}
+            colon = line.rstrip().endswith(":") and not line[:1].isspace()
+            if not bare or not (colon or underlined):
+                reference = None
         if reference:
             current = "references"
             out.setdefault(current, []).append(reference.group(1) or "")
             continue
-        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         match = _SECTION.match(line)
         if match and (line.rstrip().endswith(":") or (nxt and set(nxt) == {"-"})):
             name = match.group(1).lower()
@@ -332,7 +346,9 @@ def check(func) -> list[str]:
             problems.append(f"{name}: no unit")
     returns = hints.get("return", signature.return_annotation)
     if returns is not None and _is_numeric(returns):
-        text = " ".join(sections.get("returns") or sections["summary"][:1])
+        # The summary stands in only when there is no Returns section at all.
+        lines = sections["returns"] if "returns" in sections else sections["summary"][:1]
+        text = " ".join(lines)
         if not states_unit(text):
             problems.append("return: no unit")
     if not states_reference(doc, sections):
@@ -514,6 +530,117 @@ def test_prose_and_empty_headings_are_not_references(monkeypatch, text):
     doc = _no_reference.__doc__.replace("Return a stress in MPa.", text)
     monkeypatch.setattr(_no_reference, "__doc__", doc)
     assert check(_no_reference) == ["no reference line"]
+
+
+def _pressure_force(pressure: float, area: float) -> float:
+    """Compute force from pressure in Pa.
+
+    Args:
+        pressure: Pressure in Pa.
+        area: Area in m².
+
+    Returns:
+    Source: Force balance.
+    """
+
+
+def test_indented_reference_heading_does_not_supply_return_unit(monkeypatch):
+    doc = (
+        "Return the force.\n\nArgs:\n    diameter: Outside diameter in inches.\n\n"
+        "Returns:\n    The force.\n\n    References:\n"
+        "        Morison et al. (1950), pressure in Pa.\n"
+    )
+    monkeypatch.setattr(_no_return_unit, "__doc__", doc)
+    assert check(_no_return_unit) == ["return: no unit"]
+
+
+def test_empty_returns_section_does_not_fall_back_to_summary():
+    assert check(_pressure_force) == ["return: no unit"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "    source: Source pressure in Pa.",
+        "    reference:\n        Reference pressure in Pa.",
+        "    standard (float): Standard pressure in Pa.",
+    ],
+)
+def test_argument_named_like_a_heading_stays_an_argument(monkeypatch, entry):
+    name = entry.split(":")[0].split("(")[0].strip()
+
+    def func(value: float) -> float:
+        pass
+
+    func.__doc__ = (
+        f"Return a force in N.\n\nArgs:\n{entry}\n\nReturns:\n    Force, N.\n\n"
+        "Reference: DNV-RP-C205.\n"
+    )
+    func.__signature__ = inspect.Signature(
+        [inspect.Parameter(name, inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                           annotation=float)],
+        return_annotation=float,
+    )
+    func.__annotations__ = {name: float, "return": float}
+    assert check(func) == []
+
+
+@pytest.mark.parametrize(
+    ("tail", "expected"),
+    [
+        ("    References\n    ----------\n    Memo 12.\n", []),
+        ("References:\n    Memo 12.\n", []),
+        ("    References:\n        Memo 12.\n", ["no reference line"]),
+    ],
+)
+def test_reference_headings_after_arguments(tail, expected):
+    def func(depth: float) -> None:
+        pass
+
+    func.__doc__ = "Pressure.\n\nParameters\n----------\ndepth : float\n    m.\n\n" + tail
+    assert check(func) == expected
+
+
+def test_numpy_argument_named_source_stays_an_argument():
+    def func(source):
+        """Return a force in N.
+
+        Parameters
+        ----------
+        source : float
+            Source pressure in Pa.
+
+        References
+        ----------
+        Morison et al. (1950).
+        """
+
+    assert check(func) == []
+    assert _sections(inspect.getdoc(func))["references"] == ["", "Morison et al. (1950)."]
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        None,
+        "",
+        "   ",
+        float("nan"),
+        True,
+        np.int32(3),
+        np.timedelta64(1, "s"),
+        np.datetime64("2026-01-01"),
+        1 + 2j,
+        b"Return a force in N.",
+    ],
+    ids=repr,
+)
+def test_non_text_docstrings_are_refused(doc):
+    def func(value: float) -> float:
+        pass
+
+    func.__doc__ = doc
+    assert check(func) == ["no docstring"]
 
 
 @pytest.mark.parametrize(
