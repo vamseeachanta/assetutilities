@@ -460,6 +460,93 @@ def test_custom_run_rejects_paths_even_with_null_override(tmp_path, name):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("missing", [None, float("nan")], ids=["None", "NaN"])
+def test_missing_run_name_override_keeps_earlier_runs(tmp_path, missing):
+    """The second reader's R6 case: each run must stop before it writes."""
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    output = tmp_path / "output"
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            'RunName: "{{ job }}"\n'
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="RunName"):
+            engine(
+                inputfile=str(source),
+                root_folder=str(output),
+                overrides={"job": missing},
+            )
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        float("nan"),
+        np.float32("nan"),
+        float("inf"),
+        True,
+        np.bool_(True),
+        np.ma.masked,
+        timedelta(hours=1),
+        np.timedelta64(1, "D"),
+        datetime(2026, 12, 30, 10, 42),
+        datetime(2026, 12, 30).date(),
+        np.datetime64("2026-12-30"),
+        complex(1, 2),
+        [1],
+        {"a": 1},
+    ],
+    ids=repr,
+)
+@pytest.mark.parametrize("template", ["{{ job }}", "run_{{ meta.job }}"])
+def test_custom_run_name_refuses_non_name_values(tmp_path, value, template):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "meta": {"job": "A"},
+        "RunName": template,
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    with pytest.raises(ValueError, match="RunName"):
+        engine(
+            cfg=cfg,
+            root_folder=str(tmp_path),
+            overrides={"job": value, "meta": {"job": value}},
+        )
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("value", "stem"), [("A", "A"), (np.int32(7), "7"), (2.5, "2.5"), (0, "0")]
+)
+def test_custom_run_name_accepts_text_and_finite_numbers(tmp_path, value, stem):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "{{ job }}",
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}\ncase: x",
+    }
+    engine(cfg=cfg, root_folder=str(tmp_path), overrides={"job": value})
+    assert [path.name for path in (tmp_path / "results").glob("*.yml")] == [
+        f"{stem}.yml"
+    ]
+    assert [path.stem for path in (tmp_path / "logs").glob("*.log")] == [stem]
+
+
 def test_custom_run_rejects_paths_in_rendered_label(tmp_path):
     from assetutilities.engine import engine
 

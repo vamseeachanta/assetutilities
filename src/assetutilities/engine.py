@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from numbers import Number
 from os import PathLike, fspath
 from typing import Any, Optional
 
@@ -14,6 +15,7 @@ from assetutilities.common.ApplicationManager import (
 # Loguru logging shim (issue #28). Drop-in replacement for `logging.info(...)`;
 # the run-log file is still configured by ApplicationManager via set_logging.
 from assetutilities.common.logging_setup import logger
+from assetutilities.constants._numeric import check_magnitude
 from assetutilities.common.file_management import FileManagement
 from assetutilities.common.update_deep import AttributeDict
 from assetutilities.common.yml_utilities import WorkingWithYAML, resolve_placeholders
@@ -23,6 +25,21 @@ library_name = "assetutilities"
 
 app_manager = ConfigureApplicationInputs()
 wwyaml = WorkingWithYAML()
+
+
+def _run_name_part(value: Any) -> Any:
+    """Accept text or a finite real number as a RunName substitution.
+
+    None, NaN, infinities, booleans, durations, dates, complex numbers,
+    masked entries and containers would render as text such as "None" or
+    "nan" and make unrelated runs share one log and result file.
+    """
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, Number):
+        raise ValueError(f"RunName substitution must be text or a number, got {value!r}")
+    check_magnitude("RunName substitution", value)
+    return value
 
 
 def engine(
@@ -60,7 +77,9 @@ def engine(
     names must be nonblank strings. Data values follow the selected workflow.
 
     CustomInputs accepts YAML mapping text. A null override leaves supplied
-    text in place. RunName must resolve to a single filename component and
+    text in place. RunName must resolve to a single filename component, and
+    each value substituted into it must be text or a finite real number
+    (not None, NaN, a boolean, a date or a duration). It and
     DefaultInputFile to a nonblank path or null. Only these two controls are
     rendered against the outer mapping and overrides before parsing the text.
     Inner expressions see the final merged values, with outer variables as
@@ -139,8 +158,12 @@ def engine(
             # known. Only the two controls needed to load and name it use
             # the outer context alone.
             cfg = dict(context)
-            for key in ("RunName", "DefaultInputFile"):
-                cfg[key] = resolve_placeholders(context[key], context)
+            cfg["RunName"] = resolve_placeholders(
+                context["RunName"], context, finalize=_run_name_part
+            )
+            cfg["DefaultInputFile"] = resolve_placeholders(
+                context["DefaultInputFile"], context
+            )
             # Do not insert the raw document into itself as a template.
             overrides = {
                 key: value

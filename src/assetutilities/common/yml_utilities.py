@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from html import escape
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 # Third party imports
 import yaml  # type: ignore[import-untyped]
@@ -64,7 +64,11 @@ def update_deep(d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMap
     return update_deep_dictionary(d, u)
 
 
-def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None) -> Any:
+def resolve_placeholders(
+    data: Any,
+    context: Optional[Mapping[str, Any]] = None,
+    finalize: Optional[Callable[[Any], Any]] = None,
+) -> Any:
     """Recursively substitute ``{{ key }}`` placeholders in a YAML-derived tree.
 
     This implements the "YAML placeholders" scenario of issue #59. Unlike native
@@ -84,6 +88,9 @@ def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None)
         context: Mapping that placeholder names are rendered against. When
             ``None`` and ``data`` is a mapping, ``data`` is used as its own
             context, supporting self-referential documents (the common case).
+        finalize: Optional Jinja ``finalize`` callback applied to each
+            expression value before it becomes text. A ``ValueError`` it
+            raises is not caught, so callers can refuse some values.
 
     Returns:
         A new structure mirroring ``data`` with every resolvable placeholder
@@ -104,7 +111,10 @@ def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None)
     # Jinja 3.1 API: sandboxed rendering and keep_trailing_newline preserve
     # config text without exposing Python internals through template attributes.
     env = ImmutableSandboxedEnvironment(
-        undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True
+        undefined=StrictUndefined,
+        autoescape=False,
+        keep_trailing_newline=True,
+        finalize=finalize,
     )
     memo: dict[int, Any] = {}
 
