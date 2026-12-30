@@ -49,22 +49,27 @@ using them in output names. A copy is returned; rendering does not mutate the
 input tree or packaged defaults.
 
 On the configured engine path, `basename` or `meta.basename` selects the
-workflow using the input and overrides. If the selector changes after loading
-defaults, the engine raises `ValueError` before routing files or running the
-workflow.
+workflow using the input and overrides. For `CustomInputs`, the engine checks
+the original selector against the merged values even when the packaged
+configuration supplies its own workflow name. A change of workflow raises
+`ValueError` before file routing or dispatch.
 
 For a run with `CustomInputs`, supply YAML mapping text. A null override keeps
 the original text. The engine uses the outer mapping and overrides to resolve
 `RunName` and `DefaultInputFile`. Use a single nonblank filename stem for the
 run name and a nonblank path or null for the default file. A path or unresolved
 template in the output name, including its optional `meta.label`, stops the run
-before logs or results open.
+before logs or results open. The manager also checks the final log and result
+paths after applying the label and overwrite settings. If either identifies
+the source or default file, including through a symbolic link or hard link,
+the run raises `ValueError` and leaves both inputs intact.
 
 The manager parses the text, then combines packaged defaults, the optional
 default file, custom values and argument overrides in that order. It renders
 the merged values once. Templates can also read outer variables where the
-merged mapping has no value. Outer variables used only for lookup stay out of
-the saved configuration. An override that replaces an expression prevents
+merged mapping has no value. When two outer keys share an alias, updating
+one key leaves the other alone. Outer variables used only for lookup stay
+out of the saved configuration. An override that replaces an expression prevents
 that expression from running.
 
 `resolve_placeholders(data, context=None)` is available for consumers that already
@@ -136,8 +141,9 @@ of the resolver implementation.
   `{{ b }}`. Chained references and dependency ordering are not evaluated.
 - To retain a literal template, use Jinja escaping, for example
   `"{% raw %}{{ label }}{% endraw %}"`. Do not render the returned tree again.
-- YAML aliases retain shared and recursive container references. The graph is
-  copied, not flattened.
+- The standalone renderer preserves shared and recursive YAML aliases. When
+  the engine builds a template context, each updated mapping gets its own
+  copy so an override cannot change a sibling through an alias.
 - Traversed mappings become plain dictionaries, including nested `AttributeDict`,
   `OrderedDict` and custom mappings supplied to embedded configuration. Lists are
   traversed; tuples and other container types remain unchanged and their contents

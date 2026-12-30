@@ -36,6 +36,25 @@ def _load_custom_yaml(stream: Any) -> Any:
         loader.dispose()
 
 
+def merge_template_context(
+    outer: Mapping[str, Any], updates: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Overlay two mappings without writing through shared YAML aliases.
+
+    Only copy branches that receive updates. Unchanged values, including
+    recursive outer aliases, are used for lookup without traversing them.
+    """
+    if not isinstance(outer, Mapping) or not isinstance(updates, Mapping):
+        raise TypeError("Template context and updates must be mappings")
+    context = dict(outer)
+    for key, value in updates.items():
+        previous = outer.get(key)
+        if isinstance(previous, Mapping) and isinstance(value, Mapping):
+            value = merge_template_context(previous, value)
+        context[key] = value
+    return context
+
+
 def applicationTimer(func: Callable[..., Any]) -> Callable[..., Any]:
     # Standard library imports
     import functools
@@ -77,6 +96,12 @@ class ConfigureApplicationInputs:
         root_folder: str | None = None,
         log_to_file: bool = True,
     ) -> dict[str, Any]:
+        """Configure a named workflow from optional run values and overrides.
+
+        The library and workflow are nonblank names. Both sets of values
+        are mappings, inputfile and root_folder are optional text paths,
+        and log_to_file is a Python boolean.
+        """
         cfg = self.unify_application_and_default_and_custom_yamls(
             run_dict, library_name, basename, cfg_argv_dict, inputfile
         )
@@ -84,6 +109,20 @@ class ConfigureApplicationInputs:
             run_dict, basename, cfg, root_folder=root_folder, log_to_file=log_to_file
         )
         cfg = self.configure_overwrite_filenames(cfg)
+        if self.CustomInputs is not None and run_dict is not None:
+            # Use the actual stem after label and overwrite settings. Check
+            # both destinations before logging can truncate either input.
+            analysis = cfg["Analysis"]
+            stem = analysis["file_name"]
+            outputs = [Path(analysis["result_folder"]) / f"{stem}.yml"]
+            if log_to_file:
+                outputs.append(Path(analysis["log_folder"]) / f"{stem}.log")
+            for output in outputs:
+                if output.exists() and any(
+                    source is not None and output.samefile(source)
+                    for source in (inputfile, run_dict["DefaultInputFile"])
+                ):
+                    raise ValueError("RunName would overwrite an input file")
         cfg = self.convert_cfg_to_attribute_dictionary(cfg)
         cfg = set_logging(cfg)
 
@@ -166,6 +205,18 @@ class ConfigureApplicationInputs:
         cfg_argv_dict: dict[str, Any],
         inputfile: str | None = None,
     ) -> dict[str, Any]:
+        """Load named defaults, optional run mapping or file, and mapping overrides."""
+        if run_dict is not None and not isinstance(run_dict, Mapping):
+            raise TypeError("run_dict must be a mapping")
+        if not isinstance(cfg_argv_dict, Mapping):
+            raise TypeError("cfg_argv_dict must be a mapping")
+        for key, name in (("library_name", library_name), ("basename", basename)):
+            if _blank(name) or "\x00" in name:
+                raise ValueError(f"{key} must be a nonblank string")
+        if isinstance(inputfile, os.PathLike):
+            inputfile = os.fspath(inputfile)
+        if inputfile is not None and (_blank(inputfile) or "\x00" in inputfile):
+            raise ValueError("inputfile must be a nonblank path")
         application_input_file_path = os.path.join(
             os.getcwd(), "src", library_name, "tests", "test_data", basename + ".yml"
         )
@@ -185,9 +236,7 @@ class ConfigureApplicationInputs:
             self.ApplicationInputFile_dict = yaml.safe_load(data)
 
         # Get updated configuration file for Analysis
-        cfg = self.generateYMLInput(run_dict, cfg_argv_dict)
-
-        return cfg
+        return self.generateYMLInput(run_dict, cfg_argv_dict, selected_basename=basename)
 
     def get_custom_file(
         self, run_dict: dict[str, Any] | None = None, inputfile: str | None = None
@@ -208,14 +257,24 @@ class ConfigureApplicationInputs:
             )
 
     def generateYMLInput(
-        self, run_dict: dict[str, Any] | None, cfg_argv_dict: dict[str, Any]
+        self,
+        run_dict: dict[str, Any] | None,
+        cfg_argv_dict: dict[str, Any],
+        *,
+        selected_basename: str | None = None,
     ) -> dict[str, Any]:
         """Merge mapping overrides into defaults and render the result once.
 
         run_dict is an optional mapping, required for CustomInputs. Its YAML
         text must describe a mapping and DefaultInputFile may be a nonblank
         text path, a text path object or None. cfg_argv_dict is a mapping.
+        selected_basename, when supplied, is the nonblank workflow name
+        selected before loading defaults.
         """
+        if selected_basename is not None and (
+            _blank(selected_basename) or "\x00" in selected_basename
+        ):
+            raise ValueError("selected_basename must be a nonblank string")
         if run_dict is not None and not isinstance(run_dict, Mapping):
             raise TypeError("run_dict must be a mapping")
         if not isinstance(cfg_argv_dict, Mapping):
@@ -313,7 +372,16 @@ class ConfigureApplicationInputs:
         # Outer variables are fallbacks for custom YAML only. They need not
         # become part of the saved configuration or be evaluated themselves.
         if self.CustomInputs is not None and run_dict is not None:
-            context = update_deep_dictionary(deepcopy(dict(run_dict)), cfg)
+            context = merge_template_context(run_dict, cfg)
+            if selected_basename is not None:
+                # The packaged basename can hide the outer expression.
+                selector = run_dict.get("basename")
+                if "basename" not in run_dict:
+                    selector = run_dict.get("meta", {}).get("basename")
+                if selector is not None and (
+                    resolve_placeholders(selector, context) != selected_basename
+                ):
+                    raise ValueError("Custom basename changed after loading defaults")
             return resolve_placeholders(cfg, context)
         return resolve_placeholders(cfg)
 

@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from copy import deepcopy
 from os import PathLike, fspath
 from typing import Any, Optional
 
 # Reader imports
 from assetutilities.common._validation import _blank
-from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
+from assetutilities.common.ApplicationManager import (
+    ConfigureApplicationInputs,
+    merge_template_context,
+)
 
 # Loguru logging shim (issue #28). Drop-in replacement for `logging.info(...)`;
 # the run-log file is still configured by ApplicationManager via set_logging.
 from assetutilities.common.logging_setup import logger
 from assetutilities.common.file_management import FileManagement
-from assetutilities.common.update_deep import AttributeDict, update_deep_dictionary
+from assetutilities.common.update_deep import AttributeDict
 from assetutilities.common.yml_utilities import WorkingWithYAML, resolve_placeholders
 from assetutilities.engine_registry import runner_registry
 
@@ -62,7 +64,8 @@ def engine(
     DefaultInputFile to a nonblank path or null. Only these two controls are
     rendered against the outer mapping and overrides before parsing the text.
     Inner expressions see the final merged values, with outer variables as
-    fallbacks.
+    fallbacks. The original selector must still choose the same workflow
+    after merging. A custom log or result cannot replace either input file.
     """
     for key, flag in (
         ("config_flag", config_flag),
@@ -104,7 +107,7 @@ def engine(
         if "CustomInputs" in overrides and overrides["CustomInputs"] is None:
             overrides = dict(overrides)
             overrides.pop("CustomInputs")
-        context = update_deep_dictionary(deepcopy(dict(cfg)), overrides)
+        context = merge_template_context(cfg, overrides)
     if "basename" in context:
         basename = context["basename"]
     elif "meta" in context:

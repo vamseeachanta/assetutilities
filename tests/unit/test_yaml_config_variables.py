@@ -280,6 +280,116 @@ def test_null_custom_override_keeps_each_file_run(tmp_path):
     assert {path.stem for path in (tmp_path / "logs").glob("*.log")} == {"A", "B"}
 
 
+@pytest.mark.parametrize("from_file", [False, True])
+def test_custom_values_override_aliased_outer_mappings_independently(tmp_path, from_file):
+    from assetutilities.engine import engine
+
+    text = """\
+basename: yaml_utilities
+job: A
+RunName: "{{ job }}"
+DefaultInputFile: null
+left: &shared {parts: 3}
+right: *shared
+CustomInputs: |
+  file_management: {flag: false}
+  left: {parts: 3}
+  right: {parts: 1}
+  total: "{{ 12 * left.parts }}"
+"""
+    if from_file:
+        source = tmp_path / "input.yml"
+        source.write_text(text, encoding="utf-8")
+        result = engine(inputfile=str(source), root_folder=str(tmp_path))
+    else:
+        cfg = yaml.safe_load(text)
+        result = engine(cfg=cfg, root_folder=str(tmp_path))
+        assert cfg["left"] is cfg["right"]
+        assert cfg["left"]["parts"] == 3
+    saved = yaml.safe_load((tmp_path / "results/A.yml").read_text(encoding="utf-8"))
+    for data in (result, saved):
+        assert data["left"]["parts"] == 3
+        assert data["right"]["parts"] == 1
+        assert data["total"] == "36"
+
+
+def test_custom_override_does_not_change_aliased_outer_run_name(tmp_path):
+    from assetutilities.engine import engine
+
+    shared = {"job": "A"}
+    shared["self"] = shared
+    cfg = {
+        "basename": "yaml_utilities",
+        "left": shared,
+        "right": shared,
+        "RunName": "{{ left.job }}",
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    result = engine(
+        cfg=cfg, root_folder=str(tmp_path), overrides={"right": {"job": "B"}}
+    )
+    assert result["Analysis"]["file_name"] == "A"
+    assert result["right"]["job"] == "B"
+    assert shared["job"] == "A"
+    assert shared["self"] is shared
+
+
+@pytest.mark.parametrize("target", ["input", "base", "hardlink", "log"])
+def test_custom_output_collision_preserves_inputs(tmp_path, target):
+    from assetutilities.engine import engine
+
+    results = tmp_path / "results"
+    results.mkdir()
+    source = results / "input.yml"
+    base = results / "base.yml"
+    base.write_text("parts: 3\n", encoding="utf-8")
+    cfg = {
+        "basename": "yaml_utilities",
+        "job": "A",
+        "RunName": "{{ job }}",
+        "DefaultInputFile": None if target == "input" else str(base),
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    source.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    original = source.read_bytes(), base.read_bytes()
+    if target == "hardlink":
+        (results / "hardlink.yml").hardlink_to(source)
+    if target == "log":
+        (tmp_path / "logs").mkdir()
+        (tmp_path / "logs/log.log").symlink_to(base)
+
+    with pytest.raises(ValueError, match="input"):
+        engine(
+            inputfile=str(source), root_folder=str(tmp_path), overrides={"job": target}
+        )
+    assert (source.read_bytes(), base.read_bytes()) == original
+    if target != "log":
+        assert not (tmp_path / "logs" / f"{target}.log").exists()
+
+
+@pytest.mark.parametrize(
+    "selector", [{"basename": "{{ workflow }}"}, {"meta": {"basename": "{{ workflow }}"}}]
+)
+def test_custom_selector_must_still_match_after_defaults(tmp_path, monkeypatch, selector):
+    from assetutilities.common.file_management import FileManagement
+    from assetutilities.engine import engine
+
+    base = tmp_path / "base.yml"
+    base.write_text("workflow: file_management\n", encoding="utf-8")
+    cfg = {
+        **selector,
+        "workflow": "yaml_utilities",
+        "RunName": "A",
+        "DefaultInputFile": str(base),
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    monkeypatch.setattr(FileManagement, "router", lambda *_: pytest.fail("routed files"))
+    with pytest.raises(ValueError, match="basename"):
+        engine(cfg=cfg, root_folder=str(tmp_path))
+    assert not (tmp_path / "results/A.yml").exists()
+
+
 def test_custom_run_cannot_overwrite_its_input(tmp_path):
     from assetutilities.engine import engine
 
