@@ -24,11 +24,12 @@ What counts as stated:
 - **Reference.** The docstring has a nonempty section headed ``Reference``,
   ``References``, ``Ref``, ``Source`` or ``Standard``. Inside an argument
   description a reference block ends at the next argument entry or section
-  heading, even an indented one. The leftmost entry seen so far sets the
-  argument indent when colons align. At entry level, names such as ``source``
-  stay arguments unless the heading stands alone with a NumPy underline or
-  a colon at column zero. Reference text cannot supply an argument or return
-  unit. A docstring can also cite a
+  heading, even an indented one. The first entry for each parameter in the
+  signature starts its description regardless of indentation. This includes
+  parameters named ``source`` or ``reference``.
+  A bare reference heading with a NumPy underline or a colon at column zero
+  starts a separate section. Reference text cannot supply an argument or
+  return unit. A docstring can also cite a
   standard (``API``, ``DNV``, ``ISO``, ``ASME``, ``BS``, ``NORSOK`` and the
   others in ``_STANDARD``) or an author and year (``Achenbach, 1968``).
 
@@ -203,6 +204,7 @@ _SECTION = re.compile(
     r"^\s*(Args|Arguments|Parameters|Returns?|Yields|Raises|Notes?|Examples?|"
     r"Attributes|See Also|Warnings?)\s*:?\s*$"
 )
+_ARGUMENT = re.compile(r"^\s*\*{0,2}(?P<name>\w+)\s*(?:\([^)]*\))?\s*:")
 _NUMERIC = (float, int)
 
 
@@ -244,11 +246,17 @@ def states_reference(doc: str, sections: dict[str, list[str]] | None = None) -> 
     )
 
 
-def _sections(doc: str) -> dict[str, list[str]]:
-    """Split cleaned Google or NumPy docstring text, including empty text."""
+def _sections(
+    doc: str, signature: inspect.Signature = inspect.Signature()
+) -> dict[str, list[str]]:
+    """Split cleaned Google or NumPy text, optionally with an inspected signature."""
+    if not isinstance(signature, inspect.Signature):
+        raise TypeError("signature must be an inspect.Signature")
+    parameters = signature.parameters
     out: dict[str, list[str]] = {"summary": []}
     current = "summary"
-    entry_indent = None  # retained across references inside an argument
+    in_args = False
+    entry_indent = None
     lines = str.splitlines(doc)  # require text even for an empty input
     for i, line in enumerate(lines):
         if set(line.strip()) == {"-"}:  # NumPy underline
@@ -266,48 +274,36 @@ def _sections(doc: str) -> dict[str, list[str]]:
                 "yields": "returns",
             }.get(name, name)
             out.setdefault(current, [])
+            in_args = current == "args"
             entry_indent = None
             continue
 
         indent = len(line) - len(line.lstrip())
-        if current == "references" and entry_indent is not None:
-            # Keep continuation lines in the reference until the next entry.
-            if line.strip() and indent <= entry_indent:
-                current = "args"
-
         reference = _REFERENCE_HEADING.fullmatch(line)
-        if reference and current == "args":
-            bare = not (reference.group(1) or "").strip()
-            if bare and (underlined or (indent == 0 and line.rstrip().endswith(":"))):
-                entry_indent = None  # a separate References section
-            elif entry_indent is None or indent <= entry_indent:
-                # At entry level, "source: ..." and "reference:" can be arguments.
-                reference = None
+        if reference and not (reference[1] or "").strip():
+            if underlined or (indent == 0 and line.rstrip().endswith(":")):
+                in_args = False
+
+        # Aligned colons can put the next parameter farther right. A citation
+        # repeating a name cannot reopen a previously documented parameter.
+        if in_args and (entry := _ARGUMENT.match(line)):
+            name = entry["name"]
+            key = f"arg:{name}"
+            # Standalone reference checks have no parameter names to consult.
+            inferred = not parameters and (entry_indent is None or indent <= entry_indent)
+            if key not in out and (name in parameters or inferred):
+                current = key
+                entry_indent = indent
+                out[current] = [line[entry.end() :]]
+                continue
         if reference:
             current = "references"
             out.setdefault(current, []).append(reference.group(1) or "")
             continue
-        if current == "args" and line.strip():
-            entry_indent = indent if entry_indent is None else min(entry_indent, indent)
+        if current.startswith("arg:") and line.strip() and indent <= entry_indent:
+            current = "args"
         out[current].append(line)
     return out
-
-
-def _argument_text(arg_lines: list[str], name: str) -> str | None:
-    """Return the description of argument ``name`` (with its continuation lines)."""
-    head = re.compile(rf"^(\s*)\*{{0,2}}{re.escape(name)}\b\s*(\([^)]*\))?\s*:")
-    for i, line in enumerate(arg_lines):
-        match = head.match(line)
-        if not match:
-            continue
-        indent = len(match.group(1))
-        text = [line[match.end() :]]
-        for more in arg_lines[i + 1 :]:
-            if more.strip() and len(more) - len(more.lstrip()) <= indent:
-                break
-            text.append(more)
-        return " ".join(t.strip() for t in text)
-    return None
 
 
 def _is_numeric(annotation) -> bool:
@@ -335,17 +331,16 @@ def _is_numeric(annotation) -> bool:
 
 
 def check(func) -> list[str]:
-    """Return what the docstring of ``func`` does not state (empty when complete)."""
+    """Check an inspectable callable with a nonblank text docstring."""
     doc = inspect.getdoc(func) or ""
     if not doc:
         return ["no docstring"]
     problems: list[str] = []
-    sections = _sections(doc)
+    signature = inspect.signature(func)
+    sections = _sections(doc, signature)
     try:
-        signature = inspect.signature(func)
         hints = typing.get_type_hints(func)
     except (TypeError, ValueError, NameError):
-        signature = inspect.signature(func)
         hints = {}
     for name, param in signature.parameters.items():
         if name in ("self", "cls") or param.kind in (
@@ -355,8 +350,8 @@ def check(func) -> list[str]:
             continue
         if not _is_numeric(hints.get(name, param.annotation)):
             continue
-        text = _argument_text(sections.get("args", []), name)
-        if text is None or not states_unit(text):
+        text = " ".join(sections.get(f"arg:{name}", []))
+        if not states_unit(text):
             problems.append(f"{name}: no unit")
     returns = hints.get("return", signature.return_annotation)
     if returns is not None and _is_numeric(returns):
@@ -690,6 +685,40 @@ def test_aligned_parameter_colons_keep_citation_units_out_of_the_rate(monkeypatc
     with_unit = doc.replace("rate.", "rate as a fraction.")
     monkeypatch.setattr(net_present_value, "__doc__", with_unit)
     assert check(net_present_value) == []
+
+
+@pytest.mark.parametrize(
+    ("after", "citation"),
+    [
+        ("Present value in USD.", "Budget memo."),
+        ("Annual discount rate.", "Budget memo."),
+        (
+            "Annual discount rate.",
+            "Budget memo.\n                  discount_rate: Costs in USD.",
+        ),
+    ],
+    ids=["after-npv", "after-rate", "repeated-name-in-citation"],
+)
+def test_aligned_arguments_after_a_reference_keep_their_own_units(
+    monkeypatch, after, citation
+):
+    from assetutilities.calculations.lifecycle_cost import annual_equivalent_cost
+
+    doc = (
+        "Compute the annual cost.\n\nParameters\n----------\n"
+        "          npv : float\n              Present value in USD.\n"
+        "discount_rate : float\n              Annual discount rate.\n"
+        "   life_years : int\n              Service life in years.\n\n"
+        "Returns\n-------\nfloat\n    Annual cost in USD/year.\n"
+    )
+    reference = f"\n              References:\n                  {citation}"
+    doc = doc.replace(after, after + reference)
+    monkeypatch.setattr(annual_equivalent_cost, "__doc__", doc)
+    assert check(annual_equivalent_cost) == ["discount_rate: no unit"]
+
+    with_unit = doc.replace("rate.", "rate as a fraction.")
+    monkeypatch.setattr(annual_equivalent_cost, "__doc__", with_unit)
+    assert check(annual_equivalent_cost) == []
 
 
 def test_arguments_after_an_indented_reference_are_still_read():
