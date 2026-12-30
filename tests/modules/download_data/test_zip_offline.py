@@ -120,3 +120,23 @@ def test_http_failure_writes_no_output(monkeypatch, tmp_path):
             cfg,
         )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_hardlinked_zip_outputs_rejected_before_extraction(monkeypatch, tmp_path):
+    first, last = tmp_path / "wells_first.csv", tmp_path / "wells_last.csv"
+    first.write_text("preserve\n")
+    last.hardlink_to(first)
+    members = {"other.csv": "x\n1\n", "first.csv": "x\n50\n", "last.csv": "x\n200\n"}
+    with pytest.raises(ValueError, match="Duplicate ZIP output"):
+        download_members(monkeypatch, tmp_path, members)
+    assert first.read_text() == last.read_text() == "preserve\n"
+    assert not (tmp_path / "wells_other.csv").exists()
+
+
+@pytest.mark.parametrize("field", ["url", "out_directory"])
+@pytest.mark.parametrize("bad", [None, False, float("nan"), " ", "bad\x00path"])
+def test_invalid_zip_arguments_rejected_before_request(tmp_path, field, bad):
+    url = bad if field == "url" else "https://example.invalid/test.zip"
+    cfg = {"input_data": {"out_directory": bad if field == "out_directory" else tmp_path}}
+    with pytest.raises(ValueError, match=field):
+        DownloadDataFromURL().download_and_process_zip(url, cfg)

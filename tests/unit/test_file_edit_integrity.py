@@ -292,3 +292,128 @@ def test_empty_case_list(tmp_path):
     cfg = {"Analysis": {"analysis_root_folder": tmp_path}, "input": []}
     with pytest.raises(ValueError, match="case definition"):
         FileConcatenate().concatenate_files_2d_array(cfg)
+
+
+@pytest.mark.parametrize("layout", ["same-group", "later-group", "earlier-group", "symlink"])
+def test_case_cannot_replace_another_cases_input(tmp_path, layout):
+    new = tmp_path / "new.dat"
+    new.write_text("LOAD=50\n")
+    original = tmp_path / "case_a.dat"
+    original.write_text("LOAD=300\n")
+    source = original
+    if layout == "symlink":
+        source = tmp_path / "alias.dat"
+        source.symlink_to(original)
+    cases = [{
+        "output_basename": "case",
+        "input_files": [[new.name, source.name]],
+        "input_file_labels": [["a", "b"]],
+    }]
+    if layout in ("earlier-group", "later-group"):
+        cases = [
+            {"output_basename": "case", "input_files": [[path]], "input_file_labels": [[label]]}
+            for path, label in ((new, "a"), (original, "b"))
+        ]
+        if layout == "earlier-group":
+            cases.reverse()
+    cfg = {
+        "Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"},
+        "input": cases,
+    }
+    with pytest.raises(ValueError, match="input"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert original.read_text() == "LOAD=300\n"
+    assert not (tmp_path / "case_b.dat").exists()
+
+
+def test_hardlinked_split_outputs_rejected_before_writing(tmp_path):
+    (tmp_path / "unit.dat").write_text("A\nB\nC\n")
+    first, last = tmp_path / "unit_first.deck", tmp_path / "unit_last.deck"
+    first.write_text("preserve\n")
+    last.hardlink_to(first)
+    cfg = split_config(tmp_path, ["dat"])
+    cfg["split_settings"] = [
+        {"start": {"line_number": line}, "end": {"line_number": line}, "file_suffix": suffix}
+        for line, suffix in [(2, "other.deck"), (1, "first.deck"), (3, "last.deck")]
+    ]
+    with pytest.raises(ValueError, match="Duplicate split output"):
+        FileSplit().router(cfg)
+    assert first.read_text() == last.read_text() == "preserve\n"
+    assert not (tmp_path / "unit_other.deck").exists()
+
+
+@pytest.mark.parametrize("bad", [*INVALID_SCALARS, np.int32(1), " ", "bad\x00path"])
+def test_invalid_case_paths_rejected_before_writing(tmp_path, bad):
+    (tmp_path / "new.dat").write_text("LOAD=50\n")
+    cfg = {
+        "Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"},
+        "input": [{
+            "output_basename": "case", "input_files": [["new.dat", bad]],
+            "input_file_labels": [["a", "b"]],
+        }],
+    }
+    with pytest.raises(ValueError, match="input_files"):
+        FileConcatenate().concatenate_files_2d_array(cfg)
+    assert not (tmp_path / "case_a.dat").exists()
+
+
+@pytest.mark.parametrize("field", ["input_files", "file_management_output_directory"])
+@pytest.mark.parametrize("bad", [*INVALID_SCALARS, np.int32(1), " ", "bad\x00path"])
+def test_invalid_split_paths(tmp_path, field, bad):
+    (tmp_path / "unit.dat").write_text("A\n")
+    cfg = split_config(tmp_path, ["dat"])
+    if field == "input_files":
+        cfg.file_management[field]["dat"] = [bad]
+    else:
+        cfg["Analysis"][field] = bad
+    with pytest.raises(ValueError, match=field):
+        FileSplit().router(cfg)
+
+
+@pytest.mark.parametrize("field", [
+    "analysis_root_folder", "file_name", "output_dir", "output_basename", "file_extension",
+])
+@pytest.mark.parametrize("bad", [*INVALID_SCALARS, np.int32(1), " ", "bad\x00path"])
+def test_invalid_case_output_settings(tmp_path, monkeypatch, field, bad):
+    monkeypatch.chdir(tmp_path)
+    part = tmp_path / "part.dat"
+    part.write_text("A\n")
+    analysis = {"analysis_root_folder": tmp_path, "file_name": "run"}
+    case = {
+        "output_basename": "case", "input_files": [[part]], "input_file_labels": [["a"]],
+    }
+    if field == "analysis_root_folder":
+        case["output_dir"] = "results"
+    (analysis if field in analysis else case)[field] = bad
+    with pytest.raises(ValueError, match=field):
+        FileConcatenate().concatenate_files_2d_array({"Analysis": analysis, "input": [case]})
+    assert set(tmp_path.iterdir()) == {part}
+
+
+def test_single_case_can_replace_its_own_input(tmp_path):
+    source = tmp_path / "case_0.dat"
+    source.write_text("LOAD=50\n")
+    (tmp_path / "end.dat").write_text("END\n")
+    cfg = {
+        "Analysis": {"analysis_root_folder": tmp_path, "file_name": "run"},
+        "input": [{
+            "output_basename": "case",
+            "input_files": [[source.name], ["end.dat"]],
+            "input_file_labels": [["0"], [""]],
+        }],
+    }
+    FileConcatenate().concatenate_files_2d_array(cfg)
+    assert source.read_text() == "LOAD=50\nEND\n"
+
+
+def test_empty_keyword_range_cannot_replace_split(tmp_path):
+    (tmp_path / "unit.dat").write_text("STOP\n10\n20\n30\n")
+    output = tmp_path / "unit_part.deck"
+    output.write_text("preserve\n")
+    cfg = split_config(tmp_path, ["dat"])
+    cfg["split_settings"][0]["end"] = {
+        "key_words": ["STOP"], "transform": {"scale": 1, "shift": -2},
+    }
+    with pytest.raises(ValueError, match="empty"):
+        FileSplit().router(cfg)
+    assert output.read_text() == "preserve\n"

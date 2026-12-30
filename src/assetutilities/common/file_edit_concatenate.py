@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 # Reader imports
+from assetutilities.common._validation import _blank
 from assetutilities.common.utilities import is_file_valid_func
 
 
@@ -113,11 +114,15 @@ class FileConcatenate:
     def concatenate_files_2d_array(self, cfg):
         """Combine nonempty groups of file paths with one text label per file.
 
-        Each label is a filename component. Only the empty string omits it.
-        Validate every group before replacing any destination.
+        Root, output directory and existing inputs require nonblank text paths
+        or PathLike objects. Names, extension and labels are text components.
+        Only an empty label is omitted. A case may replace its own input only
+        if no other case reads it.
         """
         jobs = []
         destinations = set()
+        protected_inputs = set()
+        root = cfg["Analysis"]["analysis_root_folder"]
         if not isinstance(cfg["input"], (list, tuple)) or not cfg["input"]:
             raise ValueError("input requires at least one case definition")
         for input_set in cfg["input"]:
@@ -130,50 +135,68 @@ class FileConcatenate:
                 or len(input_file_labels) != len(input_files_2d)
             ):
                 raise ValueError("Each input dimension needs one label per file")
+            output_dir = input_set.get("output_dir", ".")
+            for field, value in (("analysis_root_folder", root), ("output_dir", output_dir)):
+                text = os.fspath(value) if isinstance(value, os.PathLike) else value
+                if _blank(text) or "\0" in text:
+                    raise ValueError(f"{field} requires a nonblank path")
+            output_dir = Path(root) / output_dir
+            file_extension = input_set.get("file_extension", "dat")
+            for field, value in (
+                ("file_name", cfg["Analysis"]["file_name"]),
+                ("output_basename", input_set["output_basename"]),
+                ("file_extension", file_extension),
+            ):
+                if _blank(value) or any(c in value for c in "/\\\0\r\n"):
+                    raise ValueError(f"{field} must be a nonblank filename component")
+
+            groups = []
             for files, labels in zip(input_files_2d, input_file_labels):
                 if not isinstance(files, (list, tuple)) or not files:
                     raise ValueError("input_files groups must be nonempty lists or tuples")
                 if not isinstance(labels, (list, tuple)) or len(labels) != len(files):
                     raise ValueError("Each input dimension needs one label per file")
-                for label in labels:
-                    if (
-                        not isinstance(label, str)
-                        or (label != "" and not label.strip())
-                        or any(c in label for c in ("/", "\\", "\0", "\r", "\n"))
+                group = []
+                for path, label in zip(files, labels):
+                    if not isinstance(label, str) or (label and _blank(label)) or any(
+                        c in label for c in "/\\\0\r\n"
                     ):
-                        raise ValueError(
-                            "input_file_labels must be text filename components"
-                        )
+                        raise ValueError("input_file_labels must be text filename components")
+                    text = os.fspath(path) if isinstance(path, os.PathLike) else path
+                    if _blank(text) or "\0" in text:
+                        raise ValueError("input_files requires nonblank paths")
+                    found, source = is_file_valid_func(path, root)
+                    if not found:
+                        raise FileNotFoundError(path)
+                    group.append((Path(source).resolve(), label))
+                groups.append(group)
 
-            output_files = {"ext": [], "no_ext": []}
-            output_dir = input_set.get("output_dir", None)
-            if output_dir is None:
-                output_dir = cfg["Analysis"]["analysis_root_folder"]
-            else:
-                output_dir = os.path.join(
-                    cfg["Analysis"]["analysis_root_folder"], output_dir
-                )
-                os.makedirs(output_dir, exist_ok=True)
-
-            file_extension = input_set.get("file_extension", "dat")
-
-            for labels in itertools.product(*input_file_labels):
+            cases = []
+            for case in itertools.product(*groups):
+                files, labels = zip(*case)
                 name = input_set["output_basename"] + "".join(
-                    "_" + label for label in labels if label != ""
+                    "_" + label for label in labels if label
                 )
-                path = os.path.join(output_dir, name + "." + file_extension)
+                base = os.path.join(output_dir, name)
+                path = base + "." + file_extension
                 destination = Path(path).resolve()
+                protected_inputs.update(source for source in files if source != destination)
                 if destination in destinations:
                     raise ValueError(f"Duplicate case output: {path}")
                 destinations.add(destination)
-                output_files["ext"].append(path)
-                output_files["no_ext"].append(os.path.join(output_dir, name))
-            jobs.append((input_set, output_files))
+                cases.append((files, path, base))
+            jobs.append((input_set, output_dir, cases))
 
-        for input_set_idx, (input_set, output_files) in enumerate(jobs):
-            groups = itertools.product(*input_set["input_files"])
-            for files, path in zip(groups, output_files["ext"]):
+        conflicts = destinations & protected_inputs
+        if conflicts:
+            raise ValueError(f"Case output would overwrite another case's input: {min(conflicts)}")
+        for input_set_idx, (input_set, output_dir, cases) in enumerate(jobs):
+            output_dir.mkdir(parents=True, exist_ok=True)
+            output_files = {"ext": [], "no_ext": []}
+            for files, path, base in cases:
                 cfg = self.concatenate_one_set(cfg, files, path)
+                output_files["ext"].append(path)
+                output_files["no_ext"].append(base)
 
             batch_filename = self.prepare_custom_batch(
                 cfg, input_set, input_set_idx, output_files
