@@ -2,9 +2,14 @@
 # ABOUTME: Covers encodings, unreadable members, empty archives and the worker limit.
 
 import zipfile
+from datetime import datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 
+import numpy as np
 import pytest
+from assetutilities.modules.csv_utilities.csv_utilities import CSVUtilities
+from assetutilities.modules.yml_utilities.ruamel_yaml import RuamelYAML
 from assetutilities.modules.zip_utilities import zip_utilities
 from assetutilities.modules.zip_utilities.zip_files_to_dataframe import ZipFilestoDf
 from assetutilities.modules.zip_utilities.zip_utilities import ZipUtilities
@@ -46,6 +51,103 @@ class TestZipToDataframe:
     def test_unreadable_member_does_not_stop_the_others(self, archive):
         frames = read(archive({"empty.csv": "", "one.csv": "a\n1\n"}))
         assert list(frames) == ["one"]
+
+    def test_duplicate_table_keys_are_rejected(self, archive):
+        path = archive({"A/load.csv": "kN\n90\n", "B/load.csv": "kN\n10\n"})
+        with pytest.raises(ValueError, match="load"):
+            read(path)
+
+    def test_headerless_keeps_first_measurement(self, archive):
+        path = archive({"load.csv": "0,90\n1,10\n"})
+        cfg = {"zip_utilities": {"file_name": path, "column_names": ["t", "kN"],
+                                 "nrows": 2, "headerless": True}}
+        frames = ZipFilestoDf().zip_file_to_dataframe(cfg)
+        assert frames["load"].to_dict("list") == {"t": [0, 1], "kN": [90, 10]}
+
+    @pytest.mark.parametrize("flag", ["'false'", ".nan"])
+    def test_invalid_yaml_headerless_cannot_displace_peak(self, archive, tmp_path, flag):
+        path = archive({"load.csv": "1,2\n0,10\n1,90\n"})
+        config = tmp_path / "loads.yml"
+        config.write_text(
+            f"zip_utilities:\n  file_name: '{path}'\n  column_names: [t, kN]\n"
+            f"  nrows: 2\n  headerless: {flag}\n",
+            encoding="utf-8",
+        )
+        _, cfg = RuamelYAML().load_clean_yaml_file(config)
+        with pytest.raises(ValueError, match="headerless"):
+            ZipFilestoDf().zip_file_to_dataframe(cfg)
+
+    def test_direct_parse_defaults_to_numeric_header(self, archive):
+        path = archive({"load.csv": "1,2,3\n0,10,\n1,90,\n2,30,\n"})
+        with zipfile.ZipFile(path) as zf:
+            frames = ZipFilestoDf().parse_zip_files(
+                {}, ["t", "kN", "empty"], np.int32(2), zf, zf.namelist(), {}, ","
+            )
+        assert frames["load"]["kN"].tolist() == [10, 90]
+        assert frames["load"]["empty"].isna().all()
+
+    def test_false_keeps_numeric_header_and_leaves_config_intact(self, archive):
+        path = archive({"load.csv": "1,2\n0,10\n1,90\n"})
+        settings = {"file_name": path, "column_names": ["t", "kN"], "nrows": 2}
+        cfg = {"zip_utilities": {**settings, "headerless": False}}
+        frame = ZipFilestoDf().zip_file_to_dataframe(cfg)["load"]
+        assert frame["kN"].tolist() == [10, 90]
+        assert "csv_utilities" not in cfg
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [("zf", None), ("file_list", "load.csv"), ("file_list", [" "]),
+         ("dataframe_dict", []), ("delimiter", "bad")],
+    )
+    def test_direct_parse_rejects_invalid_inputs(self, archive, field, value):
+        path = archive({"load.csv": "kN\n90\n"})
+        with zipfile.ZipFile(path) as zf:
+            args = {"zf": zf, "file_list": zf.namelist(), "dataframe_dict": {}, "delimiter": ","}
+            args[field] = value
+            with pytest.raises(ValueError, match=field):
+                ZipFilestoDf().parse_zip_files({}, None, None, **args)
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("headerless", None),
+            ("headerless", 0),
+            ("headerless", np.int32(1)),
+            ("file_name", np.nan),
+            ("file_name", " "),
+            ("column_names", ["t", np.nan]),
+            ("column_names", ["t", " "]),
+            ("column_names", False),
+            ("nrows", False),
+            ("nrows", 1.5),
+        ] + [
+            (field, value)
+            for field in ("headerless", "nrows")
+            for value in (
+                np.bool_(True), np.ma.masked, np.nan, np.timedelta64(1, "ns"),
+                np.datetime64("2026-12-01"), timedelta(days=1), datetime(2026, 12, 1),
+                1j, "false",
+            )
+        ],
+    )
+    def test_invalid_options_raise_outside_member_handler(self, archive, field, value):
+        path = archive({"load.csv": "1,2\n0,10\n1,90\n"})
+        options = {"file_name": path, "column_names": ["t", "kN"], "nrows": 2}
+        options[field] = value
+        with pytest.raises(ValueError, match=field):
+            ZipFilestoDf().zip_file_to_dataframe({"zip_utilities": options})
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("headerless", "false"), ("headerless", np.nan), ("nrows", 1.0),
+            ("delimiter", None), ("file", "bad path"),
+        ],
+    )
+    def test_direct_csv_refuses_invalid_options(self, field, value):
+        options = {"file": BytesIO(b"1,2\n0,10\n1,90\n"), field: value}
+        with pytest.raises(ValueError, match=field):
+            CSVUtilities().read_zip_file_with_latin1({"csv_utilities": options})
 
     def test_empty_archive_is_rejected(self, archive):
         with pytest.raises(ValueError, match="is empty"):
@@ -189,3 +291,49 @@ class TestZipByStem:
             "case": ["case.csv", "case.csv.gz"],
             "case.csv": ["case.csv.csv"],
         }
+
+
+def test_missing_source_preserves_existing_archive(tmp_path, archive):
+    path = archive({"original.csv": "kN\n80\n"})
+    before = path.read_bytes()
+    cfg = {"Analysis": {"result_folder": tmp_path}}
+    with pytest.raises(FileNotFoundError):
+        ZipUtilities().zip_files(cfg, [tmp_path / "absent.csv"], path.stem)
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_archive_cannot_replace_its_input(tmp_path, archive):
+    path = archive({"original.csv": "kN\n80\n"})
+    before = path.read_bytes()
+    cfg = {"Analysis": {"result_folder": tmp_path}}
+    with pytest.raises(ValueError, match="input"):
+        ZipUtilities().zip_files(cfg, [path], path.stem)
+    assert path.read_bytes() == before
+
+
+def test_duplicate_archive_names_refused_before_writing(tmp_path):
+    paths = [tmp_path / folder / "load.csv" for folder in ("A", "B")]
+    for path, load in zip(paths, [90, 10]):
+        path.parent.mkdir()
+        path.write_text(f"kN\n{load}\n")
+    cfg = {"Analysis": {"result_folder": tmp_path}}
+    with pytest.raises(ValueError, match="load.csv"):
+        ZipUtilities().zip_files(cfg, paths, "run")
+    assert not (tmp_path / "run.zip").exists()
+
+
+def test_read_only_archive_is_not_replaced(tmp_path, archive):
+    path = archive({"original.csv": "kN\n80\n"})
+    before = path.read_bytes()
+    source = tmp_path / "replacement.csv"
+    source.write_text("kN\n10\n")
+    cfg = {"Analysis": {"result_folder": tmp_path}}
+    path.chmod(0o444)
+    try:
+        with pytest.raises(PermissionError):
+            ZipUtilities().zip_files(cfg, [source], path.stem)
+        assert path.read_bytes() == before
+        assert set(tmp_path.iterdir()) == {path, source}
+    finally:
+        path.chmod(0o600)

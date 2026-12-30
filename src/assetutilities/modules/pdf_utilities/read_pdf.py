@@ -1,20 +1,29 @@
 """Extract PDF text with PyPDF2; retain optional table-reader entry points."""
 
-import json
 from pathlib import Path
 import re
 
 import PyPDF2
 
 
+def _records(frame):
+    # A JSON round trip rounds small floats. Keep missing cells YAML-safe.
+    frame = frame.rename(columns=str)
+    if not frame.columns.is_unique:
+        raise ValueError("PDF table columns must be unique")
+    return frame.astype(object).where(frame.notna(), None).to_dict("records")
+
+
 class ReadPDF:
     def read_pdf(self, cfg, file_index=None):
         files = cfg["files"]["from_pdf"]
-        indices = range(len(files)) if file_index is None else [file_index]
+        indices = range(len(files))
+        if file_index is not None:
+            indices = [indices[file_index]]
         results = []
         used_names = set()
-        for index in indices:
-            entry = files[index]
+        # Reserve names in configuration order even on single-entry reruns.
+        for index, entry in enumerate(files):
             library = entry.get("package") or cfg.get("library", "tabula")
             if library == "PyPDF2":
                 label = str(entry.get("label", f"file_{index + 1}"))
@@ -25,7 +34,10 @@ class ReadPDF:
                     suffix += 1
                     name = f"{slug}_{suffix}"
                 used_names.add(name.casefold())
-                results.append(self.from_pdf_PyPDF2(cfg, index, name))
+                if index in indices:
+                    results.append(self.from_pdf_PyPDF2(cfg, index, name))
+            elif index not in indices:
+                continue
             elif library in {"tabula", "camelot"}:
                 method = (
                     self.from_pdf_tabula
@@ -37,11 +49,7 @@ class ReadPDF:
                 results.append(
                     {
                         "tables": [
-                            json.loads(
-                                (table.df if library == "camelot" else table).to_json(
-                                    orient="records"
-                                )
-                            )
+                            _records(table.df if library == "camelot" else table)
                             for table in tables
                         ]
                     }
