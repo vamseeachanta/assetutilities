@@ -287,6 +287,12 @@ class TestNoGlobalAliasChange:
         assert loaded["Vessels"] is not loaded["Lines"]
 
 
+def test_json_rejects_malformed_destination(tmp_path):
+    with pytest.raises(UnicodeEncodeError):
+        saveDataJson({"load": 90}, str(tmp_path / "loads\udcff"))
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("key, text", [(1, "1"), (True, "true"), (None, "null")])
 def test_json_rejects_colliding_case_keys(tmp_path, key, text):
     with pytest.raises(ValueError, match="duplicate"):

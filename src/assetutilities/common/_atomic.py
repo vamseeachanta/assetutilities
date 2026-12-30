@@ -10,12 +10,13 @@ from assetutilities.common._validation import _blank
 
 @contextmanager
 def atomic_open(destination, mode="w", **kwargs):
-    """Stage beside a new or writable file at a nonblank text path or PathLike.
+    """Stage beside a new or writable file at a nonblank UTF-8 path or PathLike.
 
     Use 'w' or 'w+' with optional text encoding and newline strings, or
     'wb' for binary output. Existing files stay intact until the writer closes.
     """
     path = Path(destination)
+    str(path).encode("utf-8")  # Reject lone surrogates even on byte-based filesystems.
     if _blank(path.name):
         raise ValueError("destination must name a file")
     if _blank(mode) or mode not in ("w", "w+", "wb"):
