@@ -49,7 +49,7 @@ for name in names[:50]:
 if len(names) > 50:
     print(f"- ... and {len(names) - 50} more (see the run)")
 if not names:
-    print("- No failing test cases were recorded; the run failed outside pytest (see the run log).")
+    print("- No failing test cases were available. See the run log for details.")
 PY
 )
 
