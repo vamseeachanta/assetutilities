@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 
 from assetutilities import math_helpers as mh
@@ -39,6 +40,24 @@ def test_infinite_query(bad):
         mh.table_interp_1d(bad, [0, 1], [2, 4])
 
 
+@pytest.mark.parametrize("bad", [np.ma.masked, np.complex128(complex(math.nan, 1))])
+def test_table_query_cannot_be_coerced_to_nan(bad):
+    with pytest.raises(ValueError, match="x"):
+        mh.table_interp_1d(bad, [0, 1], [2, 4])
+
+
+@pytest.mark.parametrize("bad", [math.nan, np.bool_(True), "false"])
+def test_interpolation_requires_boolean_extrapolation(bad):
+    with pytest.raises(ValueError, match="allow_extrapolation"):
+        mh.linear_interp(2, 1, 2, 3, 6, allow_extrapolation=bad)
+
+
+@pytest.mark.parametrize("bad", [math.nan, np.bool_(True), "false"])
+def test_coordinate_requires_boolean_positive_flag(bad):
+    with pytest.raises(ValueError, match="positive"):
+        mh._coordinate("x", 2, positive=bad)
+
+
 @pytest.mark.parametrize("bad", NONFINITE)
 @pytest.mark.parametrize("name", ["od_m", "wt_m"])
 @pytest.mark.parametrize(
@@ -55,7 +74,8 @@ def test_pipe(fn, name, bad):
 def test_boundaries():
     with pytest.raises(ValueError, match="y1.*positive.*-2"):
         mh.log_linear_interp(2, 1, 1, 3, -2)
-    assert math.isnan(mh.table_interp_1d(math.nan, [0, 1], [2, 4]))
+    with pytest.raises(ValueError, match="x.*finite"):
+        mh.table_interp_1d(np.float32(math.nan), [0, 1], [2, 4])
     assert mh.table_interp_1d(-1, [-2, 0], [-4, 0]) == -2
     # Annulus with radii 2 and 1.
     assert mh.pipe_cross_section_area(4, 1) == pytest.approx(3 * math.pi)

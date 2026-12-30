@@ -84,3 +84,82 @@ def test_endpoint_returns_a_float(dtype):
     assert type(mh.linear_interp(dtype(0), dtype(0), dtype(7), dtype(1), dtype(9))) is float
     assert type(mh.table_interp_1d(1, [0, 1, 2], np.array([5, 7, 9], dtype=dtype))) is float
     assert type(mh.log_linear_interp(dtype(10), dtype(10), dtype(3), dtype(20), dtype(5))) is float
+
+
+@pytest.fixture(params=[int, np.int64])
+def epoch_ns(request):
+    # https://numpy.org/doc/stable/reference/arrays.datetime.html
+    return request.param(np.datetime64("2024-01-01", "ns").astype(np.int64))
+
+
+def test_nanosecond_interpolation(epoch_ns):
+    t = epoch_ns
+    assert mh.linear_interp(t + 5000, t, 0, t + 10000, 100) == 50.0
+    assert mh.table_interp_1d(t + 5000, [t, t + 10000], [0, 100]) == 50.0
+    # At this epoch the log-coordinate fraction differs from 1/2 by < 1e-14.
+    assert mh.log_linear_interp(t + 5000, t, 1, t + 10000, 4) == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("fn", [mh.linear_interp, mh.table_interp_1d, mh.log_linear_interp])
+def test_float_midpoint_between_integer_nanoseconds(epoch_ns, fn):
+    a, b = epoch_ns - 5000, epoch_ns + 5000
+    x = (a + b) / 2
+    # The midpoint is representable. Rounding either endpoint first costs 120 ns.
+    assert int(x) == int(epoch_ns)
+    if fn is mh.table_interp_1d:
+        assert fn(x, [a, b], [0, 100]) == 50.0
+    elif fn is mh.log_linear_interp:
+        # 4 ** (log(x/a) / log(b/a)), evaluated with 65 decimal digits.
+        assert fn(x, a, 1, b, 4) == pytest.approx(2.000000000000002, rel=1e-15)
+    else:
+        assert fn(x, a, 0, b, 100) == 50.0
+
+
+@pytest.mark.parametrize("integrate", [mh.trapezoidal, mh.simpsons])
+@pytest.mark.parametrize("step", [100, -100])
+def test_float_midpoint_on_integer_grid(epoch_ns, integrate, step):
+    a, b = epoch_ns - step, epoch_ns + step
+    # NIST DLMF §3.5(i)–(ii). Integrating one gives the signed span.
+    assert integrate([a, (a + b) / 2, b], [1, 1, 1]) == 2 * step
+
+
+def test_integer_query_between_float_nanoseconds(epoch_ns):
+    # Each float endpoint is exact, but the query is only one ns from the left.
+    a, b = float(epoch_ns), float(epoch_ns + 256)
+    assert mh.linear_interp(epoch_ns + 1, a, 0, b, 256) == 1.0
+
+
+@pytest.mark.parametrize("integrate", [mh.trapezoidal, mh.simpsons])
+def test_integrate_across_large_signed_integers(integrate):
+    # Half the span is representable even though the full span exceeds float range.
+    bound = 10**308
+    xs = [-bound, bound] if integrate is mh.trapezoidal else [-bound, 0, bound]
+    assert integrate(xs, [0.5] * len(xs)) == pytest.approx(1e308)
+
+
+@pytest.mark.parametrize("fn", [mh.linear_interp, mh.log_linear_interp, mh.table_interp_1d])
+def test_query_before_first_nanosecond_rejected(epoch_ns, fn):
+    t = epoch_ns
+    with pytest.raises(ValueError, match="outside"):
+        if fn is mh.table_interp_1d:
+            fn(t - 100, [t, t + 10000], [1, 2])
+        else:
+            fn(t - 100, t, 1, t + 10000, 2)
+
+
+# NIST DLMF §3.5(i): triangle area = base / 2, unit integral = grid span.
+def test_nanosecond_trapezoid(epoch_ns):
+    t = epoch_ns
+    assert mh.trapezoidal([t, t + 5000, t + 10000], [1, 0, 0]) == 2500.0
+
+
+@pytest.mark.parametrize("step, count", [(1000, 3), (1_000_000, 5)])
+def test_simpsons_uniform_nanoseconds(epoch_ns, step, count):
+    xs = [epoch_ns + i * step for i in range(count)]
+    assert mh.simpsons(xs, [1] * count) == pytest.approx(step * (count - 1))
+
+
+def test_simpsons_uneven_nanoseconds_rejected(epoch_ns):
+    t = epoch_ns
+    with pytest.raises(ValueError, match="evenly spaced"):
+        mh.simpsons([t, t + 1100, t + 2000], [1, 1, 1])
