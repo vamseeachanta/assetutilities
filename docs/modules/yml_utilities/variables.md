@@ -59,7 +59,11 @@ the original text. The engine uses the outer mapping and overrides to resolve
 `RunName` and `DefaultInputFile`. Use a single nonblank filename stem for the
 run name and a nonblank path or null for the default file. A path or unresolved
 template in the output name, including its optional `meta.label`, stops the run
-before logs or results open. The manager also checks the final log and result
+before logs or results open. Each value placed into `RunName` must be text or
+a finite real number, such as `A`, `7` or `2.5`. A null, NaN, infinite,
+boolean, date, duration, complex, masked or container value raises
+`ValueError` before logs or results open, so it cannot rename separate runs
+`None` or `nan` and overwrite each other. The manager also checks the final log and result
 paths after applying the label and overwrite settings. If either identifies
 the source or default file, including through a symbolic link or hard link,
 the run raises `ValueError` and leaves both inputs intact.
