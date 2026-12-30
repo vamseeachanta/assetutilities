@@ -13,6 +13,11 @@
 # Needs GH_TOKEN (issues: write) and GH_REPO in the environment.
 set -euo pipefail
 
+# A manual dispatch can test another branch or tag. It says nothing about main.
+if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" != refs/heads/main ]]; then
+  exit 0
+fi
+
 result="${1:?result required}"
 junit_dir="${2:-.}"
 title="main health: nightly full run failed"
@@ -49,7 +54,7 @@ for name in names[:50]:
 if len(names) > 50:
     print(f"- ... and {len(names) - 50} more (see the run)")
 if not names:
-    print("- No failing test cases were recorded; the run failed outside pytest (see the run log).")
+    print("- No failing test cases were available. See the run log for details.")
 PY
 )
 

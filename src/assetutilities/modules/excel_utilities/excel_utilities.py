@@ -1,6 +1,7 @@
 import os
 import shutil
 import io as io_module
+from pathlib import Path
 from PIL import Image
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
@@ -134,6 +135,10 @@ class ExcelUtilities:
             # An embedded run must not pick a file of that name in the current folder.
             if not is_file_valid:
                 target_file = os.path.join(analysis_root_folder, target_file)
+                if cfg["Analysis"].get("embed"):
+                    root = Path(analysis_root_folder).resolve()
+                    if not Path(target_file).resolve().is_relative_to(root):
+                        raise ValueError("Excel target is outside the embedded root")
                 os.makedirs(os.path.dirname(target_file), exist_ok=True)
             # Copy the template file to the target file
             shutil.copy(template_file, target_file)

@@ -40,6 +40,11 @@ class ReportWriter(ABC):
         self.dom = dom
         self.validate_paths()
         self.target_file = self._generate_target_filename()
+        root = self.dom.important_paths.get("_embedded_root")
+        if root is not None:
+            target = (self.output_dir / self.target_file).resolve()
+            if not target.is_relative_to(Path(root).resolve()):
+                raise ValueError("Report target is outside the embedded root")
 
     def validate_paths(self) -> None:
         """Validate and normalize paths from DOM"""

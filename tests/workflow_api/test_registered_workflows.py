@@ -2,6 +2,7 @@
 # ABOUTME: Each one must give its result and leave files outside its temporary folder alone.
 
 import json
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,42 @@ def test_outputs_do_not_replace_files_of_the_current_folder(tmp_path, monkeypatc
     envelope = run_workflow("excel_utilities")
     assert [o["basename"] for o in envelope.result["outputs"]] == ["output.xlsx"]
     assert own.read_text() == "mine"
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_excel_rejects_target_outside_embedded_root(tmp_path, monkeypatch, absolute):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    cfg = build_cfg(ROWS["excel_utilities"], None)
+    cfg.pop("default", None)
+    group = cfg["data"]["groups"][0]
+    own = tmp_path / "shared.xlsx"
+    own.write_bytes(b"original workbook")
+    group["target"]["filename"] = str(own) if absolute else "../shared.xlsx"
+    group["csvs"][0]["input"]["filename"] = str(tmp_path / "missing.csv")
+
+    envelope = run_workflow(cfg=cfg)
+
+    assert own.read_bytes() == b"original workbook"
+    assert envelope.status == "error"
+    assert "outside" in envelope.warnings[0]
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_report_rejects_target_outside_embedded_root(tmp_path, monkeypatch, absolute):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    cfg = build_cfg(ROWS["reportgen"], None)
+    own = tmp_path / "own.out.md"
+    own.write_bytes(b"original report")
+    cfg["report_details"].update(
+        timestamped_filename=False,
+        target_file_stub=str(tmp_path / "own") if absolute else "../../own",
+    )
+
+    envelope = run_workflow(cfg=cfg)
+
+    assert own.read_bytes() == b"original report"
+    assert envelope.status == "error"
+    assert "outside" in envelope.warnings[0]
 
 
 class TestBuildCfg:

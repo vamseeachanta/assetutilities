@@ -1,0 +1,2 @@
+- Embedded Excel imports and report writers reject output paths outside the run folder before modifying files.
+- Only nightly runs on main update the main health issue. When no failing cases are available, the issue directs readers to the run log without guessing the cause.
