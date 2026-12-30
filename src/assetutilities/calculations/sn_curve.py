@@ -2,7 +2,7 @@
 # ABOUTME: Holds the DNV-RP-C203 (October 2011) D-curve rows used by riser_viv.
 """Cycles to failure on a one- or two-slope S-N curve.
 
-Curve form, DNV-RP-C203 (October 2011) section 2.4.4, equation (2.4.1)::
+Curve form, DNV-RP-C203 (October 2011) section 2.4.3, equation (2.4.1)::
 
     N = a1 / S**m1                 while a1 / S**m1 <= knee_cycles
     N = a2 / S**m2                 beyond the knee (two-slope curves only)
