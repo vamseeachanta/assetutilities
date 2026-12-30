@@ -211,6 +211,50 @@ def test_heat_ratio_preserves_absolute_temperature(unit, sign):
     assert gain * span == sign * span
 
 
+@pytest.mark.parametrize("unit", ["K", "mK", "degR", "degC", "degF"])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_left_to_right_heat_ratio(unit, sign):
+    base = TrackedQuantity(np.int32(290), "K")
+    span = (TrackedQuantity(300, "K") - base).to(unit)
+    mass = TrackedQuantity(2, "kg")
+    cp = TrackedQuantity(4186, "J/(kg*K)")  # Assumed for this example.
+    reference = TrackedQuantity(sign * 83720, "J")
+    # 290 * 2 * 4186 * 10 / (±83720) = ±290 K.
+    if sign < 0:
+        with pytest.raises(ValueError, match="at least"):
+            base * mass * cp * span / reference
+        return
+    si = UnitSystemPolicy("SI")
+    reading = si.enforce(base * mass * cp * span / reference, "temperature")
+    assert str(reading.units) == "degree_Celsius"
+    assert reading.magnitude == pytest.approx(16.85)
+    assert reading.magnitude < 20
+    assert si.validate(reading, "temperature")
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("via", ["heat", "ratio", "reciprocal"])
+def test_recover_signed_interval(sign, via):
+    start = TrackedQuantity(np.int32(20), "degC")
+    drop = start - TrackedQuantity(20 - sign * 10, "degC")
+    if via == "heat":
+        capacity = TrackedQuantity(np.int32(8372), "J/K")
+        heat = capacity * drop
+        assert heat.to("J").magnitude == pytest.approx(sign * 83720)
+        recovered = heat / capacity
+    else:
+        base = TrackedQuantity(290, "K")
+        ratio = drop / base if via == "ratio" else drop * (1 / base)
+        recovered = ratio * base
+    assert recovered == drop
+    si = UnitSystemPolicy("SI")
+    reading = si.enforce(start - recovered, "temperature")
+    assert str(reading.units) == "degree_Celsius"
+    assert reading.magnitude == pytest.approx(20 - sign * 10)
+    assert (reading.magnitude >= 20) == (sign < 0)
+    assert si.validate(reading, "temperature")
+
+
 def test_mixed_temperature_ratio_scales_integer_arrays():
     gain = TrackedQuantity(np.array([0, 1000, 2000], dtype=np.int32), "delta_mK/K")
     base = TrackedQuantity(np.int32(290), "K")

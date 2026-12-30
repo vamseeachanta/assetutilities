@@ -118,6 +118,12 @@ ratio first or multiply and divide in either order. The result is still an
 absolute reading and cannot fall below zero kelvin. This also holds for a
 ratio of energies when the heat calculation uses a temperature interval.
 
+In compound products you may see `reading_kelvin` in the audit trail. It has
+the same scale as kelvin and keeps the absolute reading separate from the K in
+a heat capacity. Keep the tracked product when dividing heat by capacity to
+recover a signed interval. Converting the intermediate heat to plain joules
+discards the interval units.
+
 ```python
 base = TrackedQuantity(290, "K")
 drop = TrackedQuantity(300, "K") - base
@@ -131,10 +137,20 @@ for adjusted in (base * gain, base * drop / converted, base / converted * drop):
     print(reading.magnitude >= 20)  # False
 
 # Assume a specific heat of 4186 J/(kg K) for this example.
-heat = TrackedQuantity(2, "kg") * TrackedQuantity(4186, "J/(kg*K)") * drop
+mass = TrackedQuantity(2, "kg")
+cp = TrackedQuantity(4186, "J/(kg*K)")
+heat = mass * cp * drop
 reference = TrackedQuantity(83720, "J")  # 2 * 4186 * 10
 gain = heat / reference
 print((base * gain).to("degC").magnitude)  # about 16.85
+adjusted = base * mass * cp * drop / reference
+print(adjusted.to("degC").magnitude)  # about 16.85, below 20
+
+capacity = mass * cp  # 8372 J/K
+start = TrackedQuantity(20, "degC")
+recovered = heat / capacity  # 83720 J / (8372 J/K) gives a 10 K interval
+print((start - recovered).to("degC").magnitude)  # 10.0
+print((start - (-heat / capacity)).to("degC").magnitude)  # 30.0
 ```
 
 ### @unit_checked Decorator

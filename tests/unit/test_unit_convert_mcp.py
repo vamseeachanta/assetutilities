@@ -62,7 +62,9 @@ def test_every_custom_definition_has_a_source_and_matches_the_registry():
 
 @pytest.mark.parametrize("unit", CUSTOM_UNITS)
 def test_custom_unit_round_trip_reports_its_source(unit):
-    target = "delta_degF" if unit.startswith("delta_") else "J"
+    target = "K" if unit == "reading_kelvin" else "J"
+    if unit.startswith("delta_"):
+        target = "delta_degF"
     out = convert(2.5, unit, target)
     assert [u["unit"] for u in out["custom_units"]] == [unit]
     back = convert(out["result"]["value"], target, unit)

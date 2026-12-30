@@ -49,6 +49,11 @@ _PREFIX = "Decimal multiple; no separate source. "
 
 #: Custom unit -> (definition as coded in registry.py, published source).
 CUSTOM_UNITS: dict[str, tuple[str, str]] = {
+    "reading_kelvin": (
+        "kelvin",
+        "Absolute kelvin scale, NIST SI Units – Temperature. "
+        "https://www.nist.gov/pml/owm/si-units-temperature",
+    ),
     "delta_kelvin": (
         "kelvin",
         "Kelvin interval scale, NIST SI Units – Temperature. "

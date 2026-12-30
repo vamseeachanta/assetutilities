@@ -326,41 +326,33 @@ class TrackedQuantity:
             name = "exponent" if operation == "power" else "other"
             left = _arithmetic_operand(self._quantity)
             right = _arithmetic_operand(self._other_qty(other, name))
+            both_units = isinstance(right, pint.Quantity)
             if reflected:
                 left, right = right, left
             # Array division by zero produces inf or nan. Validate every result
             # below, independently of the caller's NumPy warning settings.
             with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-                if (
-                    operation in ("multiply", "divide")
-                    and isinstance(left, pint.Quantity)
-                    and isinstance(right, pint.Quantity)
-                ):
-                    # Let Pint reduce delta_K/K (also inside heat) before
-                    # its K can cancel a reading. For (K / delta_mK) * delta_K,
-                    # cancel the two intervals together below instead.
+                product = operation in ("multiply", "divide")
+                if product and (both_units or (reflected and operation == "divide")):
+                    # A reading and the K in J/K are different factors. Let
+                    # Pint cancel like factors, even across compound products.
                     left, right = (
-                        q.to_reduced_units()
-                        if _is_delta(q)
-                        and "[temperature]" not in q.dimensionality
-                        and "[temperature]" in partner.dimensionality
-                        and (operation == "divide" or not _is_delta(partner))
+                        q.to("reading_kelvin")
+                        if _absolute_temperature(q)
+                        and q._is_multiplicative
+                        and "reading_kelvin" in q._REGISTRY
                         else q
-                        for q, partner in ((left, right), (right, left))
+                        for q in (left, right)
                     )
                 result_qty = op_func(left, right)
-                if operation in ("multiply", "divide"):
-                    # In K * delta_K / delta_mK the interval powers sum to
-                    # zero. Let Pint apply their scale and keep the absolute
-                    # unit for validation, regardless of operation order.
+                if product and both_units and _is_temperature(result_qty):
                     units = result_qty.units._units
-                    intervals = {
-                        unit: power
-                        for unit, power in units.items()
-                        if unit.startswith("delta_")
-                    }
-                    if intervals and sum(intervals.values()) == 0:
-                        result_qty = result_qty.to(units.remove(intervals))
+                    if units.get("reading_kelvin") == 1:
+                        result_qty = result_qty.to("kelvin")
+                    elif _is_delta(left) or _is_delta(right):
+                        # A gain can cancel the written delta unit (span / gain).
+                        if len(units) > 1 or not _is_delta(result_qty):
+                            result_qty = result_qty.to("delta_degC")
             if (
                 operation == "subtract"
                 and _absolute_temperature(left)
