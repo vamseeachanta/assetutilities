@@ -129,7 +129,7 @@ def _display_value(value, number_format):
             continue
         # The date detector alone also matches arbitrary words containing m or d.
         if is_date_format(section) and re.fullmatch(
-            r"(?:am/pm|a/p|[ymdhs0:.,/ ()-])+", ops, re.I
+            r"(?:am/pm|a/p|[ymdhs0:.,/ ()-])+@?", ops, re.I
         ):
             continue
         if re.search(r'["\\\[\]_*a-df-z]', ops, re.I):
