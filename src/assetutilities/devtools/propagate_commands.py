@@ -3,8 +3,10 @@ Propagate Commands Module - Distribute slash commands across repositories
 """
 
 import json
+import os
 import shutil
-from contextlib import ExitStack
+import stat
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import List, Dict, Optional
@@ -16,6 +18,48 @@ from ._validation import _blank
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _installation_lock(repo_path: Path):
+    """Keep a stable lock file across registry replacements and process exits."""
+    directory = repo_path / ".agent-os"
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / ".propagate.lock").open("a+b") as lock:
+        lock.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def _remove_new_command(path: Path, installed: os.stat_result):
+    """Leave replacements and local edits made since the copy alone."""
+    try:
+        current = path.lstat()
+    except FileNotFoundError:
+        return
+    if (
+        not os.path.samestat(current, installed)
+        or current.st_size != installed.st_size
+        or current.st_mtime_ns != installed.st_mtime_ns
+        or current.st_ctime_ns != installed.st_ctime_ns
+    ):
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except PermissionError:
+        # Windows refuses to delete read-only copies made by copy2.
+        if current.st_mode & stat.S_IWRITE or not os.path.samestat(path.lstat(), installed):
+            raise
+        path.chmod(current.st_mode | stat.S_IWRITE)
+        path.unlink(missing_ok=True)
+
 
 class CommandPropagator:
     """Propagate slash commands across multiple repositories."""
@@ -260,8 +304,15 @@ if __name__ == "__main__":
                     if not self.force or not (target_file.exists() or target_file.is_symlink()):
                         # Claim the path before copy2 can leave a partial file.
                         target_file.touch(exist_ok=False)
-                        cleanup.callback(target_file.unlink, missing_ok=True)
-                    shutil.copy2(source_file, target_file)
+                        claimed = target_file.lstat()
+                        try:
+                            shutil.copy2(source_file, target_file)
+                        finally:
+                            installed = target_file.lstat()
+                            if os.path.samestat(claimed, installed):
+                                cleanup.callback(_remove_new_command, target_file, installed)
+                    else:
+                        shutil.copy2(source_file, target_file)
                 except Exception as e:
                     logger.error(f"    Failed to copy {cmd_name}: {e}")
                     return []
@@ -382,15 +433,13 @@ if __name__ == "__main__":
                 result["skipped"] = True
                 return result
             
-            # Step 1: Create command structure
-            if not self.create_command_structure(repo_path):
-                result["errors"].append("Failed to create command structure")
-                return result
-            
-            # Prepare the registry before copying, even with --force. Keep it
-            # on the same filesystem so publishing it is one atomic replace.
             registry = repo_path / ".command-registry.json"
-            with TemporaryDirectory(dir=repo_path) as directory, ExitStack() as rollback:
+            with _installation_lock(repo_path), TemporaryDirectory(dir=repo_path) as directory, ExitStack() as rollback:
+                if not self.create_command_structure(repo_path):
+                    result["errors"].append("Failed to create command structure")
+                    return result
+
+                # Stage on the same filesystem so publication is one atomic replace.
                 staged = Path(directory) / registry.name
                 if registry.exists():
                     shutil.copy(registry, staged)

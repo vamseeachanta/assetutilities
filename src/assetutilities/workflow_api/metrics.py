@@ -194,7 +194,7 @@ def make_metric_definition(
     if interval:
         if Decimal(interval.group(1)) > Decimal(interval.group(2)):
             raise MetricsError(f"quality_rule interval {quality_rule!r} is empty")
-    elif ".." in quality_rule or re.fullmatch(r"\s*\[[^,]+,[^,]+\]\s*", quality_rule):
+    elif ".." in quality_rule or re.fullmatch(r"\s*[\[(][^,]*,[^,]*[\])]\s*", quality_rule):
         raise MetricsError(f"malformed quality_rule interval {quality_rule!r}")
     if not is_owned_prefix(metric_id, algorithm_id):
         raise MetricsError(

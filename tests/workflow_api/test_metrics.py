@@ -561,6 +561,7 @@ def test_quality_rules_compare_exact_values(rule, endpoint, outside):
 
 @pytest.mark.parametrize("rule", [
     "1.0000000000000000001..1", "0..1 ", " 0..1", "0 .. 1", "1e-3..1", ".5..1", "[0, 1]",
+    "[0,1)", "(0,1)", "[0,]",
 ])
 def test_invalid_interval_cannot_become_a_descriptive_rule(rule):
     with pytest.raises(metrics.MetricsError, match="quality_rule"):

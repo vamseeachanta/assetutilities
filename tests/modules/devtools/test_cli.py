@@ -333,3 +333,77 @@ def test_failed_copy_removes_files_created_by_the_run(tmp_path, run, monkeypatch
     assert _installed(tmp_path / "good" / COMMANDS) == []
     monkeypatch.setattr(propagate_commands.shutil, "copy2", copy)
     assert run("propagate-commands", "--repos", "good") == 0
+
+
+def test_overlapping_install_cannot_publish_a_stale_registry(tmp_path, run, monkeypatch):
+    target = tmp_path / "good"
+    registry = target / ".command-registry.json"
+    registry.write_text('{"commands": {"/local": {}}}')
+    (tmp_path / "source" / COMMANDS / "beta.py").write_text("# beta")
+    propagator = propagate_commands.CommandPropagator
+    copy = propagator.copy_command_files
+    attempts = []
+
+    def competing_install(self, repo, **kwargs):
+        # The first process has read the registry, but has not published it.
+        attempts.append(subprocess.run(
+            [sys.executable, "-m", "assetutilities.devtools.cli", "propagate-commands",
+             "--source", "source", "--repos", "good", "--commands", "/beta", "--force"],
+            env=dict(os.environ, PYTHONPATH=str(Path(cli.__file__).resolve().parents[2])),
+            capture_output=True, timeout=15,
+        ))
+        return copy(self, repo, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(propagator, "copy_command_files", competing_install)
+        assert run("propagate-commands", "--repos", "good", "--commands", "/alpha") == 0
+    assert attempts[0].returncode == 1
+    assert not (target / COMMANDS / "beta.py").exists()
+    assert run("propagate-commands", "--repos", "good", "--commands", "/beta") == 0
+    assert set(json.loads(registry.read_text())["commands"]) == {"/local", "/alpha", "/beta"}
+
+
+@pytest.mark.parametrize("save", ["replace", "edit"])
+def test_rollback_preserves_independently_saved_command(tmp_path, run, monkeypatch, save):
+    command = tmp_path / "good" / COMMANDS / "alpha.py"
+
+    def fail_after_save(*args):
+        if save == "replace":
+            replacement = tmp_path / "saved.py"
+            # Match size and timestamps so identity is what protects this file.
+            replacement.write_text("# own")
+            propagate_commands.shutil.copystat(command, replacement)
+            replacement.replace(command)
+        else:
+            command.write_text("# edited locally")
+        raise PermissionError("documentation failed")
+
+    monkeypatch.setattr(
+        propagate_commands.CommandPropagator, "create_commands_documentation", fail_after_save
+    )
+    assert run("propagate-commands", "--repos", "good") == 1
+    assert command.read_text() == ("# own" if save == "replace" else "# edited locally")
+
+
+def test_read_only_copy_removed_on_publish_failure(tmp_path, run, monkeypatch):
+    source = tmp_path / "source" / COMMANDS / "alpha.py"
+    source.chmod(0o444)
+    command = tmp_path / "good" / COMMANDS / "alpha.py"
+    unlink = Path.unlink
+
+    def windows_unlink(path, *args, **kwargs):
+        if path == command and not path.stat().st_mode & 0o200:
+            raise PermissionError("read only")
+        return unlink(path, *args, **kwargs)
+
+    def denied(*args):
+        raise PermissionError("publication failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", windows_unlink)
+        patch.setattr(Path, "replace", denied)
+        assert run("propagate-commands", "--repos", "good") == 1
+    assert not command.exists()
+    assert run("propagate-commands", "--repos", "good") == 0
+    assert command.read_text() == "# new"
+    assert not source.stat().st_mode & 0o200
