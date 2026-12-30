@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
+from os import PathLike, fspath
 from typing import Any, Optional
 
 # Reader imports
+from assetutilities.common._validation import _blank
 from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
 
 # Loguru logging shim (issue #28). Drop-in replacement for `logging.info(...)`;
@@ -42,10 +44,6 @@ def engine(
       result folders. False passes ``cfg`` to the runner as it is.
     - ``overrides``: values that replace those of the input file or ``cfg``. Only
       for the default path, so not with ``embed`` or ``config_flag=False``.
-
-    Additive params (workspace-hub#3297); defaults are byte-identical to today's
-    behavior:
-
     - ``root_folder`` (default None): on the file/default path, explicitly
       override the resolved ``analysis_root_folder`` so all outputs land under
       this dir. None => today's os.getcwd()/input-file-dir resolution.
@@ -54,7 +52,30 @@ def engine(
     - ``embed`` (default False): when True, dispatch the caller's in-memory
       ``cfg`` directly under ``root_folder`` (re-entrant, sandboxed, no-file
       logging) -- the embeddable run path #3282 consumes.
+
+    Paths must be nonblank text or text path objects, flags must be Python
+    booleans, and cfg and overrides must be mappings when supplied. Workflow
+    names must be nonblank strings. Data values follow the selected workflow.
+
+    With ``CustomInputs``, supply YAML mapping text, a ``RunName`` that resolves
+    to nonblank text, and a ``DefaultInputFile`` path or null. The engine renders
+    these fields using the outer mapping and overrides. The manager renders the
+    parsed YAML after merging defaults and overrides.
     """
+    for key, flag in (
+        ("config_flag", config_flag),
+        ("embed", embed),
+        ("log_to_file", log_to_file),
+    ):
+        if not isinstance(flag, bool):
+            raise TypeError(f"{key} must be a boolean")
+    for key, path in (("inputfile", inputfile), ("root_folder", root_folder)):
+        if isinstance(path, PathLike):
+            path = fspath(path)
+        if path is not None and _blank(path):
+            raise ValueError(f"{key} must be a nonblank path")
+    if overrides is not None and not isinstance(overrides, Mapping):
+        raise TypeError("overrides must be a mapping")
     if overrides and (embed or not config_flag):
         raise ValueError("overrides need the default path: merge them into cfg instead")
     configured = config_flag and not embed
@@ -68,10 +89,12 @@ def engine(
         )
         if not cfg:
             raise ValueError(f"no configuration found in {inputfile}")
+    if not isinstance(cfg, Mapping):
+        raise TypeError("cfg must be a mapping")
+    if loaded_from_file:
         cfg = AttributeDict(cfg)
 
-    # Only the selector is needed to load defaults. The application manager
-    # renders the complete configuration after merging defaults and overrides.
+    # Select defaults using the same overrides as the final render.
     context = cfg
     if overrides:
         context = update_deep_dictionary(deepcopy(dict(cfg)), overrides)
@@ -84,6 +107,8 @@ def engine(
 
     if configured:
         basename = resolve_placeholders(basename, context)
+    if _blank(basename):
+        raise TypeError("basename must be a nonblank string")
 
     if embed:
         # ---- EMBEDDABLE RUN PATH (the crux #3282 uses) ----
@@ -100,6 +125,14 @@ def engine(
         fm = FileManagement()
         cfg_base = fm.router(cfg_base)
     elif config_flag:
+        if context.get("CustomInputs") is not None:
+            # The manager consumes these fields before merging the inner YAML.
+            # Its final render no longer has access to the outer variables.
+            fields = ("CustomInputs", "RunName", "DefaultInputFile")
+            cfg = resolve_placeholders({key: context[key] for key in fields}, context)
+            name = cfg["RunName"]
+            if _blank(name) or any(marker in name for marker in ("{{", "{%", "{#")):
+                raise ValueError("RunName must resolve to a nonblank name")
         fm = FileManagement()
         cfg_base = app_manager.configure(
             cfg,

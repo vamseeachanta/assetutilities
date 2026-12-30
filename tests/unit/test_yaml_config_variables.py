@@ -6,9 +6,12 @@ are arbitrary input data, not engineering constants or acceptance limits.
 """
 
 from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
+import yaml
 from loguru import logger
 
 from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
@@ -211,6 +214,143 @@ file_management: {flag: false}
     )
     with pytest.raises(ValueError, match="basename"):
         engine(inputfile=str(source))
+
+
+@pytest.fixture
+def custom_results(tmp_path):
+    from assetutilities.engine import engine
+
+    output = tmp_path / "output"
+    for case in ("A", "B"):
+        source = tmp_path / f"input-{case}.yml"
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            'RunName: "{{ job }}"\n'
+            "DefaultInputFile: null\n"
+            "parts: 3\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n"
+            '  total: "{{ 12 * (parts | default(1)) }}"\n',
+            encoding="utf-8",
+        )
+        engine(inputfile=str(source), root_folder=str(output))
+    return {
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in (output / "results").glob("*.yml")
+    }
+
+
+def test_custom_inputs_keep_both_run_names(custom_results):
+    assert {name: cfg["case"] for name, cfg in custom_results.items()} == {
+        "A.yml": "A",
+        "B.yml": "B",
+    }
+
+
+def test_custom_inputs_use_outer_variables(custom_results):
+    assert {cfg["total"] for cfg in custom_results.values()} == {"36"}
+
+
+def test_custom_inputs_render_default_path_before_loading_defaults(tmp_path):
+    from assetutilities.engine import engine
+
+    (tmp_path / "base.yml").write_text("parts: 3\n", encoding="utf-8")
+    source = tmp_path / "input.yml"
+    source.write_text(
+        "basename: yaml_utilities\n"
+        "RunName: test\n"
+        f"folder: {tmp_path.as_posix()}\n"
+        'DefaultInputFile: "{{ folder }}/base.yml"\n'
+        "CustomInputs: |\n"
+        "  file_management: {flag: false}\n"
+        '  portion: "{{ 12 / parts }}"\n',
+        encoding="utf-8",
+    )
+    result = engine(inputfile=str(source), root_folder=str(tmp_path))
+    saved = yaml.safe_load((tmp_path / "results/test.yml").read_text(encoding="utf-8"))
+    assert result["portion"] == saved["portion"] == "4.0"
+
+
+def test_custom_inputs_render_with_overrides_without_mutating_cfg(tmp_path):
+    from assetutilities.engine import engine
+
+    (tmp_path / "base.yml").write_text("loaded: true\n", encoding="utf-8")
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "{{ job }}",
+        "job": "old",
+        "folder": "absent",
+        "DefaultInputFile": "{{ folder }}/base.yml",
+        "parts": 0,
+        "CustomInputs": 'file_management: {flag: false}\nportion: "{{ 12 / parts }}"',
+    }
+    original = deepcopy(cfg)
+    overrides = {"job": "new", "folder": str(tmp_path), "parts": np.int32(3)}
+    result = engine(cfg=cfg, overrides=overrides, root_folder=str(tmp_path))
+    assert result["loaded"] is True
+    assert result["portion"] == "4.0"
+    assert (tmp_path / "results/new.yml").is_file()
+    assert cfg == original
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        True,
+        np.bool_(False),
+        np.int32(3),
+        np.ma.masked,
+        np.nan,
+        None,
+        timedelta(days=1),
+        np.timedelta64(1, "ns"),
+        datetime(2026, 1, 1),
+        np.datetime64("2026-01-01"),
+        1 + 0j,
+        " ",
+        "{{ broken",
+        "{{ missing }}",
+    ],
+)
+def test_custom_inputs_require_a_resolved_run_name(tmp_path, name):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": name,
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    with pytest.raises(ValueError, match="RunName"):
+        engine(cfg=cfg, root_folder=str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("inputfile", np.int32(42)),
+        ("root_folder", " "),
+        ("cfg", np.nan),
+        ("overrides", np.ma.masked),
+        ("config_flag", np.bool_(True)),
+        ("log_to_file", None),
+        ("embed", np.timedelta64(0, "ns")),
+    ],
+)
+def test_engine_rejects_invalid_controls_before_dispatch(
+    tmp_path, monkeypatch, field, value
+):
+    from assetutilities.engine import engine
+
+    monkeypatch.chdir(tmp_path)
+    args = {"cfg": {"basename": "yaml_utilities", "file_management": {"flag": False}}}
+    if field == "inputfile":
+        args.clear()
+    args[field] = value
+    with pytest.raises((ValueError, TypeError), match=field):
+        engine(**args)
 
 
 @pytest.mark.parametrize(
