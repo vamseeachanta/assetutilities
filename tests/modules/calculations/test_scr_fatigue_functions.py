@@ -4,6 +4,7 @@
 import math
 import pytest
 
+from assetutilities.calculations.riser_viv import sn_d_curve_cycles
 from assetutilities.calculations.scr_fatigue import (
     keulegan_carpenter_number,
     soil_interaction_fatigue_factor,
@@ -18,19 +19,29 @@ from assetutilities.calculations.scr_fatigue import (
 # Fixtures
 # ---------------------------------------------------------------------------
 
-@pytest.fixture
-def sn_params():
+@pytest.fixture(name="sn_params")
+def synthetic_sn_params():
     """Synthetic one-slope S-N parameters; not a published curve.
 
-    A = 1.592e12 is not a DNV-RP-C203 (October 2011) value. The D-curve in
-    seawater with cathodic protection (Table 2-2) has log a1 = 11.764
-    (a1 = 5.808e11 MPa**3 cycles), so this A would overstate its life 2.74
-    times. The stresses below are in Pa, so the pair checks arithmetic only.
+    With A = 1.592e12 MPa**3 cycles, compare life against the D-curve in
+    seawater with cathodic protection (DNV-RP-C203, October 2011, Table 2-2).
+    The synthetic-to-published life ratio is 2.7412 at 100 MPa (first segment)
+    and 0.3550 at 30 MPa (second segment, 64.5% shorter life). Both stresses
+    are ranges. The separate tests using Pa check arithmetic only.
     """
     return {
         "a_param": 1.592e12,  # cycles at unit stress range
         "m_param": 3.0,       # slope exponent
     }
+
+
+@pytest.mark.parametrize("range_mpa, expected_ratio", [(100, 2.7412), (30, 0.3550)])
+def test_synthetic_life_comparison(sn_params, range_mpa, expected_ratio):
+    synthetic = scr_sn_fatigue_life(sigma_a=range_mpa / 2, **sn_params)
+    published = sn_d_curve_cycles(range_mpa, "seawater_cp")
+    ratio = synthetic / published
+    assert ratio == pytest.approx(expected_ratio, abs=0.00005)
+    assert f"{ratio:.4f} at {range_mpa} MPa" in synthetic_sn_params.__doc__
 
 
 # ---------------------------------------------------------------------------
