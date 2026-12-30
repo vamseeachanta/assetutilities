@@ -476,14 +476,6 @@ def test_engine_links_use_the_source_revision(gallery, tmp_path, exported):
     def git(*args):
         return gallery.git_output("-C", str(tmp_path), *args)
 
-    if exported:
-        revision = "b" * 40
-        write_utf8(tmp_path / "REVISION", revision + "\n")
-    else:
-        git("init", "-q")
-        git("add", path)
-        git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "Example")
-        revision = git("rev-parse", "HEAD")
     spec = importlib.util.spec_from_file_location(
         "digitalmodel.subsea.pipeline.simplified_checks", source
     )
@@ -491,6 +483,19 @@ def test_engine_links_use_the_source_revision(gallery, tmp_path, exported):
     spec.loader.exec_module(module)
     refs = [module.von_mises_equivalent_stress, module.buckle_arrest_capacity]
     evidence = {"repository": "example/library", "git_sha": "a" * 40}
+    if exported:
+        revision = "b" * 40
+        write_utf8(tmp_path / "REVISION", revision + "\n")
+    else:
+        git("init", "-q")
+        commit = ("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-q")
+        git(*commit, "--allow-empty", "-m", "Initial")
+        # An untracked source has no diff against HEAD, but no line link either.
+        assert "#L" not in gallery.code_links(refs, evidence)
+        git("add", path)
+        git(*commit, "-m", "Example")
+        revision = git("rev-parse", "HEAD")
+
     html = gallery.code_links(refs, evidence)
     for line in (3, 5):
         assert f"/digitalmodel/blob/{revision}/{path}#L{line}'" in html
@@ -499,6 +504,8 @@ def test_engine_links_use_the_source_revision(gallery, tmp_path, exported):
         write_utf8(tmp_path / "REVISION", "unknown")
     else:
         write_utf8(source, "\n" + source.read_text(encoding="utf-8"))
+        assert "#L" not in gallery.code_links(refs, evidence)
+        git("add", path)  # No unstaged diff remains, but HEAD still has the old lines.
     assert "#L" not in gallery.code_links(refs, evidence)
 
 
