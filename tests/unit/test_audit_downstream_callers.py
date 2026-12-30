@@ -511,3 +511,44 @@ def test_optional_import_survives_none_fallback():
         ("bridge.py", 5),
         ("use.py", 2),
     }
+
+
+def test_bare_class_decorator_is_a_call(tmp_path):
+    report = one_file(
+        tmp_path,
+        "dataclasses.dataclass",
+        "from dataclasses import dataclass\n"
+        "@dataclass\nclass Reading:\n    value: int\n"
+        "answer = Reading(9).value\n",
+    )
+    assert "| `dataclasses.dataclass` | call | `use.py:2` | `dataclass` |" in report
+
+
+def test_function_decorators_use_definition_scope_and_reexports():
+    files = [
+        ("app/__init__.py", ast.parse("from functools import cache as memo")),
+        (
+            "use.py",
+            ast.parse(
+                "from app import memo as remember\n"
+                "import app as api\n"
+                "from functools import lru_cache\n"
+                "@remember\n"
+                "def read(): pass\n"
+                "@api.memo\n"
+                "@lru_cache(maxsize=8)\n"
+                "async def fetch(): pass\n"
+                "def outer(remember):\n"
+                "    @remember\n"
+                "    def local(): pass\n"
+            ),
+        ),
+    ]
+    rows = findings(files, ".", ["app.memo", "functools.cache", "functools.lru_cache"])
+    assert [row for row in rows if row[3] == "call"] == [
+        ("use.py", 4, "app.memo", "call", "remember"),
+        ("use.py", 4, "functools.cache", "call", "remember"),
+        ("use.py", 6, "app.memo", "call", "api.memo"),
+        ("use.py", 6, "functools.cache", "call", "api.memo"),
+        ("use.py", 7, "functools.lru_cache", "call", "lru_cache"),
+    ]

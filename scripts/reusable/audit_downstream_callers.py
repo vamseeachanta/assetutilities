@@ -15,6 +15,9 @@ callers.yaml:
 Paths are relative to the YAML file. Use full commit IDs for reproducible input.
 Source is an optional import root relative to the repository (default .).
 Scans tracked .py and .pyi files without importing code, fetching or checking out.
+Calls include imported bare decorators such as @cache and @tools.cache on
+functions, async functions and classes. Decorator factories are ordinary calls.
+Calls to definitions local to the same module can be missed.
 Writes Markdown to stdout. Static evidence only: dynamic imports, wildcard exports,
 control flow and runtime dispatch need separate review. A generator may never
 run, so its assignments are possible bindings. Unpacking an unknown iterable
@@ -398,11 +401,15 @@ class Scan(ast.NodeVisitor):
             self.visit(node.target)
 
     def visit_FunctionDef(self, node):
+        """Visit a parsed function, async function or class in its defining scope."""
         if node.name in self.leaves:
             self.refs.append(
                 (node.lineno, "possible copy (review)", node.name, node.name)
             )
         for decorator in node.decorator_list:
+            # Bare decorators are invoked without an explicit Call node.
+            if isinstance(decorator, (ast.Name, ast.Attribute)):
+                self.record_call(decorator, self.names)
             self.visit(decorator)
         if isinstance(node, ast.ClassDef):
             for base in [*node.bases, *node.keywords]:
@@ -450,9 +457,10 @@ class Scan(ast.NodeVisitor):
     visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = comprehension
 
     def record_call(self, node, names):
-        """Resolve a parsed call against current names or deferred free names."""
-        local = "".join(qualified(node.func))
-        for target in qualified(node.func, names):
+        """Resolve a parsed Call or bare decorator (Name or Attribute) in a binding map."""
+        func = node.func if isinstance(node, ast.Call) else node
+        local = "".join(qualified(func))
+        for target in qualified(func, names):
             self.refs.append((node.lineno, "call", target, local))
 
     def visit_Call(self, node):
