@@ -13,11 +13,6 @@
 # Needs GH_TOKEN (issues: write) and GH_REPO in the environment.
 set -euo pipefail
 
-# A manual dispatch can test another branch or tag. It says nothing about main.
-if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" != refs/heads/main ]]; then
-  exit 0
-fi
-
 result="${1:?result required}"
 junit_dir="${2:-.}"
 title="main health: nightly full run failed"
