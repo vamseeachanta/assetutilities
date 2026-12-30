@@ -46,6 +46,24 @@ VERSION = re.compile(
 )
 
 
+# A heading may sit inside a list item or block quote at any depth and indentation
+# (GFM 5.1, 5.2), so strip every container marker and all indentation before looking
+# for one. Code blocks are not exempt: a heading-shaped line is refused wherever it is,
+# so no nesting of containers and fences can hide a heading from the check.
+CONTAINER = re.compile(r"[ \t]*(?:>|[-+*](?=[ \t]|$)|[0-9]{1,9}[.)](?=[ \t]|$))")
+ATX = re.compile(r"#{1,6}(?:[ \t]|$)")
+SETEXT = re.compile(r"(?:=+|-+)[ \t]*")
+
+
+def _block_content(line: str) -> str:
+    """The line without leading indentation, list markers and block-quote markers."""
+    while True:
+        match = CONTAINER.match(line)
+        if not match:
+            return line.lstrip(" \t")
+        line = line[match.end():]
+
+
 class FragmentError(ValueError):
     """A fragment or the changelog cannot be folded as it stands."""
 
@@ -91,13 +109,11 @@ def read_fragment(path: Path) -> Fragment:
     for number, line in enumerate(lines[first:], first + 1):
         if line.startswith(("<<<<<<<", ">>>>>>>", "=======")):
             raise FragmentError(f"{path.name}:{number}: conflict marker")
-        # Markdown permits up to three spaces before a heading or its underline.
-        underlined = (
-            number > first + 1
-            and lines[number - 2].strip()
-            and re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", line)
-        )
-        if line.startswith("#") or re.match(r" {1,3}#{1,6}(?:[ \t]|$)", line) or underlined:
+        content = _block_content(line)
+        previous = lines[number - 2] if number > first + 1 else ""
+        underlined = previous.strip() and (
+            SETEXT.fullmatch(line.lstrip(" \t")) or SETEXT.fullmatch(content))
+        if ATX.match(content) or underlined:
             raise FragmentError(f"{path.name}:{number}: no further headings; fold places the entry under its section")
     return Fragment(path, text)
 

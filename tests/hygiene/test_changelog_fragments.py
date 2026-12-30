@@ -127,6 +127,19 @@ def test_windows_line_endings_are_normalised(tmp_path: Path) -> None:
     ("5100-a.md", "- entry\n\n   ##\t[0.3.0]\n", "no further headings"),
     ("5100-a.md", "- entry\n\n[0.3.0]\n---\n", "no further headings"),
     ("5100-a.md", "- entry\n\n[0.3.0]\n  ===\n", "no further headings"),
+    # Headings inside list items count from the item's indentation (GFM 5.2).
+    ("5100-a.md", "- entry\n\n    ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n\t## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n    [0.3.0]\n    -------\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n    [0.3.0]\n    =======\n", "no further headings"),
+    ("5100-a.md", "- ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n  - ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n  1. ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n  > ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n  ```\n  code\n## [0.3.0]\n", "no further headings"),
+    # Code blocks are not exempt, so no mix of containers and fences hides a heading.
+    ("5100-a.md", "- entry\n\n  ```bash\n  # a shell comment\n  ```\n", "no further headings"),
+    ("5100-a.md", "- entry\n  > ```\n  \n  > # x\n", "no further headings"),
     ("5100-a.md", "## [Unreleased]\n- a\n", "start with a list item"),
     ("5100-a.md", "### Title only\n", "start with a list item"),
     ("5100-a.md", "### A\n### B\n- a\n", "start with a list item"),
@@ -142,6 +155,27 @@ def test_bad_fragments_are_refused_and_nothing_changes(tmp_path: Path, name: str
         assert result.returncode == 1 and message in result.stderr, (command, result.stderr)
     assert (root / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
     assert (root / "changelog.d" / "5000-good.md").exists()
+
+
+def test_release_fold_refuses_a_heading_indented_inside_a_list_item(tmp_path: Path) -> None:
+    """The second reader's case: four spaces before '##' gave a second 0.3.0 heading."""
+    root = repo(tmp_path, {"5100-a.md": "- entry\n\n    ## [0.3.0]\n"})
+    result = run(root, "fold", "--version", "0.3.0", "--date", "2028-02-29")
+    assert result.returncode == 1 and "5100-a.md:3: no further headings" in result.stderr
+    assert (root / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+    assert (root / "changelog.d" / "5100-a.md").exists()
+
+
+@pytest.mark.parametrize("text", [
+    "- entry\n  ```\n  #!/bin/sh and #5 are not headings\n  ```\n",
+    "- seven hashes are text\n  ####### x\n",
+    "- see #310\n  #5bolt and #311 are references, not headings\n",
+    "- entry\n  - nested item\n    1. ordered item\n",
+])
+def test_issue_references_and_nested_lists_are_not_headings(tmp_path: Path, text: str) -> None:
+    root = repo(tmp_path, {"5100-a.md": text})
+    assert run(root, "check").returncode == 0
+    assert cf.read_fragment(root / "changelog.d" / "5100-a.md").text == text.strip("\n")
 
 
 def test_non_utf8_fragment_is_refused(tmp_path: Path) -> None:

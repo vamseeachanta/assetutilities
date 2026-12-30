@@ -6,7 +6,9 @@ Keep fragments directly in `changelog.d`. Without an issue, use the branch name 
 each slash replaced by a hyphen. For example, `pump/update` becomes `pump-update.md`.
 
 A fragment holds the entry exactly as it will read under `## [Unreleased]`: an optional
-`### Title` line, as the existing entries have, then one or more Markdown list items. No other headings.
+`### Title` line, as the existing entries have, then one or more Markdown list items. No other headings:
+the check refuses a line that reads as a heading at any indentation, inside list items, block quotes
+and code blocks too (a `#` comment in a code block counts; issue references such as `#310` do not).
 
 ```markdown
 ### Drilling riser integrity: invalid inputs are refused
