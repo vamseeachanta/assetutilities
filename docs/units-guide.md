@@ -103,7 +103,14 @@ TrackedQuantity(1.0, "m") < TrackedQuantity(1.0, "s")      # raises UnitMismatch
 
 ### @unit_checked Decorator
 
-Validates and converts units at function boundaries. Raw floats pass through for backward compatibility.
+Declare a unit for every tracked argument except unitless ratios. Angles
+require a declaration such as `angle="degree"` or `angle="radian"`.
+Without a declaration, tracked percentages become plain ratios and raw
+arguments pass through unchanged.
+
+Tracked and declared magnitudes must be finite, unmasked real scalars, sequences
+or arrays. Absolute temperatures must be at least zero kelvin. The decorator
+checks raw magnitudes in the declared unit and passes them through unchanged.
 
 ```python
 from assetutilities.units import TrackedQuantity, unit_checked

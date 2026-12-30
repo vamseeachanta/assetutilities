@@ -95,3 +95,59 @@ class TestStdlibFallback:
 def test_module_reimports_cleanly():
     # Re-importing must not raise (lazy loguru import lives inside setup_logging).
     importlib.reload(logging_setup)
+
+
+@pytest.fixture
+def isolated_logging(monkeypatch):
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    yield
+    if logging_setup.LOGURU_AVAILABLE:
+        logging_setup.logger.remove()
+    for handler in root.handlers:
+        handler.close()
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_console_only_preserves_existing_log(tmp_path, isolated_logging, monkeypatch, capsys, fallback):
+    if fallback:
+        monkeypatch.setattr(logging_setup, "LOGURU_AVAILABLE", False)
+        monkeypatch.setattr(logging_setup, "logger", logging_setup._StdlibLoggerShim())
+    log = tmp_path / "run.log"
+    log.write_text("prior record")
+    cfg = _cfg(tmp_path)
+    cfg["Analysis"]["log_to_file"] = False
+    logging_setup.setup_logging(cfg)
+    logging_setup.logger.info("console only")
+    assert log.read_text() == "prior record"
+    assert "console only" in capsys.readouterr().out
+    logging_setup.setup_logging({"Analysis": {"log_to_file": False}})
+
+
+def test_both_logging_apis_write_once(tmp_path, isolated_logging):
+    logging_setup.setup_logging(_cfg(tmp_path))
+    logging.getLogger("calc").warning("stress exceeded")
+    logging_setup.logger.warning("limit reached")
+    content = (tmp_path / "run.log").read_text()
+    assert content.count(" - calc - WARNING - stress exceeded") == 1
+    assert content.count("limit reached") == 1
+
+
+@pytest.mark.parametrize("default", [None, {"log_level": None}])
+def test_null_logging_settings_use_info(tmp_path, isolated_logging, default):
+    cfg = _cfg(tmp_path)
+    cfg["default"] = default
+    logging_setup.setup_logging(cfg)
+    logging_setup.logger.info("visible")
+    logging_setup.logger.debug("hidden")
+    content = (tmp_path / "run.log").read_text()
+    assert "visible" in content
+    assert "hidden" not in content
+
+
+def test_loguru_trace_threshold_is_preserved(tmp_path, isolated_logging):
+    pytest.importorskip("loguru")
+    logging_setup.setup_logging(_cfg(tmp_path, level="TRACE"))
+    logging_setup.logger.trace("trace message")
+    assert (tmp_path / "run.log").read_text().count("trace message") == 1

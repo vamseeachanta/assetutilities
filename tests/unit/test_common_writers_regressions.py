@@ -2,6 +2,8 @@
 # ABOUTME: Every writer is checked by reading its output back.
 
 from collections import OrderedDict
+from datetime import time
+from decimal import Decimal
 
 import matplotlib
 import numpy as np
@@ -51,6 +53,15 @@ class TestYamlStyles:
         data = OrderedDict([("z", 1), ("a", 2)])
         legacy.saveDataYaml(data, str(tmp_path / "f"), "OrderedDumper")
         assert (tmp_path / "f.yml").read_text() == "z: 1\na: 2\n"
+
+    @pytest.mark.parametrize("value", [time(8, 30), Decimal("1.25")])
+    def test_failed_ordered_save_preserves_file(self, save, tmp_path, value):
+        path = tmp_path / "model.yml"
+        original = b"load: 80\n"
+        path.write_bytes(original)
+        with pytest.raises(yaml.representer.RepresenterError):
+            save.saveDataYaml({"start": value}, str(tmp_path / "model"), "OrderedDumper")
+        assert path.read_bytes() == original
 
 
 class TestTextFiles:

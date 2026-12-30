@@ -19,6 +19,8 @@ def check_pipeline(result):
     """
     assert result["engineering_acceptance"] == "NOT_EVALUATED"
     assert result["comparison_standard"] == "DNV-OS-F101 (October 2013), Section 5"
+    for item in [result, result["burst"], *result["containment"], result["local_buckling"]]:
+        assert item["reference_status"] == "assumed"
     assert result["burst"]["reference"] == "D202"
     assert result["burst"]["engineering_acceptance"] == "NOT_EVALUATED"
     assert "library-simplified" in result["burst"]["basis"]

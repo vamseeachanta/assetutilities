@@ -107,3 +107,10 @@ def test_malformed_tables_are_refused(register, refs, match):
 def test_field_names_must_be_text(field, bad):
     with pytest.raises(ValueError, match=field):
         check_cross_references(REGISTER, [], **{field: bad})
+
+
+def test_links_without_columns_still_have_two_ends_per_row():
+    findings = check_cross_references(REGISTER, pd.DataFrame(index=[0, 1]))
+    assert _checks(findings) == [
+        (row, "missing", field) for row in (0, 1) for field in ("source", "target")
+    ]

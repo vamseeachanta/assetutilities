@@ -115,3 +115,17 @@ def test_fragment_counts_match_the_fix() -> None:
     ]
     assert [e for e in expected if e not in text] == []
     assert set(REPOINTED_LINK_DOCS) | set(DEAD_LINK_DOCS) <= set(LIVE_DOCS)
+
+
+@pytest.mark.parametrize("doc", ["tech-debt-audit.md", "design/engine-registry-pattern.md"])
+def test_docs_identify_registered_section_writers(doc):
+    from assetutilities.common import reportgen
+    from assetutilities.common.reportgen.writers import ReportWriterRegistry
+
+    text = (ROOT / "docs" / doc).read_text(encoding="utf-8")
+    assert "reportgen/__init__.py" in text
+    for name in ("SectionMarkdownWriter", "SectionDocxWriter"):
+        assert ReportWriterRegistry.get_writer(name) is getattr(reportgen, name)
+        assert name in text
+    assert "not imported anywhere" not in text
+    assert "Delete `common/reportgen/section_writers.py`" not in text
