@@ -13,6 +13,10 @@ from assetutilities.calculations.drilling_riser_integrity import (
     combined_loading_utilization,
     annual_fatigue_damage,
 )
+from assetutilities.calculations.sn_curve import (
+    dnv_rp_c203_2011_d_curve,
+    sn_cycles_to_failure,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -321,13 +325,19 @@ class TestHandChecks:
         assert combined_loading_utilization(2e6, 8e6, 0.3e6, 1.2e6) == pytest.approx(0.5)
 
     def test_annual_damage(self):
-        # 1e5 / 1e7 + 2e4 / 1e6 = 0.01 + 0.02; the third range is below the fatigue limit
+        # Variable amplitude, DNV-RP-C203 (2011), Table 2-2, class D with CP.
+        # Even below 52.63 MPa, the 40 MPa bin adds 3e6 / (10**15.606 / 40**5).
+        curve = dnv_rp_c203_2011_d_curve("seawater_cp")
+        endurance = sn_cycles_to_failure(40.0, curve)
+        assert endurance == pytest.approx(39_418_495, abs=1)
         sea_states = [
             {"n_cycles": 1e5, "N_f": 1e7},
             {"n_cycles": 2e4, "N_f": 1e6},
-            {"n_cycles": 3e6, "N_f": math.inf},
+            {"n_cycles": 3e6, "N_f": endurance},
         ]
-        assert annual_fatigue_damage(sea_states) == pytest.approx(0.03)
+        damage = annual_fatigue_damage(sea_states)
+        assert damage == pytest.approx(0.1061064056)
+        assert damage * 10 * 3 == pytest.approx(3.183192168)  # 10 years, design fatigue factor 3
 
 
 # ---------------------------------------------------------------------------
