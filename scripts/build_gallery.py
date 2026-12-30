@@ -154,21 +154,45 @@ def provenance():
     }
 
 
+def engine_revision(source, path):
+    """Use the Git checkout or prepare_calculation_source.py export we loaded."""
+    root = source.parents[len(path.parts) - 1]
+    if root / path != source:
+        return None
+    if (root / ".git").exists():
+        checkout = ("-C", str(root))
+        revision = git_output(*checkout, "rev-parse", "HEAD")
+        if not git_output(*checkout, "ls-files", "--", path):
+            return None
+        if git_output(*checkout, "diff", "--name-only", revision, "--", path):
+            return None
+        return revision
+    record = root / "REVISION"
+    if record.is_file():
+        revision = record.read_text(encoding="ascii").strip()
+        if re.fullmatch(r"[0-9a-f]{40}", revision):
+            return revision
+    return None
+
+
 def code_links(references, evidence):
     links = []
     for function in references:
+        label = f"{function.__module__}.{function.__qualname__}"
         source = Path(inspect.getsourcefile(function)).resolve()
         repository = evidence["repository"]
         revision = evidence["git_sha"]
         if function.__module__.startswith("digitalmodel."):
             repository = "vamseeachanta/digitalmodel"
-            revision = "bbcc38728f33ef1da278bd6e321013fccde2c21d"
             path = Path("src", *function.__module__.split(".")).with_suffix(".py")
+            revision = engine_revision(source, path)
+            if not revision:
+                links.append(f"<li>{escape(label)} (source revision unavailable)</li>")
+                continue
         else:
             path = source.relative_to(ROOT)
         line = inspect.getsourcelines(function)[1]
         url = f"https://github.com/{repository}/blob/{revision}/{path.as_posix()}#L{line}"
-        label = f"{function.__module__}.{function.__qualname__}"
         links.append(
             f"<li><a href='{escape(url, quote=True)}'>{escape(label)}</a></li>"
         )
@@ -505,7 +529,7 @@ def riser_page():
             riser_viv.reduced_velocity,
             riser_dynamics.crossflow_psd_amplitude,
         ],
-        method="f=St U/D; Vr=U/(fn D). Source: repository riser_viv.py, citing Strouhal (1878). "
+        method="f=St U/D; Vr=U/(fn D). digitalmodel.subsea.viv_analysis.riser cites Strouhal (1878). "
         "St is supplied explicitly as a synthetic input; it is not a recommended coefficient.",
     )
 
