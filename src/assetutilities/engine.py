@@ -96,18 +96,17 @@ def engine(
             raise ValueError(f"no configuration found in {inputfile}")
     if not isinstance(cfg, Mapping):
         raise TypeError("cfg must be a mapping")
-    if loaded_from_file:
+    if loaded_from_file and not configured:
         cfg = AttributeDict(cfg)
 
-    # Select defaults using the same overrides as the final render.
-    context = cfg
-    if overrides:
-        # Null supplies no replacement text. Keep the same custom run for
-        # selector resolution, filename validation and the manager.
-        if "CustomInputs" in overrides and overrides["CustomInputs"] is None:
-            overrides = dict(overrides)
-            overrides.pop("CustomInputs")
-        context = merge_template_context(cfg, overrides)
+    # Null supplies no replacement text. Keep the same custom run for
+    # selector resolution, filename validation and the manager.
+    if overrides and "CustomInputs" in overrides and overrides["CustomInputs"] is None:
+        overrides = dict(overrides)
+        overrides.pop("CustomInputs")
+
+    # Always render against a plain dict so keys like "items" stay variables.
+    context = merge_template_context(cfg, overrides or {})
     if "basename" in context:
         basename = context["basename"]
     elif "meta" in context:

@@ -122,8 +122,11 @@ of the resolver implementation.
 
 - Quote placeholders so YAML parses them as strings. Dotted and bracket lookup,
   placeholders inside lists, and placeholders embedded in longer strings work.
-  For keys that collide with mapping methods, use bracket lookup, such as
-  `{{ settings['items'] }}`.
+  In a custom run, `{{ items[0] }}` reads the first element of an outer list
+  named `items`. An override for `items` replaces the list and appears in the
+  saved result.
+  For nested keys that collide with mapping methods, use bracket lookup,
+  such as `{{ settings['items'] }}`.
 - Rendered values remain strings. Existing numbers, booleans and nulls keep their
   YAML types. Output text is never reparsed as YAML; punctuation and trailing
   newlines remain text. Mapping keys are not templated.

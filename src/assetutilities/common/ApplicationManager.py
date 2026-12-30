@@ -593,14 +593,14 @@ class ConfigureApplicationInputs:
         return cfg_base
 
     def standardize_yml_data(self, data: Any) -> Any:
+        """Normalize a result value for YAML, preserving scalar data.
+
+        Accept dictionaries, lists, tuples, paths, NumPy arrays and scalars.
+        Other values pass through unchanged.
         """
-        Recursively clean up the yml data structure to ensure readability
-        and consistency.
-        """
-        if isinstance(data, dict):  # Process dictionaries
-            return {
-                key: self.standardize_yml_data(value) for key, value in data.items()
-            }
+        if isinstance(data, dict):
+            # An AttributeDict can have a result field named "items".
+            return {key: self.standardize_yml_data(data[key]) for key in data}
         elif isinstance(data, (list, tuple)):  # Process lists; YAML has no tuple
             return [self.standardize_yml_data(item) for item in data]
         elif isinstance(data, Path):  # Convert WindowsPath to string

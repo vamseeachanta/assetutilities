@@ -253,6 +253,33 @@ def test_custom_inputs_use_outer_variables(custom_results):
     assert {cfg["total"] for cfg in custom_results.values()} == {"36"}
 
 
+@pytest.mark.parametrize(
+    ("overrides", "expected"), [(None, "36"), ({"items": [4, 5]}, "48")]
+)
+def test_custom_file_can_use_outer_variable_named_items(tmp_path, overrides, expected):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    source.write_text(
+        """\
+basename: yaml_utilities
+items: [3, 4, 5]
+RunName: A
+DefaultInputFile: null
+CustomInputs: |
+  file_management: {flag: false}
+  total: "{{ 12 * items[0] }}"
+""",
+        encoding="utf-8",
+    )
+    output = tmp_path / "output"
+    result = engine(inputfile=str(source), root_folder=str(output), overrides=overrides)
+    saved = yaml.safe_load((output / "results/A.yml").read_text(encoding="utf-8"))
+    for data in (result, saved):
+        assert data["total"] == expected
+        assert data.get("items") == (overrides or {}).get("items")
+
+
 def test_null_custom_override_keeps_each_file_run(tmp_path):
     from assetutilities.engine import engine
 
