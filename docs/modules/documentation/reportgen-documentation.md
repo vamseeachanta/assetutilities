@@ -90,6 +90,14 @@ Successful initialization selects the report in the current context. Calling
 it. Constructing a generator or rejecting its configuration leaves the
 selection unchanged.
 
+Appending a paragraph or a SymPy expression can create a default section
+without selecting the report. A worker that adds an expression to one report
+can therefore send later decorated checks to the next selected report.
+`add_sympy_expression(text, expr)` takes a UTF-8 string (which may be empty)
+and a SymPy expression. Symbols with unknown values are allowed. Known
+non-real or non-finite expressions, explicit imaginary units, infinities,
+NaN and malformed Unicode are rejected before either paragraph is added.
+
 `@explain_function()` uses the local selection first. A worker without one
 uses the most recently selected report. Before the first selection, calls
 go to a shared temporary document. A trial call leaves the worker free to

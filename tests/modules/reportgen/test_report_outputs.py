@@ -10,6 +10,7 @@ from decimal import Decimal
 
 import numpy as np
 import pytest
+import sympy as sp
 import yaml
 from bs4 import BeautifulSoup
 from docx import Document
@@ -302,6 +303,78 @@ def test_reused_worker_follows_reports_without_configured_sections(tmp_path):
             pool.submit(check, result).result()
             generator.flush_report()
             assert f"return: {result}" in (tmp_path / f"{stub}.out.md").read_text()
+
+
+def test_reused_worker_follows_next_report_after_sympy_expression(tmp_path):
+    from assetutilities.common.reportgen import explain_function
+
+    @explain_function()
+    def check(load):
+        status = "FAIL" if load > 150 else "PASS"
+        return f"{load / 150:.2f} {status}"
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = ReportGenerator()
+        data = config(tmp_path, [], stub="A")
+        del data["sections_L1"]
+        first.initialize_from_config(data)
+        ratio = sp.Symbol("F") / 150
+        pool.submit(first.dom.add_sympy_expression, "Ratio", ratio).result()
+        first.flush_report()
+
+        second = ReportGenerator()
+        second.initialize_from_config(config(tmp_path, [], stub="B"))
+        second.dom.switch_to_section("Results")
+        assert check(90) == "0.60 PASS"
+        assert pool.submit(check, np.int32(180)).result() == "1.20 FAIL"
+        second.flush_report()
+
+    assert "Ratio\n\\frac{F}{150}" in (tmp_path / "A.out.md").read_text()
+    text = (tmp_path / "B.out.md").read_text()
+    assert text.count("return: 0.60 PASS") == 1
+    assert text.count("return: 1.20 FAIL") == 1
+    assert "Ratio" not in text
+    assert len(first.dom.current_section.paragraphs) == 2
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        True,
+        np.bool_(False),
+        np.ma.masked,
+        None,
+        np.nan,
+        np.int32(1),
+        timedelta(days=1),
+        datetime(2026, 1, 1),
+        np.timedelta64(1, "ns"),
+        np.datetime64("2026-01-01"),
+        1j,
+        "\ud800",
+    ],
+)
+@pytest.mark.parametrize("field", ["text", "expr"])
+def test_invalid_sympy_argument_leaves_report_unchanged(field, invalid):
+    from assetutilities.common.reportgen import DocumentDOM
+
+    dom = DocumentDOM()
+    args = {"text": "Ratio", "expr": sp.Symbol("F")}
+    args[field] = invalid
+    with pytest.raises(ValueError):
+        dom.add_sympy_expression(**args)
+    assert dom.sections == []
+
+
+@pytest.mark.parametrize("expr", [sp.nan, sp.oo, sp.I, sp.Symbol("\ud800")])
+def test_invalid_sympy_expression_leaves_no_label(expr):
+    from assetutilities.common.reportgen import DocumentDOM
+
+    dom = DocumentDOM()
+    section = dom.add_section("Results")
+    with pytest.raises(ValueError):
+        dom.add_sympy_expression("Ratio", expr)
+    assert section.paragraphs == []
 
 
 @pytest.mark.parametrize(

@@ -237,18 +237,24 @@ class DocumentDOM:
             self.sections.append(self.current_section)
         self.current_section.paragraphs.append({"type": "text", "content": content})
 
-    """
-        Adds a sympy expression as a paragraph to the current section
-    """
-
     def add_sympy_expression(self, text: str, expr: im_sympy.Expr) -> None:
-        """Append text and im_sympy expression to current section"""
-        if not self.current_section:
-            self.add_section("default")
-        self.current_section.paragraphs.append({"type": "text", "content": text})
-        self.current_section.paragraphs.append(
-            {"type": "im_sympy", "content": im_sympy.latex(expr)}
-        )
+        """Append a UTF-8 label and a real symbolic expression without selecting."""
+        if not isinstance(text, str):
+            raise ValueError("expression label requires text")
+        # An unconstrained symbol can be real and finite even if SymPy is unsure.
+        if (
+            not isinstance(expr, im_sympy.Expr)
+            or expr.is_real is False
+            or expr.is_finite is False
+            or expr.has(
+                im_sympy.nan, im_sympy.I, im_sympy.oo, -im_sympy.oo, im_sympy.zoo
+            )
+        ):
+            raise ValueError("expected a real, finite SymPy expression")
+        latex = im_sympy.latex(expr)
+        latex.encode("utf-8")  # Validate both parts before appending the label.
+        self.add_paragraph(text)
+        self.current_section.paragraphs.append({"type": "im_sympy", "content": latex})
 
 
 # Calls before the first selection share a document without selecting it.
