@@ -57,10 +57,12 @@ def engine(
     booleans, and cfg and overrides must be mappings when supplied. Workflow
     names must be nonblank strings. Data values follow the selected workflow.
 
-    With ``CustomInputs``, supply YAML mapping text, a ``RunName`` that resolves
-    to nonblank text, and a ``DefaultInputFile`` path or null. The engine renders
-    these fields using the outer mapping and overrides. The manager renders the
-    parsed YAML after merging defaults and overrides.
+    CustomInputs accepts YAML mapping text. A null override leaves supplied
+    text in place. RunName must resolve to a single filename component and
+    DefaultInputFile to a nonblank path or null. Only these two controls are
+    rendered against the outer mapping and overrides before parsing the text.
+    Inner expressions see the final merged values, with outer variables as
+    fallbacks.
     """
     for key, flag in (
         ("config_flag", config_flag),
@@ -72,7 +74,7 @@ def engine(
     for key, path in (("inputfile", inputfile), ("root_folder", root_folder)):
         if isinstance(path, PathLike):
             path = fspath(path)
-        if path is not None and _blank(path):
+        if path is not None and (_blank(path) or "\x00" in path):
             raise ValueError(f"{key} must be a nonblank path")
     if overrides is not None and not isinstance(overrides, Mapping):
         raise TypeError("overrides must be a mapping")
@@ -97,6 +99,11 @@ def engine(
     # Select defaults using the same overrides as the final render.
     context = cfg
     if overrides:
+        # Null supplies no replacement text. Keep the same custom run for
+        # selector resolution, filename validation and the manager.
+        if "CustomInputs" in overrides and overrides["CustomInputs"] is None:
+            overrides = dict(overrides)
+            overrides.pop("CustomInputs")
         context = update_deep_dictionary(deepcopy(dict(cfg)), overrides)
     if "basename" in context:
         basename = context["basename"]
@@ -107,7 +114,7 @@ def engine(
 
     if configured:
         basename = resolve_placeholders(basename, context)
-    if _blank(basename):
+    if _blank(basename) or "\x00" in basename:
         raise TypeError("basename must be a nonblank string")
 
     if embed:
@@ -126,13 +133,18 @@ def engine(
         cfg_base = fm.router(cfg_base)
     elif config_flag:
         if context.get("CustomInputs") is not None:
-            # The manager consumes these fields before merging the inner YAML.
-            # Its final render no longer has access to the outer variables.
-            fields = ("CustomInputs", "RunName", "DefaultInputFile")
-            cfg = resolve_placeholders({key: context[key] for key in fields}, context)
-            name = cfg["RunName"]
-            if _blank(name) or any(marker in name for marker in ("{{", "{%", "{#")):
-                raise ValueError("RunName must resolve to a nonblank name")
+            # Keep the YAML literal until its own defaults and overrides are
+            # known. Only the two controls needed to load and name it use
+            # the outer context alone.
+            cfg = dict(context)
+            for key in ("RunName", "DefaultInputFile"):
+                cfg[key] = resolve_placeholders(context[key], context)
+            # Do not insert the raw document into itself as a template.
+            overrides = {
+                key: value
+                for key, value in (overrides or {}).items()
+                if key not in ("CustomInputs", "RunName", "DefaultInputFile")
+            }
         fm = FileManagement()
         cfg_base = app_manager.configure(
             cfg,

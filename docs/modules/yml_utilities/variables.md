@@ -12,6 +12,7 @@ configuration path now performs the same substitution as the standalone helper.
 | A | 2026-10-19 | Document loading, merge order and a worked example so variable definitions can be reused consistently. |
 | B | 2026-10-22 | Handle mixed YAML keys, add literal loading for comparisons, and clarify single-pass rendering and container limits. |
 | C | 2026-11-15 | Document UTF-8 configuration inputs and logged diagnostics to clarify input requirements and output handling. |
+| D | 2026-12-30 | Explain how the engine selects a workflow, names a custom run and resolves inner expressions. |
 
 ## Loading and merge order
 
@@ -46,6 +47,25 @@ argument overrides before rendering. Embedded configuration renders the supplied
 mapping before constructing filenames. Both paths therefore resolve labels before
 using them in output names. A copy is returned; rendering does not mutate the
 input tree or packaged defaults.
+
+On the configured engine path, `basename` or `meta.basename` selects the
+workflow using the input and overrides. If the selector changes after loading
+defaults, the engine raises `ValueError` before routing files or running the
+workflow.
+
+For a run with `CustomInputs`, supply YAML mapping text. A null override keeps
+the original text. The engine uses the outer mapping and overrides to resolve
+`RunName` and `DefaultInputFile`. Use a single nonblank filename stem for the
+run name and a nonblank path or null for the default file. A path or unresolved
+template in the output name, including its optional `meta.label`, stops the run
+before logs or results open.
+
+The manager parses the text, then combines packaged defaults, the optional
+default file, custom values and argument overrides in that order. It renders
+the merged values once. Templates can also read outer variables where the
+merged mapping has no value. Outer variables used only for lookup stay out of
+the saved configuration. An override that replaces an expression prevents
+that expression from running.
 
 `resolve_placeholders(data, context=None)` is available for consumers that already
 have a parsed configuration. It uses the input mapping as its context by default;
@@ -154,6 +174,7 @@ native single variables, blocks, and rejection of Python object YAML tags.
 Both original issue examples are loaded through the shared loader; the second
 example quotes its placeholder so it is valid YAML.
 
-Existing consumers of the shared loaders receive the rendering default when
-upgrading. Reviewing their literal-template inputs or opting out is separate
-adoption work; this change does not rewrite consumer configurations.
+## Continual improvement
+
+When upgrading consumers of the shared loaders, review configurations that
+store literal templates and opt out of rendering where needed.

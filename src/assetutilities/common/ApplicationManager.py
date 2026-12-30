@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any
 import datetime
 from copy import deepcopy
@@ -17,6 +17,7 @@ import yaml
 from loguru import logger
 
 # Reader imports
+from assetutilities.common._validation import _blank
 from assetutilities.common.data import AttributeDict, SaveData
 from assetutilities.common.set_logging import set_logging
 from assetutilities.common.update_deep import update_deep_dictionary
@@ -209,6 +210,16 @@ class ConfigureApplicationInputs:
     def generateYMLInput(
         self, run_dict: dict[str, Any] | None, cfg_argv_dict: dict[str, Any]
     ) -> dict[str, Any]:
+        """Merge mapping overrides into defaults and render the result once.
+
+        run_dict is an optional mapping, required for CustomInputs. Its YAML
+        text must describe a mapping and DefaultInputFile may be a nonblank
+        text path, a text path object or None. cfg_argv_dict is a mapping.
+        """
+        if run_dict is not None and not isinstance(run_dict, Mapping):
+            raise TypeError("run_dict must be a mapping")
+        if not isinstance(cfg_argv_dict, Mapping):
+            raise TypeError("cfg_argv_dict must be a mapping")
         if os.path.isfile(self.ApplicationInputFile):
             with open(self.ApplicationInputFile, encoding="utf-8") as ymlfile:
                 cfg = yaml.safe_load(ymlfile)
@@ -265,14 +276,20 @@ class ConfigureApplicationInputs:
                     "CustomInputs must be a YAML mapping, got "
                     f"{type(cfgCustomValues).__name__}"
                 )
+            if run_dict is None:
+                raise TypeError("CustomInputs requires a run_dict mapping")
             default_yaml_file = run_dict["DefaultInputFile"]
 
         if (self.customYaml is not None) or (self.CustomInputs is not None):
-            if default_yaml_file is not None and not isinstance(
-                default_yaml_file, (str, os.PathLike)
+            if isinstance(default_yaml_file, os.PathLike):
+                default_yaml_file = os.fspath(default_yaml_file)
+            if default_yaml_file is not None and (
+                _blank(default_yaml_file)
+                or "\x00" in default_yaml_file
+                or any(marker in default_yaml_file for marker in ("{{", "{%", "{#"))
             ):
                 source = "default_yaml" if self.customYaml is not None else "DefaultInputFile"
-                raise ValueError(f"{source} must be a path, got {default_yaml_file!r}")
+                raise ValueError(f"{source} must resolve to a nonblank path")
             if default_yaml_file is not None:
                 with open(default_yaml_file, encoding="utf-8") as fp:
                     defaults = yaml.safe_load(fp)
@@ -293,7 +310,11 @@ class ConfigureApplicationInputs:
         logger.debug("Update default app configuration with argument overrides: {}", cfg_argv_dict)
         cfg = update_deep_dictionary(cfg, cfg_argv_dict)
 
-        # Resolve after defaults, custom input and argument overrides are merged.
+        # Outer variables are fallbacks for custom YAML only. They need not
+        # become part of the saved configuration or be evaluated themselves.
+        if self.CustomInputs is not None and run_dict is not None:
+            context = update_deep_dictionary(deepcopy(dict(run_dict)), cfg)
+            return resolve_placeholders(cfg, context)
         return resolve_placeholders(cfg)
 
     def get_application_configuration_parameters(
@@ -304,6 +325,26 @@ class ConfigureApplicationInputs:
         root_folder: str | None = None,
         log_to_file: bool = True,
     ) -> dict[str, Any]:
+        """Set up output for a nonblank workflow name and mutable config.
+
+        run_dict is optional except for custom YAML, which requires a resolved
+        RunName. The name including any label must be one filename component.
+        root_folder accepts a nonblank text path, a text path object or None.
+        log_to_file must be a Python boolean.
+        """
+        if run_dict is not None and not isinstance(run_dict, Mapping):
+            raise TypeError("run_dict must be a mapping")
+        if not isinstance(cfg, MutableMapping):
+            raise TypeError("cfg must be a mutable mapping")
+        if _blank(basename) or "\x00" in basename:
+            raise ValueError("basename must be a nonblank string")
+        if isinstance(root_folder, os.PathLike):
+            root_folder = os.fspath(root_folder)
+        if root_folder is not None and (_blank(root_folder) or "\x00" in root_folder):
+            raise ValueError("root_folder must be a nonblank path")
+        if not isinstance(log_to_file, bool):
+            raise TypeError("log_to_file must be a boolean")
+
         application_start_time = datetime.datetime.now()
 
         if self.customYaml is not None:
@@ -312,7 +353,11 @@ class ConfigureApplicationInputs:
             if analysis_root_folder == "":
                 analysis_root_folder = os.getcwd()
         elif self.CustomInputs is not None:
+            if run_dict is None:
+                raise TypeError("CustomInputs requires a run_dict mapping")
             custom_file_name = run_dict["RunName"]
+            if _blank(custom_file_name) or custom_file_name in (".", ".."):
+                raise ValueError("RunName must be a nonblank filename")
             analysis_root_folder = os.path.join(os.getcwd(), "tests", "cfg", basename)
         else:
             custom_file_name = os.path.split(self.ApplicationInputFile)[1].split(".")[0]
@@ -328,6 +373,15 @@ class ConfigureApplicationInputs:
         filename_label = cfg.get("meta", {}).get("label", None)
         if filename_label is not None:
             custom_file_name = f"{custom_file_name}_{filename_label}"
+
+        # Logs and results both use this stem. Reject paths on either
+        # platform before creating either directory or opening any files.
+        if self.CustomInputs is not None and (
+            not custom_file_name.isprintable()
+            or any(char in custom_file_name for char in '<>:"/\\|?*')
+            or any(marker in custom_file_name for marker in ("{{", "{%", "{#"))
+        ):
+            raise ValueError("RunName and label must resolve to one filename")
 
         file_name = _run_filename(custom_file_name, application_start_time)
         file_name_for_overwrite = custom_file_name
