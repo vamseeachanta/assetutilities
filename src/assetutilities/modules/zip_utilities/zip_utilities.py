@@ -96,11 +96,22 @@ class ZipUtilities:
         )
         if not found:
             return
+        # Accepted: a non-empty list or tuple of text extensions such as "csv"
+        # or ".csv.gz". An empty list, a blank or dot-only entry, or one with
+        # spaces or path separators selects nothing, and writing would replace
+        # an existing archive with an empty one.
         inputs = cfg["analysis"]["filename"]["extension"]
-        if not isinstance(inputs, (list, tuple)) or not all(
-            isinstance(ext, str) for ext in inputs
+        if (
+            not isinstance(inputs, (list, tuple))
+            or not inputs
+            or not all(
+                isinstance(ext, str)
+                and ext.lstrip(".")
+                and not re.search(r"[\s/\\]", ext)
+                for ext in inputs
+            )
         ):
-            logger.error("Expected a list of input file extensions")
+            logger.error("Expected a non-empty list of input file extensions")
             return
         try:
             groups = _group_files_by_stem(stems, directory, inputs)

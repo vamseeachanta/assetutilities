@@ -1,10 +1,11 @@
 # ABOUTME: Regression and branch tests for reading tables from ZIP files and zipping by stem.
-# ABOUTME: Covers encodings, unreadable members, empty archives and the worker limit.
+# ABOUTME: Covers encodings, unreadable members, empty archives, extension checks and the worker limit.
 
 import ntpath
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 from assetutilities.modules.zip_utilities import zip_utilities
 from assetutilities.modules.zip_utilities.zip_files_to_dataframe import ZipFilestoDf
@@ -96,6 +97,21 @@ class TestZipByStem:
         cfg["analysis"]["filename"]["extension"] = extensions
         assert ZipUtilities().router(cfg)["zip_utilities"] == []
         assert not (tmp_path / "case.zip").exists()
+
+    @pytest.mark.parametrize(
+        "extensions",
+        [[], (), [""], ["."], [".."], ["csv", ""], ["", "csv"], [" "], ["c sv"],
+         ["a/csv"], ["a\\csv"], [b"csv"], [True], [np.int32(1)], [np.timedelta64(1)]],
+    )
+    def test_empty_or_blank_extensions_preserve_archive(self, tmp_path, extensions):
+        cfg = self.cfg(tmp_path, ["case"])
+        cfg["analysis"]["filename"]["extension"] = extensions
+        previous = tmp_path / "case.zip"
+        with zipfile.ZipFile(previous, "w") as archive:
+            archive.writestr("important.csv", "keep")
+        assert ZipUtilities().router(cfg)["zip_utilities"] == []
+        with zipfile.ZipFile(previous) as archive:
+            assert archive.namelist() == ["important.csv"]
 
     def test_sequential_run_zips_and_unzips(self, tmp_path):
         cfg = ZipUtilities().router(self.cfg(tmp_path, ["one", "two"], enabled=False))
