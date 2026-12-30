@@ -1,3 +1,6 @@
+import math
+
+import numpy as np
 import pytest
 from assetutilities.calculations.wellhead_fatigue import (
     sn_cycles_to_failure,
@@ -62,3 +65,31 @@ class TestWellheadFatigue:
     def test_britton_fatigue_life_multiplier_invalid_stiffness_raises_error(self):
         with pytest.raises(ValueError, match="reduced_stiffness must be positive"):
             britton_fatigue_life_multiplier(baseline_stiffness=2.0, reduced_stiffness=-1.0, m=3.0)
+
+
+def test_sweeney_stress_with_int32_hoop_stress():
+    stress = sweeney_effective_stress(np.int32(70_000), 10_000)
+    assert stress == pytest.approx(math.sqrt(70_000**2 - 70_000 * 10_000 + 10_000**2))
+
+
+def test_miner_sum_with_half_precision_cycles():
+    blocks = [(np.float16(40_000), 1_000_000)] * 30
+    assert accumulate_fatigue_damage(blocks) == pytest.approx(1.2)
+
+
+def test_fatigue_life_with_half_precision_cycles():
+    assert fatigue_life_years(1_000_000, np.float16(40_000)) == 25
+
+
+def test_denison_load_with_unsigned_pretension():
+    assert denison_conductor_tensioner_load(np.uint8(200), 2, 50) == 200 + 2 * 50
+
+
+def test_viv_damage_with_half_precision_frequency():
+    damage = viv_wellhead_fatigue_damage(1_000, np.float16(0.5), 1, 1e18, 3)
+    assert damage == pytest.approx(0.5 * 31_557_600 / (1e18 / 1_000**3))
+
+
+def test_blank_blocks_are_invalid():
+    with pytest.raises(ValueError, match="^blocks"):
+        accumulate_fatigue_damage("")

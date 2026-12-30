@@ -42,8 +42,8 @@ def tendon_effective_tension(
     delta_T_hull (N - N = N). The module header lists the TLP papers this
     module was written from; none is traced to this line.
     """
-    _checks.require_positive("t_pretension", t_pretension)
-    _checks.require_finite("delta_t_hull", delta_t_hull)
+    t_pretension = _checks.require_positive("t_pretension", t_pretension)
+    delta_t_hull = _checks.require_finite("delta_t_hull", delta_t_hull)
     t_eff = t_pretension - delta_t_hull
     if t_eff <= 0.0:
         raise ValueError(
@@ -92,17 +92,19 @@ def wellhead_fatigue_accumulation(
     """
     _checks.require_positive("a_param", a_param)
     _checks.require_positive("m_param", m_param)
+    for name, values in (("stress_ranges", stress_ranges), ("annual_cycles", annual_cycles)):
+        if isinstance(values, (str, bytes, bytearray)):
+            raise ValueError(f"{name} must be a sequence of numbers")
     if len(stress_ranges) != len(annual_cycles):
         raise ValueError(
             "stress_ranges and annual_cycles must have the same length; "
             f"got {len(stress_ranges)} and {len(annual_cycles)}"
         )
-    _checks.require_non_negative("service_years", service_years)
-    for i, n_annual in enumerate(annual_cycles):
-        _checks.require_non_negative(f"annual_cycles[{i}]", n_annual)
+    service_years = _checks.require_non_negative("service_years", service_years)
     fractions = []
     for i, (sigma, n_annual) in enumerate(zip(stress_ranges, annual_cycles)):
         _checks.require_positive(f"stress_ranges[{i}]", sigma)
+        n_annual = _checks.require_non_negative(f"annual_cycles[{i}]", n_annual)
         n_total = n_annual * service_years
         n_f = sn_cycles_to_failure(sigma, SNCurve(a_param, m_param))
         fractions.append(n_total / n_f)
@@ -135,8 +137,8 @@ def platform_set_down(
     Reference: derived here from the geometry of a rigid tendon of length L
     pivoting about its anchor: delta_z = L * (1 - cos(arcsin(dh / L))), in m.
     """
-    _checks.require_positive("length", length)
-    _checks.require_finite("delta_horiz", delta_horiz)
+    length = _checks.require_positive("length", length)
+    delta_horiz = _checks.require_finite("delta_horiz", delta_horiz)
     if abs(delta_horiz) >= length:
         raise ValueError(
             f"magnitude of delta_horiz must be less than length, "

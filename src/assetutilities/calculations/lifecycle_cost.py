@@ -2,6 +2,7 @@
 # ABOUTME: marine transportation cost modelling per O&G Marine Transportations 0030-4.
 
 import math
+from collections.abc import Mapping, Set, Sized
 from typing import Sequence
 
 from assetutilities.calculations import _checks
@@ -21,6 +22,10 @@ def _check_rate(discount_rate: float) -> None:
 
 def _check_stream(name: str, values: Sequence[float]) -> None:
     """Require finite cash flows and non-negative physical output."""
+    if not isinstance(values, Sized) or isinstance(
+        values, (Mapping, Set, str, bytes, bytearray)
+    ):
+        raise ValueError(f"{name} must be an ordered sequence of numbers")
     if len(values) == 0:
         raise ValueError(f"{name} must hold at least one value")
     check = _checks.require_non_negative if name == "outputs" else _checks.require_finite
@@ -74,8 +79,9 @@ def net_present_value(costs: Sequence[float], discount_rate: float) -> float:
         (for example USD).
 
     Raises:
-        ValueError: If costs is empty or not finite, discount_rate <= -1, or
-            a discount factor or the total leaves the float range (#372).
+        ValueError: If costs is not a nonempty ordered sequence of finite numbers,
+            discount_rate <= -1, or a discount factor or the total leaves
+            the float range (#372).
 
     Reference: standard discounted cash flow, derived here as above. The
     module header names BS15663 Part 2 (2001), that is ISO 15663-2:2001, as
@@ -108,9 +114,9 @@ def levelized_cost(
         (for example USD/bbl when costs are in USD and outputs in bbl).
 
     Raises:
-        ValueError: If a stream is empty or not finite, the lengths differ,
-            discount_rate <= -1, the discounted output is zero, or a
-            discount factor or total leaves the float range (#372).
+        ValueError: If a stream is not a nonempty ordered sequence of finite numbers,
+            the lengths differ, discount_rate <= -1, the discounted output is
+            zero, or a discount factor or total leaves the float range (#372).
 
     Reference: standard discounted cash flow, derived here as above; the
     module header names ISO 15663-2:2001 (BS15663 Part 2), clause text not
@@ -132,7 +138,9 @@ def levelized_cost(
 
 
 def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) -> float:
-    """Return the Annual Equivalent Cost (AEC) also known as the Capital Recovery Factor.
+    """Return the Annual Equivalent Cost (AEC).
+
+    AEC = NPV * CRF, where CRF is the capital recovery factor.
 
     AEC = NPV * r / (1 - (1 + r)^(-n)), and NPV / n at r = 0 (its limit).
 
@@ -150,19 +158,20 @@ def annual_equivalent_cost(npv: float, discount_rate: float, life_years: int) ->
 
     Raises:
         ValueError: If any argument is non-finite, discount_rate <= -1,
-            life_years < 1, or the result leaves the float range (#372).
+            life_years is not a positive whole number, or the result leaves
+            the float range (#372).
 
     Reference: the capital recovery factor of standard discounted cash flow,
     derived here as above; the module header names ISO 15663-2:2001
     (BS15663 Part 2), clause text not checked.
     """
-    _checks.require_finite("npv", npv)
+    npv = _checks.require_finite("npv", npv)
     _check_rate(discount_rate)
-    _checks.require_finite("life_years", life_years)
-    if not life_years >= 1:
-        raise ValueError(f"life_years must be at least 1; got {life_years}")
-    r = discount_rate
-    n = life_years
+    life = _checks.require_finite("life_years", life_years)
+    if life < 1 or not life.is_integer():
+        raise ValueError(f"life_years must be a positive whole number; got {life_years}")
+    r = float(discount_rate)
+    n = int(life)
     if r == 0.0:
         return npv / n
     # expm1/log1p keep the factor accurate as r approaches zero.
@@ -204,9 +213,9 @@ def maintenance_cost_mtbf(
     Reference: derived here, expected events = years / MTBF (years / years),
     each at cost_per_event.
     """
-    _checks.require_non_negative("cost_per_event", cost_per_event)
-    _checks.require_positive("mtbf_years", mtbf_years)
-    _checks.require_non_negative("years", years)
+    cost_per_event = _checks.require_non_negative("cost_per_event", cost_per_event)
+    mtbf_years = _checks.require_positive("mtbf_years", mtbf_years)
+    years = _checks.require_non_negative("years", years)
     return cost_per_event / mtbf_years * years
 
 
@@ -239,10 +248,10 @@ def marine_transport_cost(
     USD). The module header names an internal marine transportation
     document, which is not public and was not opened here.
     """
-    _checks.require_non_negative("mobilization", mobilization)
-    _checks.require_non_negative("transit_day_rate", transit_day_rate)
-    _checks.require_non_negative("transit_days", transit_days)
-    _checks.require_non_negative("demobilization", demobilization)
+    mobilization = _checks.require_non_negative("mobilization", mobilization)
+    transit_day_rate = _checks.require_non_negative("transit_day_rate", transit_day_rate)
+    transit_days = _checks.require_non_negative("transit_days", transit_days)
+    demobilization = _checks.require_non_negative("demobilization", demobilization)
     return mobilization + transit_day_rate * transit_days + demobilization
 
 
@@ -306,9 +315,9 @@ def total_installed_cost(
 
     Reference: derived here, the sum of the five cost items.
     """
-    _checks.require_non_negative("equipment", equipment)
-    _checks.require_non_negative("transport", transport)
-    _checks.require_non_negative("installation", installation)
-    _checks.require_non_negative("commissioning", commissioning)
-    _checks.require_non_negative("contingency", contingency)
+    equipment = _checks.require_non_negative("equipment", equipment)
+    transport = _checks.require_non_negative("transport", transport)
+    installation = _checks.require_non_negative("installation", installation)
+    commissioning = _checks.require_non_negative("commissioning", commissioning)
+    contingency = _checks.require_non_negative("contingency", contingency)
     return equipment + transport + installation + commissioning + contingency

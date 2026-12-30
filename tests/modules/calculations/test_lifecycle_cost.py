@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 from assetutilities.calculations.lifecycle_cost import (
     net_present_value,
@@ -52,3 +53,50 @@ class TestLifecycleCost:
     def test_total_installed_cost_happy_path(self):
         result = total_installed_cost(equipment=1000.0, transport=200.0, installation=300.0, commissioning=100.0, contingency=50.0)
         assert result == 1650.0
+
+
+def test_transport_with_int16_day_rate():
+    total = marine_transport_cost(10_000, np.int16(20_000), np.int16(3), 5_000)
+    assert total == 10_000 + 20_000 * 3 + 5_000
+
+
+def test_installed_cost_with_int32_items():
+    items = np.array(
+        [1_500_000_000, 200_000_000, 400_000_000, 50_000_000, 150_000_000],
+        dtype=np.int32,
+    )
+    assert total_installed_cost(*items) == 2_300_000_000
+
+
+def test_unsigned_service_life_discounts_two_end_year_payments():
+    payment = annual_equivalent_cost(1_000, 0.1, np.uint8(2))
+    assert payment / 1.1 + payment / 1.1**2 == pytest.approx(1_000)
+
+
+@pytest.mark.parametrize("costs", [None, {0: 1000, 1: 110}, {1000, 110}, b"12"])
+def test_invalid_cost_stream(costs):
+    with pytest.raises(ValueError, match="^costs"):
+        net_present_value(costs, 0.1)
+
+
+@pytest.mark.parametrize("outputs", [None, {0: 10, 1: 11}, frozenset([10, 11]), bytearray(b"12")])
+def test_invalid_output_stream(outputs):
+    with pytest.raises(ValueError, match="^outputs"):
+        levelized_cost([100, 110], outputs, 0.1)
+
+
+def test_maintenance_with_half_precision_event_cost():
+    inputs = np.array([32_000, 2, 10], dtype=np.float16)
+    assert float(maintenance_cost_mtbf(*inputs)) == 32_000 * (10 / 2)
+
+
+def test_fractional_payment_count_is_invalid():
+    with pytest.raises(ValueError, match="^life_years"):
+        annual_equivalent_cost(1_000, 0, 2.5)
+
+
+def test_annual_cost_documentation_distinguishes_recovery_factor():
+    # NREL SAM Help (2024-12-12), p. 1038, capital recovery factor.
+    assert "AEC = NPV * CRF" in annual_equivalent_cost.__doc__
+    crf = 0.1 / (1 - 1.1**-2)
+    assert annual_equivalent_cost(1_000, 0.1, 2) == pytest.approx(1_000 * crf)
