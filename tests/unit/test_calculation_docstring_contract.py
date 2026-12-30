@@ -248,17 +248,21 @@ def _sections(doc: str) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {"summary": []}
     current = "summary"
     entry_indent = None  # indent of the argument entries in Args or Parameters
-    nested = None  # indent of a reference heading inside an argument description
+    nested = False  # inside a reference block within an argument description
     lines = doc.splitlines()
     for i, line in enumerate(lines):
         if set(line.strip()) == {"-"}:  # NumPy underline
             continue
         indent = len(line) - len(line.lstrip())
-        if nested is not None and line.strip():
-            if indent > nested:  # still the cited text: never an argument unit
+        if nested and line.strip():
+            # The block runs to the next argument entry or section, whatever the
+            # indent of the cited text. Description text after it is read as
+            # reference text: a unit there is missed (a false "no unit"), but a
+            # citation never supplies an argument's unit.
+            if indent > entry_indent:
                 out["references"].append(line)
                 continue
-            current, nested = "args", None  # back at an entry or a section
+            current, nested = "args", False  # back at an entry or a section
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         reference = _REFERENCE_HEADING.fullmatch(line)
         if reference and current == "args":
@@ -270,7 +274,7 @@ def _sections(doc: str) -> dict[str, list[str]]:
             elif entry_indent is not None and indent > entry_indent:
                 # Deeper than the entries, it sits inside a description: the
                 # citation is kept out of that argument's text.
-                nested = indent
+                nested = True
                 out.setdefault("references", []).append(reference.group(1) or "")
                 continue
             elif not (bare and colon):
@@ -633,6 +637,22 @@ def test_reference_headings_after_arguments(tail, expected):
         # Google: the same heading below an entry at four spaces.
         "Pressure.\n\nArgs:\n    depth: Water depth.\n\n"
         "        References:\n            Morison et al. (1950), pressure in Pa.\n",
+        # Cited text at the heading's own indent or shallower (second reader, round 4).
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth.\n\n"
+        "    References:\n    Morison et al. (1950), pressure in Pa.\n",
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth.\n\n"
+        "    References:\n\n    Morison et al. (1950), pressure in Pa.\n",
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth.\n\n"
+        "    Reference:\n    Morison et al. (1950), pressure in Pa.\n",
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth.\n\n"
+        "    References:\n   Morison et al. (1950), pressure in Pa.\n",
+        "Pressure.\n\nArgs:\n    depth: Water depth.\n\n"
+        "        References:\n        Morison et al. (1950), pressure in Pa.\n",
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth.\n"
+        "    Source: Morison et al. (1950), measured\n    pressure in Pa.\n",
+        # Fail-safe: a unit written after the block is read as reference text.
+        "Pressure.\n\nParameters\n----------\ndepth : float\n    Water depth.\n"
+        "    References:\n        Morison et al. (1950).\n    Measured in m.\n",
     ],
 )
 def test_indented_reference_inside_argument_supplies_no_unit(doc):
