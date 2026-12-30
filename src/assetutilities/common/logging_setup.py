@@ -5,7 +5,7 @@
 This module is the forward-looking replacement for the stdlib `logging`
 configuration performed by ``common.set_logging.set_logging``. It exposes a
 single :data:`logger` object and a :func:`setup_logging` function that
-reproduces *exactly* the run-log file the repo writes today:
+writes the run log unless ``Analysis.log_to_file`` is false:
 
 * file path  : ``<log_folder>/<file_name>.log``
 * file mode  : ``w`` (truncate/overwrite per run — matches ``logging.basicConfig(filemode="w")``)
@@ -35,18 +35,14 @@ from __future__ import annotations
 from typing import Any
 
 # Standard logging: kept on purpose. It is the fallback when loguru cannot be
-# imported, and it writes the run-log file on that path (see the module text).
+# imported, and both APIs share its run-log handler.
 import logging
 import os
 import sys
 
 # Human-readable run-log line format (mirrors the stdlib handler in set_logging).
-# loguru uses {time}/{level}/{message}; map the stdlib format onto loguru tokens.
 _STDLIB_FILE_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 _STDLIB_DATEFMT = "%m/%d/%Y %I:%M:%S %p"
-_LOGURU_FILE_FORMAT = (
-    "{time:MM/DD/YYYY hh:mm:ss A} - {name} - {level} - {message}"
-)
 
 
 def _resolve_log_file(cfg: dict) -> str:
@@ -62,7 +58,7 @@ def _resolve_log_file(cfg: dict) -> str:
 
 def _resolve_level(cfg: dict) -> str:
     """Return the upper-cased log level string from cfg (default INFO)."""
-    return str(cfg.get("default", {}).get("log_level", "INFO")).upper()
+    return str((cfg.get("default") or {}).get("log_level") or "INFO").upper()
 
 
 class _StdlibLoggerShim:
@@ -117,21 +113,6 @@ logger = _make_logger()
 LOGURU_AVAILABLE = not isinstance(logger, _StdlibLoggerShim)
 
 
-def _configure_stdlib_fallback(logfilename: str, level: str) -> None:
-    """Configure stdlib logging to write the run-log file (loguru absent path)."""
-    for handler in logging.root.handlers[:]:
-        logging.root.removeHandler(handler)
-    logging.basicConfig(
-        level=getattr(logging, level, logging.INFO),
-        format=_STDLIB_FILE_FORMAT,
-        datefmt=_STDLIB_DATEFMT,
-        filename=logfilename,
-        filemode="w",
-        force=True,
-    )
-    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
-
-
 def setup_logging(cfg: dict) -> dict[str, Any]:
     """Configure loguru (or a stdlib fallback) to write the repo run-log file.
 
@@ -142,7 +123,7 @@ def setup_logging(cfg: dict) -> dict[str, Any]:
     Parameters
     ----------
     cfg:
-        Application config dict. Must contain ``cfg["Analysis"]["log_folder"]``
+        When logging to file, provide ``cfg["Analysis"]["log_folder"]``
         and ``cfg["Analysis"]["file_name"]``. ``cfg["default"]["log_level"]`` is
         optional (defaults to ``INFO``).
 
@@ -151,35 +132,28 @@ def setup_logging(cfg: dict) -> dict[str, Any]:
     The same ``cfg`` (for call-site parity with ``set_logging``).
     """
     level = _resolve_level(cfg)
-    logfilename = _resolve_log_file(cfg)
-
-    if not LOGURU_AVAILABLE:
-        # No loguru: write the run-log via stdlib so behavior is preserved.
-        _configure_stdlib_fallback(logfilename, level)
-        logger.info("Logging started successfully (stdlib fallback) ...")
-        return cfg
-
-    # Reset stdlib root handlers so the human-readable file format is the one
-    # loguru writes (avoids the prior double-write of a JSON-serialized file).
-    for handler in logging.root.handlers[:]:
-        logging.root.removeHandler(handler)
-
-    logger.remove()
-    # Console sink (colorized by loguru when attached to a TTY).
-    logger.add(sys.stdout, level=level)
-    # Run-log FILE sink — human-readable, overwrite per run (mode="w").
-    logger.add(
-        logfilename,
-        level=level,
-        format=_LOGURU_FILE_FORMAT,
-        mode="w",
+    numeric_level = (
+        logger.level(level).no if LOGURU_AVAILABLE else getattr(logging, level, logging.INFO)
+    )
+    handlers = [logging.StreamHandler(sys.stdout)]
+    if cfg["Analysis"].get("log_to_file", True):
+        handlers.append(logging.FileHandler(_resolve_log_file(cfg), mode="w", encoding="utf-8"))
+    for handler in handlers:
+        handler.setLevel(numeric_level)
+    logging.basicConfig(
+        level=numeric_level,
+        format=_STDLIB_FILE_FORMAT,
+        datefmt=_STDLIB_DATEFMT,
+        handlers=handlers,
+        force=True,
     )
 
-    # Keep stdlib-`logging`-based modules working during the migration:
-    # propagate loguru records into the stdlib hierarchy.
-    from assetutilities.common.set_logging import PropagateHandler  # noqa: PLC0415
+    if LOGURU_AVAILABLE:
+        # One-way propagation gives both APIs the same file handle and threshold.
+        from assetutilities.common.set_logging import PropagateHandler  # noqa: PLC0415
 
-    logger.add(PropagateHandler(), format="{message}")
+        logger.remove()
+        logger.add(PropagateHandler(), level=level, format="{message}")
 
     logger.info("Logging started successfully ...")
     return cfg
