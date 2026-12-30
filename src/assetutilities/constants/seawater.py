@@ -111,7 +111,7 @@ def seawater_dynamic_viscosity(
 
     Sharqawy, Lienhard and Zubair (2010), Eq. (22), at atmospheric pressure:
 
-        μ_w  = 4.2844324477e-5 + 1 / (0.157003865 (t + 64.992620050)² - 91.296496657)
+        μ_w  = 4.2844324477e-5 + 1 / (0.15700386464 (t + 64.992620050)² - 91.296496657)
         μ_sw = μ_w (1 + A S + B S²)
         A = 1.5409136040 + 1.9981117208e-2 t - 9.5203865864e-5 t²
         B = 7.9739318223 - 7.5614568881e-2 t + 4.7237011074e-4 t²
@@ -141,6 +141,11 @@ def seawater_dynamic_viscosity(
         properties of seawater: a review of existing correlations and data."
         Desalination and Water Treatment 16, 354–380, Eq. (22).
         ITTC (2011), "Fresh Water and Seawater Properties," 7.5-02-01-03 Rev 02.
+
+    The ten extended coefficients match OpenPNM 3.4.1,
+    ``openpnm.models.phase.viscosity.water_correlation``. The paper rounds
+    them in Eq. (23) for pure water and Eq. (22) for the salinity correction.
+    Here A and B use degrees Celsius, whereas OpenPNM uses kelvin for both.
     """
     _check_range(temperature_c, salinity_ppt)
     t = temperature_c
