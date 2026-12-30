@@ -22,6 +22,7 @@ try:
 except ImportError:
     XLWINGS_AVAILABLE = False
 
+from assetutilities.common._validation import _blank
 from assetutilities.common.data import ReadFromExcel
 from assetutilities.common.utilities import is_file_valid_func
 
@@ -119,6 +120,12 @@ class ExcelUtilities:
                 self._export_with_openpyxl(io, file, io_basename, cfg)
 
     def csv_copy_to_excel(self, cfg):
+        """Copy each group's template and import its CSV sheets.
+
+        Embedded target filenames must be nonblank text naming a file under
+        the run root. Both the entry and its destination must stay inside,
+        and an existing file must have only one hard link.
+        """
         groups = cfg["data"]["groups"]
         for group in groups:
             analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
@@ -135,13 +142,11 @@ class ExcelUtilities:
             # An embedded run must not pick a file of that name in the current folder.
             if not is_file_valid:
                 embedded = cfg["Analysis"].get("embed")
-                # An embedded target is a non-empty file name; anything else is refused
-                # before os.path.join can turn it into a folder or a type error.
+                # Check the raw leaf before Path discards a trailing "/.".
                 if embedded and (
-                    not isinstance(target_file, str)
-                    or not target_file.strip()
+                    _blank(target_file)
                     or "\x00" in target_file
-                    or target_file.endswith((os.sep, os.altsep or os.sep))
+                    or os.path.basename(target_file).strip() in ("", ".", "..")
                 ):
                     raise ValueError(
                         f"Excel target filename must be a file name, got {target_file!r}"
@@ -161,6 +166,9 @@ class ExcelUtilities:
                     # shutil.copy into a folder writes <folder>/<template name> instead.
                     if entry.is_dir():
                         raise ValueError("Excel target is a folder, not a file")
+                    # Resolving a path cannot reveal another name for the same file.
+                    if entry.exists() and entry.stat().st_nlink > 1:
+                        raise ValueError("Excel target has multiple hard links")
                 os.makedirs(os.path.dirname(target_file), exist_ok=True)
             # Copy the template file to the target file
             shutil.copy(template_file, target_file)

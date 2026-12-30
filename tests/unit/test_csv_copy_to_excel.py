@@ -260,6 +260,25 @@ def test_embedded_target_link_outside_the_root_is_not_deleted(embedded_root, tmp
     assert _rows(inside, "data") == [["inside"]]
 
 
+def test_embedded_target_hard_link_preserves_both_names(embedded_root):
+    root, outside = embedded_root
+    target = root / "hard.xlsx"
+    target.hardlink_to(outside)
+    with pytest.raises(ValueError, match="hard link"):
+        ExcelUtilities().csv_copy_to_excel(_embedded(root, target.name))
+    assert outside.read_bytes() == b"external workbook"
+    assert target.samefile(outside)
+
+
+def test_embedded_final_dot_refused_before_creating_folder(embedded_root):
+    root, _ = embedded_root
+    cfg = _embedded(root, "fresh/.")
+    cfg["data"]["groups"][0]["csvs"] = []
+    with pytest.raises(ValueError, match="file name"):
+        ExcelUtilities().csv_copy_to_excel(cfg)
+    assert not (root / "fresh").exists()
+
+
 def test_embedded_target_link_inside_the_root_still_works(embedded_root):
     root, _ = embedded_root
     _csv(root, "new", [1])

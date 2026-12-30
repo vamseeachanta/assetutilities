@@ -1,11 +1,14 @@
 # ABOUTME: Runs every registered workflow by id, from another folder (#256).
 # ABOUTME: Each one must give its result and leave files outside its temporary folder alone.
 
+import datetime
 import json
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import pytest
+from assetutilities.common.reportgen import run as run_report
 from assetutilities.workflow_api import run_workflow
 from assetutilities.workflow_api.runner import (
     ResultLocator,
@@ -118,6 +121,59 @@ def test_report_rejects_target_outside_embedded_root(tmp_path, monkeypatch, abso
     assert own.read_bytes() == b"original report"
     assert envelope.status == "error"
     assert "outside" in envelope.warnings[0]
+
+
+@pytest.mark.parametrize("extension", ["md", "html", "docx"])
+def test_embedded_report_hard_link_preserves_both_names(tmp_path, extension):
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"original report")
+    target = root / f"hard.out.{extension}"
+    target.hardlink_to(outside)
+    cfg = build_cfg(ROWS["reportgen"], None)
+    cfg["Analysis"] = dict(embed=True, analysis_root_folder=root, result_folder=root)
+    cfg["report_details"].update(
+        timestamped_filename=False,
+        target_file_stub="hard",
+        target_report_type=extension,
+    )
+
+    with pytest.raises(ValueError, match="hard link"):
+        run_report(cfg)
+    assert outside.read_bytes() == b"original report"
+    assert target.samefile(outside)
+
+
+@pytest.mark.parametrize(
+    "stub",
+    [
+        None,
+        float("nan"),
+        True,
+        np.bool_(False),
+        np.int32(3),
+        np.ma.masked,
+        np.timedelta64(1, "D"),
+        np.datetime64("2026-12-30"),
+        datetime.datetime(2026, 12, 30),
+        datetime.time(12),
+        datetime.timedelta(days=1),
+        1 + 2j,
+        "",
+        "   ",
+        "bad\x00name",
+    ],
+)
+def test_embedded_report_rejects_invalid_stub(tmp_path, stub):
+    cfg = build_cfg(ROWS["reportgen"], None)
+    cfg["Analysis"] = dict(
+        embed=True, analysis_root_folder=tmp_path, result_folder=tmp_path
+    )
+    cfg["report_details"].update(timestamped_filename=False, target_file_stub=stub)
+    with pytest.raises(ValueError, match="target_file_stub"):
+        run_report(cfg)
+    assert not list(tmp_path.iterdir())
 
 
 class TestBuildCfg:

@@ -9,6 +9,8 @@ from typing import Any, Optional
 from docx import Document
 from loguru import logger
 
+from assetutilities.common._validation import _blank
+
 from .citations import render_citation
 
 
@@ -37,6 +39,11 @@ class ReportWriter(ABC):
     """Abstract base class for report writers"""
 
     def __init__(self, dom: Any):
+        """Accept a report DOM with a supported format and output paths.
+
+        Embedded reports require a nonblank text stub when provided and a
+        destination inside the run root with no other hard links.
+        """
         self.dom = dom
         self.validate_paths()
         self.target_file = self._generate_target_filename()
@@ -45,6 +52,8 @@ class ReportWriter(ABC):
             target = (self.output_dir / self.target_file).resolve()
             if not target.is_relative_to(Path(root).resolve()):
                 raise ValueError("Report target is outside the embedded root")
+            if target.exists() and target.stat().st_nlink > 1:
+                raise ValueError("Report target has multiple hard links")
 
     def validate_paths(self) -> None:
         """Validate and normalize paths from DOM"""
@@ -70,9 +79,14 @@ class ReportWriter(ABC):
         return False
 
     def _generate_target_filename(self) -> str:
-        """Generate standardized output filename"""
+        """Build a filename from the stub, optional timestamp and report type."""
         # Get file stub with default fallback
         file_stub = self.dom.report_details.get("target_file_stub", "default")
+
+        if self.dom.important_paths.get("_embedded_root") is not None and (
+            _blank(file_stub) or "\x00" in file_stub
+        ):
+            raise ValueError("target_file_stub must be nonblank text without NUL")
 
         # Add timestamp
         timestamp = datetime.now().strftime("%y%m%d-%H%M%S")
