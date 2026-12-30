@@ -178,6 +178,51 @@ def test_scaled_ratio():
     assert float(TrackedQuantity(1, "m") / TrackedQuantity(100, "cm")) == 1
 
 
+@pytest.mark.parametrize("unit", ["K", "mK", "degR", "degC", "degF"])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_heat_ratio_preserves_absolute_temperature(unit, sign):
+    base = TrackedQuantity(np.int32(290), "K")
+    span = (TrackedQuantity(300, "K") - base).to(unit)
+    # Assumed specific heat. A 10 K rise needs 2 * 4186 * 10 = 83720 J.
+    heat = TrackedQuantity(2, "kg") * TrackedQuantity(4186, "J/(kg*K)") * span
+    reference = TrackedQuantity(83720, "J")
+    assert heat.to("J").magnitude == pytest.approx(83720)
+    heat = sign * heat
+    gain = heat / reference
+    assert float(gain) == pytest.approx(sign)
+    si = UnitSystemPolicy("SI")
+    for scale in (
+        lambda: base * gain,
+        lambda: gain * base,
+        lambda: base / gain,
+        lambda: base * heat / reference,
+        lambda: base / reference * heat,
+    ):
+        if sign < 0:
+            with pytest.raises(ValueError, match="at least"):
+                scale()
+        else:
+            reading = si.enforce(scale(), "temperature")
+            assert str(reading.units) == "degree_Celsius"
+            assert reading.magnitude == pytest.approx(16.85)
+            assert reading.magnitude < 20
+            assert si.validate(reading, "temperature")
+    assert span / gain == sign * span
+    assert gain * span == sign * span
+
+
+def test_mixed_temperature_ratio_scales_integer_arrays():
+    gain = TrackedQuantity(np.array([0, 1000, 2000], dtype=np.int32), "delta_mK/K")
+    base = TrackedQuantity(np.int32(290), "K")
+    expected = TrackedQuantity([0, 290, 580], "K")
+    assert (base * gain == expected).all()
+    assert (gain * base == expected).all()
+    interval = TrackedQuantity(-10, "delta_K")
+    assert interval / TrackedQuantity(1000, "delta_mK/K") == interval
+    with pytest.raises(ValueError, match="at least"):
+        base * -gain
+
+
 @pytest.mark.parametrize("unit", ["mK", "degR"])
 def test_interval_ratio_preserves_absolute_reading(unit):
     base = TrackedQuantity(np.int32(290), "K")

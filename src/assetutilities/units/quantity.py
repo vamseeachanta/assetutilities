@@ -317,7 +317,8 @@ class TrackedQuantity:
     ) -> TrackedQuantity:
         """Apply a supported operator to finite, unmasked real scalars or arrays.
 
-        Either operand may carry Pint units. Array shapes must broadcast.
+        Either operand may carry Pint units. Rectangular sequences and arrays
+        must broadcast. Multipliers and divisors can include scaled ratios.
         Absolute temperatures must stay at or above zero kelvin, while
         temperature intervals may be signed.
         """
@@ -330,6 +331,23 @@ class TrackedQuantity:
             # Array division by zero produces inf or nan. Validate every result
             # below, independently of the caller's NumPy warning settings.
             with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                if (
+                    operation in ("multiply", "divide")
+                    and isinstance(left, pint.Quantity)
+                    and isinstance(right, pint.Quantity)
+                ):
+                    # Let Pint reduce delta_K/K (also inside heat) before
+                    # its K can cancel a reading. For (K / delta_mK) * delta_K,
+                    # cancel the two intervals together below instead.
+                    left, right = (
+                        q.to_reduced_units()
+                        if _is_delta(q)
+                        and "[temperature]" not in q.dimensionality
+                        and "[temperature]" in partner.dimensionality
+                        and (operation == "divide" or not _is_delta(partner))
+                        else q
+                        for q, partner in ((left, right), (right, left))
+                    )
                 result_qty = op_func(left, right)
                 if operation in ("multiply", "divide"):
                     # In K * delta_K / delta_mK the interval powers sum to

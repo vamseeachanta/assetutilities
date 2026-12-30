@@ -115,7 +115,8 @@ Use kelvin when scaling an absolute reading. Convert Celsius or Fahrenheit
 readings to kelvin first because those scales have offsets. The same nonzero
 interval expressed in two units gives a ratio of one. You can calculate that
 ratio first or multiply and divide in either order. The result is still an
-absolute reading and cannot fall below zero kelvin.
+absolute reading and cannot fall below zero kelvin. This also holds for a
+ratio of energies when the heat calculation uses a temperature interval.
 
 ```python
 base = TrackedQuantity(290, "K")
@@ -128,6 +129,12 @@ for adjusted in (base * gain, base * drop / converted, base / converted * drop):
     reading = adjusted.to("degC")
     print(reading.magnitude)  # about 16.85
     print(reading.magnitude >= 20)  # False
+
+# Assume a specific heat of 4186 J/(kg K) for this example.
+heat = TrackedQuantity(2, "kg") * TrackedQuantity(4186, "J/(kg*K)") * drop
+reference = TrackedQuantity(83720, "J")  # 2 * 4186 * 10
+gain = heat / reference
+print((base * gain).to("degC").magnitude)  # about 16.85
 ```
 
 ### @unit_checked Decorator
