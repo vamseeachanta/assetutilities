@@ -2,6 +2,8 @@
 # ABOUTME: behaviour, hand-checked values and refusal of non-physical inputs.
 
 import math
+from pathlib import Path
+
 import pytest
 
 from assetutilities.calculations.drilling_riser_integrity import (
@@ -234,6 +236,15 @@ class TestCombinedLoadingUtilization:
 # annual_fatigue_damage
 # ---------------------------------------------------------------------------
 class TestAnnualFatigueDamage:
+    def test_changelog_example_includes_infinite_life(self):
+        example = (Path(__file__).resolve().parents[3] / "changelog.d/README.md").read_text(
+            encoding="utf-8"
+        ).split("```markdown")[1].split("```")[0]
+        damage = annual_fatigue_damage([{"n_cycles": 3_000_000, "N_f": math.inf}])
+        assert damage == 0.0
+        assert "annual_fatigue_damage" in example and "N_f" in example
+        assert "positive infinity" in example and str(damage) in example
+
     def test_single_sea_state_damage_calculation(self):
         # D = n_cycles / N_f for one sea state
         sea_states = [{"n_cycles": 1_000.0, "N_f": 10_000.0}]
