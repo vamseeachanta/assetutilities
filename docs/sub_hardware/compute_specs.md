@@ -37,3 +37,7 @@
 
 
 https://www.microcenter.com/site/content/custom-pc-builder.aspx
+
+## Processor notes
+
+- i3 much better than Xeon (moved from the former processor page; no benchmark recorded)

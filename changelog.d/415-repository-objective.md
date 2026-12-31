@@ -1,0 +1,1 @@
+- AGENTS.md and README.md open with the repository Objective section (owner text, word for word); the former AGENTS.md objective paragraph moves under Purpose (#415).

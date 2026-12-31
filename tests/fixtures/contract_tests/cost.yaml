@@ -1,0 +1,23 @@
+tool: cost
+version: "1.0.0"
+call: assetutilities.calculations.lifecycle_cost:net_present_value
+input_schema:
+  type: object
+  additionalProperties: false
+  required: [costs, discount_rate]
+  properties:
+    costs: {type: array, items: {type: number}}
+    discount_rate: {type: number}
+outputs: {npv: ""}
+units: {npv: currency at year zero}
+references: ["Discounted cash flow, issue #288"]
+examples:
+  - name: undiscounted
+    basis: "Issue #288, 100 + 100 = 200 at zero discount"
+    input: {costs: [100, 100], discount_rate: 0.0}
+    expected: {npv: 200.0}
+    tolerance: {rel: 1.0e-12}
+refusals:
+  - name: invalid_rate
+    input: {costs: [100, 100], discount_rate: -1}
+    field: discount_rate

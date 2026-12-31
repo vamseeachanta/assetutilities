@@ -97,8 +97,8 @@ class ReportWriterRegistry:
 ```
 
 Registration is an **import-time side effect** at the bottom of each writer module:
-`writers.py:201-202` registers the built-ins, and
-`section_writers.py:145-146` registers `SectionMarkdownWriter` / `SectionDocxWriter`.
+`writers.py` registers the built-ins, and
+`section_writers.py` registers `SectionMarkdownWriter` / `SectionDocxWriter`.
 
 Resolution is config-driven in `reportgen.py`: the class name is read from config
 (`reportgen.py:45`), validated (`reportgen.py:51`, which calls
@@ -116,20 +116,16 @@ back** to defaults instead of crashing (`reportgen.py:46-47`, `74-82`).
 | `ReportWriterRegistry._writers` dict (`writers.py:14`) | `EngineRegistry._handlers` dict |
 | `register(name, class)` (`writers.py:16-24`) | `register(basename, handler)` |
 | `get_writer(name)` (`writers.py:26-29`) | `get_handler(basename)` |
-| import-time registration (`writers.py:201-202`, `section_writers.py:145-146`) | import-time / decorator registration per module |
+| import-time registration (`writers.py`, `section_writers.py`) | import-time / decorator registration per module |
 | uniform `flush()` interface (`writers.py:47-50`) | uniform `router(cfg) -> cfg` interface |
 | graceful fallback (`reportgen.py:46-47`) | explicit error listing known basenames |
 
-### Caveat observed in the source pattern (avoid in engine)
+### How the section writers register
 
-`section_writers.py` is **not imported anywhere** in `src/` (the package
-`__init__` imports only `decorator`, `dom`, `reportgen` — see
-`reportgen/__init__.py:5-7`), so its `register` calls at `section_writers.py:145-146`
-never execute, yet `tests/modules/reportgen/reportgen-cfg-20in-docx.yml:30`
-configures `report_writer_class: "SectionDocxWriter"`. Pure import-side-effect
-registration only works if something imports the module. The engine registry must
-guarantee its handler modules are imported (eager-import barrel, or an explicit
-registration module) so no handler is "registered but unreachable".
+**Update after #228.** `reportgen/__init__.py` imports `SectionMarkdownWriter`
+and `SectionDocxWriter` from `section_writers.py`. Importing the package runs
+both registration calls, so the example Markdown and Word configurations can
+select their writers by name.
 
 ## 4. Mapping — concrete design for an `EngineRegistry`
 
@@ -203,10 +199,8 @@ def _reportgen(cfg):
     return cfg                  # normalize to the (cfg) -> cfg contract
 ```
 
-This deliberately mirrors the reportgen registry's import-time registration
-(`writers.py:201-202`) — but to avoid the `section_writers` "registered-but-not-
-imported" trap (Section 3 caveat), the registration module(s) are imported by
-`engine.py` itself (Section 5, step 2), so registration is guaranteed to run.
+As in reportgen, the entry point imports the registration module.
+Importing it from `engine.py` runs registration before dispatch (Section 5, step 2).
 
 ### 4.4 Dispatch in `engine.py`
 
@@ -246,7 +240,7 @@ handlers one at a time, then delete the chain.
 2. **Add a `_register_handlers` step and import it from `engine.py`.** Define the
    handler functions (Section 4.3) in `engine_registry.py` (or a sibling
    `engine_handlers.py`) and ensure `engine.py` imports that module so registration
-   runs — explicitly avoiding the `section_writers` not-imported trap (Section 3).
+   runs before dispatch (Section 3).
    Test: `EngineRegistry.basenames()` lists all current basenames.
 
 3. **Dual-path dispatch behind the chain.** In `engine.py`, *before* the `if/elif`,
@@ -277,9 +271,8 @@ throughout because the chain remains the fallback until step 5.
 
 **Risks**
 
-- **Import-side-effect registration not running** (the `section_writers.py:145-146`
-  trap). Mitigation: `engine.py` explicitly imports the registration module
-  (step 2); a `basenames()` smoke test asserts coverage.
+- **Missing registrations.** Import the registration module from `engine.py`
+  (step 2) and check coverage with a `basenames()` smoke test.
 - **Return-contract normalization.** Branches that today discard the router result
   (`engine.py:65,67,69,76,79,85`) will now have their return value reassigned to
   `cfg_base`. If any router returns `None`, `save_cfg` (`engine.py:120`) could see
@@ -295,11 +288,9 @@ throughout because the chain remains the fallback until step 5.
 **Open questions**
 
 1. Decorator-based registration (Section 4.2) vs. an explicit registration table —
-   the reportgen pattern uses explicit `register(...)` calls (`writers.py:201-202`).
+   the reportgen pattern uses explicit `register(...)` calls (`writers.py`).
    Should engine match that style exactly for consistency, or adopt the decorator?
 2. Should the handler contract be a bare callable, or a small ABC (mirroring
    `ReportWriter`, `writers.py:32-50`) to enforce a `router(cfg) -> cfg` method?
 3. Should aliasing live in the registry (variadic `register`) or be normalized
    upstream when `basename` is read (`engine.py:36-41`)?
-4. Out of scope but adjacent: fixing the reportgen `section_writers` not-imported bug
-   (Section 3) — track separately if not already covered.

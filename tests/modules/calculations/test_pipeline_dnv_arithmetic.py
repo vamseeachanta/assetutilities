@@ -111,10 +111,10 @@ def test_inputs_outside_the_physical_domain_are_rejected(call, name, value):
         call(**{**CALLS[call], name: value})
 
 
-def test_burst_geometry_differs_from_section_5_d202():
+def test_burst_geometry_differs_from_assumed_d202():
     """Isolate geometry with synthetic pressures and fixed non-unity factors.
 
-    DNV-OS-F101 (October 2013) §5 D202 uses D-t. The ratio at walls
+    Assume D-t for the unverified D202 comparison. The ratio at walls
     0.02 and 0.03 m with D=0.6 m would be (3/2)*(58/57), regardless
     of the common strength. The screen's 2t/D gives exactly 3/2.
     """
@@ -127,7 +127,7 @@ def test_burst_geometry_differs_from_section_5_d202():
 
 
 def test_combined_pressure_is_linear_even_with_factors():
-    """Contrast the screen with §5 D605 under pure internal overpressure.
+    """Contrast the screen with the assumed D605 model under pure internal overpressure.
 
     Hold the pressure modifier constant on its low-pressure branch. A
     squared pressure term would quadruple. In the screen, pc = 2 * 400

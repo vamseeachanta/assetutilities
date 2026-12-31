@@ -1,0 +1,9 @@
+{
+  "name": "contract_tests",
+  "need": "Use this when a new MCP tool, numeric helper or selected benchmark needs repeatable pytest coverage.",
+  "replaces": "Writing adapter payload checks and provenance, copying verified examples, enumerating numeric type probes and transcribing benchmark regressions by hand.",
+  "input": "A reviewed tool.yaml, numeric_contracts.yaml or benchmark cases.yaml with a text file of selected IDs.",
+  "output": "Standalone parametrized pytest tests and, for MCP, a Python adapter and tests/fixtures/mcp/<tool>.json under --out.",
+  "example": "python scripts/reusable/contract_tests.py numeric tests/fixtures/contract_tests/numeric_contracts.yaml --out .cache/contracts --dry",
+  "minutes_saved_per_use": 20
+}

@@ -4,7 +4,7 @@ The ability to draw ascii drawings and help project participants. Drawings and d
 
 This document describes the simple usage and update of plantuml documents.
 
-More details can be found in : [Plantuml detailed instructions](plantuml.md)
+More details can be found in : [Plantuml detailed instructions](../plantuml.md)
 
 ## Simple Usage - Browser
 
@@ -13,7 +13,7 @@ More details can be found in : [Plantuml detailed instructions](plantuml.md)
 <http://www.plantuml.com/plantuml/uml/SyfFKj2rKt3CoKnELR1Io4ZDoSa70000>
 - The chart obtained can be saved.
 
-- For more customization, better resolution or automation, see [Plantuml detailed instructions](plantuml.md)
+- For more customization, better resolution or automation, see [Plantuml detailed instructions](../plantuml.md)
 
 ## References
 

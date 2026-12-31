@@ -27,7 +27,7 @@ def explain_function(purpose: Optional[str] = None) -> Callable:
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(*args, **kwargs):
-            dom = DocumentDOM()
+            dom = DocumentDOM.current()
 
             # Add purpose if provided
             logger.debug("inside wrapper function")

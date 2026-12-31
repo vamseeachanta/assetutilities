@@ -435,6 +435,33 @@ def test_relative_root_and_unusual_names(tmp_path, monkeypatch, suffix):
     assert json.loads(json.dumps(report)) == report
 
 
+@pytest.mark.parametrize("suffix", [".", " "], ids=["dot", "space"])
+def test_windows_ambiguous_name_is_partial(tmp_path, suffix, monkeypatch, capsys):
+    """Only the 3-byte file is safe to count through an ordinary Windows path."""
+    name = "report.txt" + suffix
+    (tmp_path / "report.txt").write_bytes(b"abc")
+    exact = tmp_path
+    if sys.platform == "win32":
+        exact = Path("\\\\?\\" + str(tmp_path))
+    (exact / name).write_bytes(b"different")
+    try:
+        # Extended Windows paths and POSIX paths preserve both names.
+        full = inventory(exact, hash_contents=True)
+        assert full["logical_bytes"] == 12
+        assert full["duplicate_groups"] == []
+
+        monkeypatch.setattr(sys, "platform", "win32")
+        assert main([str(tmp_path), "--hash"]) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert report["status"] == "PARTIAL"
+        assert report["logical_bytes"] == 3
+        assert report["errors"] == [{"path": name, "error": "EINVAL"}]
+        assert report["duplicate_status"] == "NOT_EVALUATED"
+        assert report["duplicate_groups"] == []
+    finally:
+        (exact / name).unlink()
+
+
 def test_same_length_replacement_invalidates_hash(
     tmp_path, monkeypatch, stale_error_mapping
 ):
@@ -505,3 +532,39 @@ def test_root_metadata_error_is_redacted(tmp_path, monkeypatch, capsys):
     assert captured.out == ""
     assert "input root" in captured.err
     assert str(tmp_path) not in captured.err
+
+
+def test_empty_root_does_not_default_to_cwd(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").write_bytes(b"abc")
+    with pytest.raises(ValueError):
+        inventory("")
+    assert main([""]) == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_junction_is_pruned_and_rejected_as_root(tmp_path, monkeypatch):
+    """Model the Windows lstat tag while exercising real directory traversal."""
+    import stat
+
+    for name, data in [("a", b"abc"), ("b", b"xyz"), ("c", b"1")]:
+        (tmp_path / name).write_bytes(data)
+    junction = tmp_path / "junction"
+    junction.mkdir()
+    (junction / "outside").write_bytes(b"outside")
+    original = Path.lstat
+    tag = 0xA0000003  # Windows IO_REPARSE_TAG_MOUNT_POINT
+    monkeypatch.setattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", tag, raising=False)
+
+    def lstat(path):
+        metadata = original(path)
+        if path == junction:
+            return SimpleNamespace(st_mode=metadata.st_mode, st_reparse_tag=tag)
+        return metadata
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    report = inventory(tmp_path)
+    assert (report["file_count"], report["logical_bytes"]) == (3, 7)
+    assert report["skipped"] == [{"path": "junction", "reason": "junction"}]
+    with pytest.raises(ValueError):
+        inventory(junction)

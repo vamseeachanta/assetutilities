@@ -1,0 +1,2 @@
+- Command propagation checks the registry before copying commands and removes newly created commands if copying, documentation or registry publication fails. After correcting the problem, retry without `--force`.
+- Metric quality rules compare Decimal values and integer measurements exactly against their limits. Malformed intervals and blank run IDs are refused. Structured derivation, applicability and evidence records need at least one non-blank text value or finite number.

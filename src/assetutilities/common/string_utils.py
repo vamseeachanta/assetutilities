@@ -2,7 +2,10 @@
 # ABOUTME: Extracted from common/data.py FromString class.
 from __future__ import annotations
 
+from numbers import Integral
 from typing import Any, Optional
+
+from assetutilities.calculations._checks import require_finite, require_in_range
 
 
 class FromString:
@@ -38,18 +41,27 @@ class FromString:
         return new_string
 
     def get_value_by_delimiter(self, cfg: dict[str, Any]) -> Any:
+        """Read a one-based Python or NumPy integer column from delimited text.
 
-        if cfg["delimiter"] == " ":
-            result = cfg["text"].split()[cfg["column"] - 1]
-            if cfg["data_type"] == "float":
-                result = float(result)
-        else:
-            delimiter = cfg["delimiter"]
-            result = cfg["text"].split(delimiter)[cfg["column"] - 1]
-            if cfg["data_type"] == "float":
-                result = float(result)
-
-        return result
+        A space splits on whitespace. Other nonempty delimiters split literally.
+        Return text for ``str`` or ``string``, and a finite number for ``float``.
+        """
+        text = cfg["text"]
+        delimiter = cfg["delimiter"]
+        data_type = cfg["data_type"]
+        if not isinstance(text, str):
+            raise ValueError("text must be a string")
+        if not isinstance(delimiter, str) or not delimiter:
+            raise ValueError("delimiter must be a nonempty string")
+        if not isinstance(data_type, str) or data_type not in ("str", "string", "float"):
+            raise ValueError("data_type must be str, string or float")
+        fields = text.split(None if delimiter == " " else delimiter)
+        column = cfg["column"]
+        require_in_range("column", column, 1, len(fields))
+        if not isinstance(column, Integral):
+            raise ValueError(f"column must be an integer, got {column!r}")
+        result = fields[int(column) - 1]
+        return require_finite("field", float(result)) if data_type == "float" else result
 
     def remove_next_line_values(self, text: str) -> str:
         return text.replace("\n", "")

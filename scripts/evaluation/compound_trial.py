@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -74,8 +75,18 @@ def verify_evidence(evidence, root):
         artifact = (root / relative).resolve()
         require(root in artifact.parents, "evidence path escapes root")
         require(artifact.is_file(), "evidence must be a regular file")
-        with artifact.open("rb") as stream:
-            info = os.fstat(stream.fileno())
+        # The path can change after is_file(), so check the opened descriptor.
+        # O_NONBLOCK keeps a FIFO swapped in meanwhile from blocking the open;
+        # it does not change reads from a regular file.
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        descriptor = os.open(artifact, flags)
+        try:
+            info = os.fstat(descriptor)
+            require(stat.S_ISREG(info.st_mode), "evidence must be a regular file")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with os.fdopen(descriptor, "rb") as stream:
             require(info.st_size > 0, "empty evidence file")
             file_id = (info.st_dev, info.st_ino)
             require(file_id not in seen, "duplicate evidence file")

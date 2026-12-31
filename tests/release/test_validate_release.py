@@ -475,3 +475,95 @@ def test_built_wheel_ordinary_members_pass(validator, tmp_path):
     with zipfile.ZipFile(output / f"{PREFIX}-py3-none-any.whl") as archive:
         archive.extractall(target)
     assert (target / f"{PREFIX}.dist-info" / "METADATA").read_bytes() == METADATA
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        f"{PREFIX}/pkg-info",
+        f"{PREFIX}/PKG-\u0131NFO",  # dotless i upper-cases to I
+        f"{PREFIX}/PKG-INFO.",  # Windows drops a trailing dot or space
+        f"{PREFIX}/PKG-INFO ",
+        f"{PREFIX}/PKG-INFO/notes.txt",
+        f"{PREFIX}/pkg-info/notes.txt",
+        # NTFS opens the main stream of PKG-INFO for these (#383 follow-up).
+        f"{PREFIX}/PKG-INFO::$DATA",
+        f"{PREFIX}/PKG-INFO.::$DATA",
+        f"{PREFIX}/pkg-info::$data",
+        f"{PREFIX}/PKG-INFO:extra",
+    ],
+)
+@pytest.mark.parametrize("before", [True, False], ids=["before", "after"])
+def test_built_sdist_rejects_pkg_info_variants(validator, tmp_path, name, before):
+    """A variant of root PKG-INFO, or a child under it, blocks or replaces it."""
+    other = [(name, OTHER)]
+    canonical = [(f"{PREFIX}/PKG-INFO", METADATA)]
+    output = _project(tmp_path)
+    _wheel(output)
+    _sdist(output, other + canonical if before else canonical + other)
+    with pytest.raises(ValueError, match="PKG-INFO"):
+        _validate(validator, tmp_path)
+
+
+def test_built_wheel_colon_inside_name_passes(validator, tmp_path):
+    """Only a colon at index 1 is a drive; later colons are not refused."""
+    output = _project(tmp_path)
+    _wheel(
+        output,
+        {f"{NAME}/a:b.py": b"", f"{PREFIX}.dist-info/METADATA": METADATA},
+    )
+    _sdist(output)
+    assert _validate(validator, tmp_path) == VERSION
+
+
+@pytest.mark.parametrize("name", ["PKG-INFO", "pkg-info::$DATA", ":", "", "/", "..."])
+def test_path_key_unusual_names(validator, name):
+    """The key is a str for every str; stream text after ":" is dropped."""
+    key = validator._path_key(name)
+    assert isinstance(key, str)
+    assert ":" not in key
+
+
+def test_built_sdist_nested_pkg_info_passes(validator, tmp_path):
+    output = _project(tmp_path)
+    _wheel(output)
+    _sdist(
+        output,
+        [
+            (f"{PREFIX}/PKG-INFO", METADATA),
+            (f"{PREFIX}/src/demo_pkg.egg-info/PKG-INFO", METADATA),
+            (f"{PREFIX}/docs/pkg-info.txt", b""),
+        ],
+    )
+    assert _validate(validator, tmp_path) == VERSION
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        f"{PREFIX}.dist-info/METADATA.",
+        f"{PREFIX}.dist-info/METADATA ",
+        f"{PREFIX}.dist-info./METADATA",
+        f"{PREFIX}.dist-info.",
+        f"{PREFIX}.d\u0131st-info/METADATA",
+        f"{PREFIX}.dist-info/METADATA./notes.txt",
+        # Windows ntpath takes any first character before ":" as a drive.
+        f"1:{PREFIX}.dist-info",
+        f"1:/{PREFIX}.dist-info/METADATA/notes.txt",
+        f"\u00e9:{PREFIX}.dist-info",
+        f"_:/{PREFIX}.dist-info/METADATA./notes.txt",
+        # NTFS stream name of METADATA.
+        f"{PREFIX}.dist-info/METADATA::$DATA",
+    ],
+)
+@pytest.mark.parametrize("before", [True, False], ids=["before", "after"])
+def test_built_wheel_rejects_metadata_name_variants(validator, tmp_path, name, before):
+    """Windows drops trailing dots and spaces, so these reach METADATA there."""
+    other = {name: b"x"}
+    canonical = {f"{PREFIX}.dist-info/METADATA": METADATA}
+    output = _project(tmp_path)
+    _wheel(output, {**other, **canonical} if before else {**canonical, **other})
+    assert name in _stored_names(output)
+    _sdist(output)
+    with pytest.raises(ValueError, match="wheel member"):
+        _validate(validator, tmp_path)

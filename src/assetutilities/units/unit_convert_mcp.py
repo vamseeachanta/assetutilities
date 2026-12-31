@@ -21,10 +21,12 @@ Where pint and oilfield usage differ, this tool does the following:
 from __future__ import annotations
 
 import math
+import numbers
 import re
 from importlib import metadata
 from typing import Any
 
+import numpy as np
 import pint
 
 from .registry import GAS_HEAT_CONTENT_BTU_PER_CF, get_registry
@@ -185,8 +187,16 @@ def _has_angle(ureg: pint.UnitRegistry, unit: pint.Unit) -> bool:
 
 def _custom_units(units: tuple[pint.Unit, ...]) -> list[str]:
     """Custom units in the expressions, also behind a prefix (kiloBOE)."""
-    names = {name for unit in units for name in unit._units}
-    return [c for c in CUSTOM_UNITS if any(name.endswith(c) for name in names)]
+    # Match canonical spellings only. MMCF is a unit in its own right,
+    # and the US_ in US_therm is not a Pint prefix.
+    names = {
+        base
+        for unit in units
+        for name in unit._units
+        for prefix, base, _ in unit._REGISTRY.parse_unit_name(name)
+        if prefix + base == name
+    }
+    return [c for c in CUSTOM_UNITS if c in names]
 
 
 def _notes(custom: list[str], units: tuple[pint.Unit, ...]) -> list[str]:
@@ -227,8 +237,12 @@ def mcp_tool(payload: dict) -> dict:
         if key not in payload:
             raise ToolInputError(key, "is required")
     value = payload["value"]
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ToolInputError("value", f"must be a finite number, got {value!r}")
+    # Any real number type is accepted, NumPy integer and float scalars
+    # included; booleans are refused (#399).
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
+        raise ToolInputError(
+            "value", f"must be a real number, got {type(value).__name__} {value!r}"
+        )
     try:
         value = float(value)
     except OverflowError:

@@ -70,10 +70,20 @@ def _error(root: Path, path: Path, exc: OSError) -> dict:
     }
 
 
+def _is_junction(metadata: os.stat_result) -> bool:
+    # Windows exposes junctions as directories with a mount-point reparse tag.
+    return (
+        hasattr(stat, "IO_REPARSE_TAG_MOUNT_POINT")
+        and getattr(metadata, "st_reparse_tag", None) == stat.IO_REPARSE_TAG_MOUNT_POINT
+    )
+
+
 def _regular_files(root: Path, errors: list[dict], skipped: list[dict]):
     def onerror(exc):
         errors.append(_error(root, Path(exc.filename) if exc.filename else root, exc))
 
+    # Ordinary Win32 paths can trim trailing dots and spaces on lookup.
+    ordinary_windows = sys.platform == "win32" and not root.drive.startswith("\\\\?\\")
     # Python 3.11 os.walk documents onerror and followlinks=False:
     # https://docs.python.org/3.11/library/os.html#os.walk.
     for directory, directories, names in os.walk(
@@ -82,6 +92,8 @@ def _regular_files(root: Path, errors: list[dict], skipped: list[dict]):
         for name in sorted(directories + names):
             path = Path(directory) / name
             try:
+                if ordinary_windows and name.endswith((".", " ")):
+                    raise OSError(errno.EINVAL, "ambiguous Windows name")
                 metadata = path.lstat()
             except OSError as exc:
                 errors.append(_error(root, path, exc))
@@ -90,19 +102,16 @@ def _regular_files(root: Path, errors: list[dict], skipped: list[dict]):
                 continue
             if stat.S_ISREG(metadata.st_mode):
                 yield path, metadata
-            elif not stat.S_ISDIR(metadata.st_mode):
-                skipped.append(
-                    {
-                        "path": path.relative_to(root).as_posix(),
-                        "reason": (
-                            "symlink"
-                            if stat.S_ISLNK(metadata.st_mode)
-                            else "special_file"
-                        ),
-                    }
-                )
-                if name in directories:
-                    directories.remove(name)
+                continue
+            if _is_junction(metadata):
+                reason = "junction"
+            elif stat.S_ISDIR(metadata.st_mode):
+                continue
+            else:
+                reason = "symlink" if stat.S_ISLNK(metadata.st_mode) else "special_file"
+            skipped.append({"path": path.relative_to(root).as_posix(), "reason": reason})
+            if name in directories:
+                directories.remove(name)
         directories.sort()
 
 
@@ -113,9 +122,12 @@ def inventory(root: str | Path, *, hash_contents: bool = False) -> dict:
     https://docs.python.org/3.11/library/os.html#os.stat_result.st_size.
     The total is a sum of file lengths, not allocated disk space.
     """
+    if root == "":
+        raise ValueError("input root must not be empty")
     root = Path(root)
     try:
-        valid_root = stat.S_ISDIR(root.lstat().st_mode)
+        metadata = root.lstat()
+        valid_root = stat.S_ISDIR(metadata.st_mode) and not _is_junction(metadata)
     except OSError:
         valid_root = False
     if not valid_root:
@@ -149,7 +161,7 @@ def inventory(root: str | Path, *, hash_contents: bool = False) -> dict:
 def main(argv: list[str] | None = None) -> int:
     """Emit JSON on stdout; leave report storage to the caller."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path, help="Directory to inventory read-only")
+    parser.add_argument("root", help="Directory to inventory read-only")
     parser.add_argument("--hash", action="store_true", help="Hash file contents")
     args = parser.parse_args(argv)
     try:

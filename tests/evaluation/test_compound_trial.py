@@ -594,3 +594,61 @@ def test_unusable_plugin_repo_path_is_rejected_cleanly(tmp_path, plugin_repo, ki
     assert result.returncode == 2
     assert "Traceback" not in result.stderr and not result.stdout
     assert str(target) not in result.stderr
+
+
+def _load_trial_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("compound_trial_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs POSIX FIFOs")
+@pytest.mark.parametrize("swap_to", ["fifo", "directory"])
+def test_evidence_swapped_after_is_file_is_rejected_on_the_descriptor(
+    tmp_path, monkeypatch, swap_to
+):
+    """A path replaced between is_file() and open() is checked on the open fd."""
+    import threading
+
+    trial = _load_trial_module()
+    root = tmp_path.resolve()
+    artifact = root / "observation.txt"
+    data = b"synthetic observation\n"
+    artifact.write_bytes(data)
+    real_is_file = Path.is_file
+
+    def is_file_then_swap(self):
+        answer = real_is_file(self)
+        if self == artifact and answer:
+            artifact.unlink()
+            if swap_to == "fifo":
+                os.mkfifo(artifact)
+            else:
+                artifact.mkdir()
+        return answer
+
+    monkeypatch.setattr(trial.Path, "is_file", is_file_then_swap)
+    evidence = [{"path": artifact.name, "sha256": hashlib.sha256(data).hexdigest()}]
+    outcome = []
+
+    def check():
+        try:
+            trial.verify_evidence(evidence, root)
+        except BaseException as exc:  # recorded and asserted below
+            outcome.append(exc)
+        else:
+            outcome.append(None)
+
+    worker = threading.Thread(target=check, daemon=True)
+    worker.start()
+    worker.join(timeout=10)
+    if worker.is_alive():
+        # Release a reader blocked on the FIFO so the thread can end.
+        os.close(os.open(artifact, os.O_WRONLY | os.O_NONBLOCK))
+        worker.join(timeout=10)
+        pytest.fail("verify_evidence blocked opening a FIFO")
+    assert isinstance(outcome[0], ValueError), outcome
+    assert "regular file" in str(outcome[0])

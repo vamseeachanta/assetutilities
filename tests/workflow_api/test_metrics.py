@@ -29,6 +29,9 @@ approved+remediated #3432 plan:
 
 from __future__ import annotations
 
+from decimal import Decimal
+
+import numpy as np
 import pytest
 
 from assetutilities.workflow_api import identity, metrics
@@ -376,3 +379,314 @@ def test_fixtures_cover_scalar_categorical_vector_uncertainty_na_invalid():
     assert na["quality_state"] == "not_applicable"
     assert "unit_or_dimension" not in na
     assert "quality_state" not in cat_def
+
+
+@pytest.mark.parametrize("operation", ["register", "observe"])
+def test_stale_definition_id_rejected(operation):
+    definition = _definition()
+    definition["unit_or_dimension"] = "mm"
+    with pytest.raises(metrics.MetricsError):
+        if operation == "register":
+            metrics.MetricDefinitionStore().register(definition)
+        else:
+            _observation(definition, value=1500)
+
+
+def test_published_definition_is_independent_of_callers():
+    store = metrics.MetricDefinitionStore()
+    definition = _definition(derivation={"steps": ["rmse"]})
+    key = definition["metric_id"], definition["definition_version"]
+    first = store.register(definition)
+    again = store.register(definition)
+    for exposed in (definition, first, again, store.get(*key)):
+        exposed["unit_or_dimension"] = "mm"
+        exposed["derivation"]["steps"].clear()
+        assert store.get(*key) == _definition(derivation={"steps": ["rmse"]})
+
+
+@pytest.fixture
+def registered_observation():
+    store = metrics.MetricDefinitionStore()
+    definition = store.register(_definition())
+    observation = _observation(definition)
+
+    def eligible():
+        return metrics.population_eligible(
+            terminal_status="succeeded", run_algorithm_id=observation["algorithm_id"],
+            observation=observation, store=store,
+        )
+
+    return observation, eligible
+
+
+@pytest.mark.parametrize("key,value", [
+    ("algorithm_id", "team/wave/algo2"), ("metric_definition_version", "2.0.0"),
+    ("value", -1.5),
+])
+def test_recomputed_id_cannot_override_registered_definition(registered_observation, key, value):
+    observation, eligible = registered_observation
+    observation[key] = value
+    body = {k: v for k, v in observation.items()
+            if k not in ("metric_observation_id", "derivation_evidence")}
+    observation["metric_observation_id"] = identity.canonical_digest("metric_observation_id", body)
+    assert not eligible()
+
+
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf"), 2.5])
+def test_population_rejects_changed_measurement(registered_observation, value):
+    observation, eligible = registered_observation
+    observation["value"] = value
+    assert not eligible()
+
+
+@pytest.mark.parametrize("field", [
+    "run_id", "value", "uncertainty", "derivation_evidence", "metric_definition_version",
+    "metric_observation_id",
+])
+def test_population_requires_complete_record(registered_observation, field):
+    observation, eligible = registered_observation
+    del observation[field]
+    assert not eligible()
+
+
+@pytest.mark.parametrize("value", [-1.5, False, "NaN", "", []])
+def test_valid_rmse_requires_nonnegative_number(value):
+    with pytest.raises(metrics.MetricsError):
+        _observation(_definition(), value=value)
+    assert _observation(_definition(quality_rule="finite"), value=-1.5)["value"] == -1.5
+
+
+def test_observation_snapshots_vector_and_uncertainty():
+    value = [0.1, 0.2, 0.3]
+    uncertainty = {"kind": "stddev", "value": 0.05, "unit": "m"}
+    observation = _observation(_definition(data_type="vector"), value=value, uncertainty=uncertainty)
+    value[0] = 1.0
+    uncertainty["value"] = 1.0
+    assert observation["value"] == [0.1, 0.2, 0.3]
+    assert observation["uncertainty"]["value"] == 0.05
+
+
+@pytest.mark.parametrize("value,unit", [(-0.05, "m"), (False, "m"), (0.05, "s")])
+def test_standard_deviation_requires_nonnegative_number_in_metric_unit(value, unit):
+    with pytest.raises(metrics.MetricsError):
+        _observation(_definition(), uncertainty={"kind": "stddev", "value": value, "unit": unit})
+
+
+def test_structured_quality_state_is_a_metrics_error():
+    with pytest.raises(metrics.MetricsError):
+        _observation(_definition(), quality_state=[])
+
+
+def test_structured_definition_version_is_a_metrics_error():
+    with pytest.raises(metrics.MetricsError):
+        metrics.MetricDefinitionStore().register(_definition(definition_version=[1, 0]))
+
+
+# ---------------------------------------------------------------------------
+# round 2: interval rules, evidence, empty definition fields, input domain
+# ---------------------------------------------------------------------------
+
+def _recovery_factor(**over):
+    # The recovery-factor definition of tests/workflow_api/test_publication.py.
+    fields = dict(
+        metric_id="wed/gasfield/recovery_factor", algorithm_id="wed/gasfield",
+        definition_version="1", label="Recovery factor", meaning="fraction recovered",
+        unit_or_dimension="fraction", data_type="number", derivation="curated",
+        applicability="all", directionality="higher_is_better", quality_rule="0..1",
+    )
+    fields.update(over)
+    return metrics.make_metric_definition(**fields)
+
+
+def _admitted(definition, value, evidence="log"):
+    store = metrics.MetricDefinitionStore()
+    store.register(definition)
+    observation = _observation(definition, value=value, derivation_evidence=evidence)
+    return metrics.population_eligible(
+        terminal_status="succeeded", run_algorithm_id=definition["algorithm_id"],
+        observation=observation, store=store,
+    )
+
+
+@pytest.mark.parametrize("value", [0, 0.0, 0.5, 1, 1.0, np.int32(1), np.float64(0.25)])
+def test_interval_rule_admits_values_inside_and_on_endpoints(value):
+    assert _admitted(_recovery_factor(), value)
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.5, 1.0000001, -1e-12])
+def test_interval_rule_refuses_values_outside(value):
+    with pytest.raises(metrics.MetricsError, match=r"\[0, 1\]"):
+        _admitted(_recovery_factor(), value)
+
+
+def test_interval_rule_checks_every_vector_element():
+    definition = _recovery_factor(metric_id="wed/gasfield/rf_series", data_type="vector")
+    assert _admitted(definition, [0, 0.5, 1])
+    for value in ([1.5, 0.5], [0.5, -0.1, 0.5], [0.5, 1.5]):
+        with pytest.raises(metrics.MetricsError):
+            _admitted(definition, value)
+
+
+def test_empty_interval_rule_is_refused():
+    with pytest.raises(metrics.MetricsError, match="empty"):
+        _recovery_factor(quality_rule="1..0")
+
+
+@pytest.mark.parametrize("rule,endpoint,outside", [
+    ("0..1", Decimal("1"), Decimal("1.00000000000000006")),
+    ("0..1", Decimal("1"), Decimal("1.0000000000000000001")),
+    ("rule:reject_if_nan_or_negative", Decimal("-0"), Decimal("-1E-400")),
+    ("0.100000000000000001..1", Decimal("0.100000000000000001"), Decimal("0.1")),
+    ("0..9007199254740992", np.uint64(2**53), np.uint64(2**53 + 1)),
+], ids=["above-one", "above-one-tiny", "below-zero", "decimal-bound", "large-integer"])
+def test_quality_rules_compare_exact_values(rule, endpoint, outside):
+    definition = _recovery_factor(quality_rule=rule)
+    assert _admitted(definition, endpoint)
+    observation = _observation(definition, value=endpoint)
+    observation["value"] = int(outside) if isinstance(outside, np.integer) else outside
+    body = {k: v for k, v in observation.items()
+            if k not in ("metric_observation_id", "derivation_evidence")}
+    observation["metric_observation_id"] = identity.canonical_digest("metric_observation_id", body)
+    store = metrics.MetricDefinitionStore()
+    store.register(definition)
+    assert not metrics.population_eligible(
+        terminal_status="succeeded", run_algorithm_id=definition["algorithm_id"],
+        observation=observation, store=store,
+    )
+    with pytest.raises(metrics.MetricsError, match="measurement"):
+        _admitted(definition, outside)
+    with pytest.raises(metrics.MetricsError, match="measurement"):
+        _admitted(_recovery_factor(quality_rule=rule, data_type="vector"), [endpoint, outside])
+
+
+@pytest.mark.parametrize("rule", [
+    "1.0000000000000000001..1", "0..1 ", " 0..1", "0 .. 1", "1e-3..1", ".5..1", "[0, 1]",
+    "[0,1)", "(0,1)", "[0,]", "[0,1[", "]0,1[", "]0,1]",
+    "[0;1]", "]0;1[", "[0; 1)", "  [0 1]  ",
+])
+def test_invalid_interval_cannot_become_a_descriptive_rule(rule):
+    with pytest.raises(metrics.MetricsError, match="quality_rule"):
+        _recovery_factor(quality_rule=rule)
+
+
+@pytest.mark.parametrize("field", ["value", "uncertainty"])
+def test_numeric_fields_fail_closed_on_invalid_scalars(registered_observation, field):
+    observation, eligible = registered_observation
+    for bad in (
+        True, np.bool_(True), np.ma.masked, None, np.float32("nan"), Decimal("sNaN"),
+        np.timedelta64(1, "ns"), np.datetime64("NaT"), 1j, "1.0x", 10**400,
+    ):
+        value = bad if field == "value" else {"kind": "stddev", "value": bad, "unit": "m"}
+        observation[field] = value
+        assert not eligible()
+        with pytest.raises(metrics.MetricsError):
+            _observation(_definition(), **{field: value})
+
+
+def test_run_id_must_be_nonblank_text():
+    for invalid in (None, True, np.bool_(False), np.ma.masked, np.nan, np.timedelta64(1, "ns"),
+                    np.datetime64("NaT"), 1j, "  "):
+        with pytest.raises(metrics.MetricsError, match="run_id"):
+            _observation(_definition(), run_id=invalid)
+
+
+@pytest.mark.parametrize("evidence", [
+    float("nan"), None, "", "  ", {}, [], 0, 1.5, True, {"from": float("nan")},
+])
+def test_missing_or_nonfinite_evidence_is_refused(evidence):
+    with pytest.raises(metrics.MetricsError):
+        _observation(_recovery_factor(), value=0.5, derivation_evidence=evidence)
+
+
+def test_nonfinite_evidence_cannot_enter_population(registered_observation):
+    observation, eligible = registered_observation
+    observation["derivation_evidence"] = float("nan")
+    assert not eligible()
+
+
+@pytest.mark.parametrize("empty", [
+    {"from": None}, {"x": None}, [None], [""], {"": ""}, [[]], [{}],
+    {"from": [None, None]}, ({"steps": [None, " \u3000", {}]},), [False],
+])
+def test_empty_evidence_cannot_enter_population(registered_observation, empty):
+    observation, eligible = registered_observation
+    observation["derivation_evidence"] = empty
+    assert not eligible()
+    with pytest.raises(metrics.MetricsError, match="derivation_evidence"):
+        _observation(_definition(), derivation_evidence=empty)
+
+
+@pytest.mark.parametrize("field", ["derivation", "applicability", "derivation_evidence"])
+@pytest.mark.parametrize("invalid", [
+    [None], {"from": [None, "", {}, (" ",)]}, {"from": "primary", "other": [True]},
+], ids=["null", "nested-empty", "boolean"])
+def test_structured_fields_require_content_and_validate_every_leaf(field, invalid):
+    def build(record):
+        if field == "derivation_evidence":
+            return _observation(_definition(), derivation_evidence=record)
+        return _definition(**{field: record})
+
+    for record in ({"commit": "abc", "note": None}, [None, {"offset": 0}], (Decimal("0"),)):
+        assert build(record)[field] == record
+    for bad in (
+        np.bool_(False), np.ma.masked, float("nan"), Decimal("NaN"), np.timedelta64(1, "ns"),
+        np.datetime64("2020-01-01"), 1j, "2 m",
+    ):
+        with pytest.raises(metrics.MetricsError):
+            build({"from": "primary", "other": [bad]})
+    with pytest.raises(metrics.MetricsError):
+        build(invalid)
+
+
+@pytest.mark.parametrize("field", ["unit_or_dimension", "quality_rule", "meaning", "label"])
+@pytest.mark.parametrize("empty", [[], {}, (), " ", float("nan"), True, 0])
+def test_empty_required_definition_field_is_refused(field, empty):
+    with pytest.raises(metrics.MetricsError, match="missing or empty"):
+        _recovery_factor(**{field: empty})
+
+
+@pytest.mark.parametrize("field", ["derivation", "applicability"])
+def test_structured_definition_fields_must_be_nonempty_and_finite(field):
+    assert _recovery_factor(**{field: {"steps": ["sum"]}})[field] == {"steps": ["sum"]}
+    for empty in ([], {}, " "):
+        with pytest.raises(metrics.MetricsError):
+            _recovery_factor(**{field: empty})
+    with pytest.raises(metrics.MetricsError):
+        _recovery_factor(**{field: {"steps": float("nan")}})
+
+
+@pytest.mark.parametrize("value", [
+    True, np.bool_(True), None, float("nan"), float("inf"), Decimal("NaN"), 1j,
+    np.timedelta64(1, "s"), np.datetime64("2020-01-01"), np.ma.masked,
+    "0.5", "2020-01-01", "12:00",
+])
+def test_numeric_measurement_input_domain(value):
+    with pytest.raises(metrics.MetricsError):
+        _observation(_recovery_factor(), value=value)
+
+
+def test_numpy_integers_are_stored_as_python_numbers():
+    observation = _observation(_recovery_factor(), value=np.int32(1))
+    assert type(observation["value"]) is int and observation["value"] == 1
+    assert _observation(_recovery_factor(), value=Decimal("0.5"))["value"] == Decimal("0.5")
+
+
+def test_integer_and_boolean_data_types():
+    count = _recovery_factor(metric_id="wed/gasfield/wells", data_type="integer",
+                             quality_rule="valid when rows exist", unit_or_dimension="count")
+    assert _observation(count, value=np.int32(3))["value"] == 3
+    for value in (3.0, True, 2.5):
+        with pytest.raises(metrics.MetricsError):
+            _observation(count, value=value)
+    flag = _recovery_factor(metric_id="wed/gasfield/flag", data_type="boolean",
+                            quality_rule="any screening", unit_or_dimension="NA")
+    assert _observation(flag, value=False)["value"] is False
+    for value in (1, 0, np.bool_(True), "true"):
+        with pytest.raises(metrics.MetricsError):
+            _observation(flag, value=value)
+
+
+def test_numpy_standard_deviation_is_stored_as_python_number():
+    uncertainty = {"kind": "stddev", "value": np.float32(0.25), "unit": "m"}
+    observation = _observation(_definition(), uncertainty=uncertainty)
+    assert type(observation["uncertainty"]["value"]) is float

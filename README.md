@@ -2,6 +2,15 @@
 
 assetutilities is a Python library of shared engineering utilities: YAML-driven workflows, file, CSV, Excel, PDF and YAML handling, engineering calculations, unit conversion and plotting. Other engineering repos import it; you can also run its workflows from a YAML file.
 
+## Objective
+
+Shared plumbing (units, file I/O, helpers), so the engines do not duplicate code.
+
+- Serves: Fast, clean flow
+- Measure: Duplicate helpers removed; repositories importing it.
+- Ecosystem objective: watch real-world work, help with the Deckhand MCP, reach people, do the work, offer paid support, and improve every cycle.
+- Seamless rule: each repository states what it hands to the next layer and one measure. Work that moves neither this repository's measure nor an ecosystem objective's measure waits.
+
 ## Quick start
 
 Needs Python 3.9 or later (CI uses 3.12) and [uv](https://docs.astral.sh/uv/).

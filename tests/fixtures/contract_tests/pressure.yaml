@@ -1,0 +1,25 @@
+tool: pressure
+version: "1.0.0"
+call: assetutilities.constants.conversions:psi_to_mpa
+input_schema:
+  type: object
+  additionalProperties: false
+  required: [psi]
+  properties:
+    psi: {type: number, description: Pressure in psi}
+outputs: {pressure: ""}
+units: {pressure: MPa}
+references: [NIST SP 811 Appendix B.8, Handbook 44 Appendix C]
+examples:
+  - name: conv-psi-to-mpa-1000
+    basis: Exact pound and inch definitions with standard gravity (benchmark PR 402)
+    input: {psi: 1000.0}
+    expected: {pressure: 6.894757293168361}
+    tolerance: {rel: 1.0e-12}
+refusals:
+  - name: missing
+    input: {}
+    field: psi
+  - name: flag
+    input: {psi: true}
+    field: psi
