@@ -94,3 +94,12 @@ def test_collapse_is_not_derated_but_burst_is():
     hot = mcp_tool({**BASE, "temperature_f": 300})["result"]
     assert hot["collapse_psi"] == cold["collapse_psi"]
     assert hot["burst_psi"] == pytest.approx(cold["burst_psi"] * 0.97)
+
+
+def test_hot_rating_identifies_assumed_temperature_curve():
+    out = mcp_tool({**BASE, "temperature_f": 400})
+    method = out["method"]["temperature_derating"].lower()
+    assert "assumed" in method and "industry practice" not in method
+    assert "material-specific verification" in method
+    assert out["result"]["derating_factor"] == pytest.approx(0.94)
+    assert out["result"]["burst_psi"] == pytest.approx(7451.64, abs=0.005)

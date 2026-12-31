@@ -1,0 +1,1 @@
+- Restore both tug states in the synthetic centre-of-gravity plot and correct the audit and registry guide to identify the active Markdown and Word section writers.

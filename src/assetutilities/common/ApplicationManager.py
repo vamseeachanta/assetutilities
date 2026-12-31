@@ -35,6 +35,16 @@ def _meta(source: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     return meta
 
 
+def _load_custom_yaml(stream: Any) -> Any:
+    """Only an absent YAML document means no overrides. Null has a node."""
+    loader = yaml.SafeLoader(stream)
+    try:
+        node = loader.get_single_node()
+        return {} if node is None else loader.construct_document(node)
+    finally:
+        loader.dispose()
+
+
 def applicationTimer(func: Callable[..., Any]) -> Callable[..., Any]:
     # Standard library imports
     import functools
@@ -239,7 +249,7 @@ class ConfigureApplicationInputs:
             try:
                 with open(self.customYaml, encoding="utf-8") as ymlfile:
                     # An empty or comment-only document means "change nothing".
-                    cfgCustomValues = yaml.safe_load(ymlfile) or {}
+                    cfgCustomValues = _load_custom_yaml(ymlfile)
                 if not isinstance(cfgCustomValues, Mapping):
                     raise TypeError(
                         f"top level must be a mapping, got {type(cfgCustomValues).__name__}"
@@ -269,7 +279,7 @@ class ConfigureApplicationInputs:
                 "\\n", "\n"
             )
             try:
-                cfgCustomValues = yaml.safe_load(custom_file_data) or {}
+                cfgCustomValues = _load_custom_yaml(custom_file_data)
             except yaml.YAMLError as e:
                 raise ValueError(f"CustomInputs is not valid YAML: {e}") from e
             if not isinstance(cfgCustomValues, Mapping):

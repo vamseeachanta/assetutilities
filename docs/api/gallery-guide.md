@@ -30,7 +30,7 @@ The build executes only the registered visualization workflow through
 
 | Page | Method and source in the repository | Limits |
 | --- | --- | --- |
-| Pipeline | `calculations/pipeline_dnv.py`: burst, pressure containment, combined loading, von Mises; source module cites DNV OS-F101 (2013) | The burst and combined-loading routines use library-simplified expressions and do not reproduce the cited standard equations. Containment screening inherits the simplified burst capacity; linked docstrings do not establish standard compliance for this demonstration. Synthetic factors are explicit inputs. Buckle arrest is `NOT_EVALUATED`. |
+| Pipeline | `calculations/pipeline_dnv.py`: burst, pressure containment, combined loading, von Mises; source module cites DNV OS-F101 (2013) | The burst and combined-loading routines use library-simplified expressions. Equation comparisons are assumed pending verification. Containment screening inherits the simplified burst capacity; linked docstrings do not establish standard compliance for this demonstration. Synthetic factors are explicit inputs. Buckle arrest is `NOT_EVALUATED`. |
 | SCR fatigue | `calculations/scr_fatigue.py`: S-N life, touchdown damage, VIV screening; cites OTC (1987, 2001) | Synthetic S-N curve. Low-KC damage is `NOT_EVALUATED` because its soil coefficient lacks an independently qualified basis. VIV coefficients are inherited implementation behavior, without independently qualified paper evidence. |
 | Riser VIV | `calculations/riser_viv.py`: frequency and reduced velocity; cites Strouhal (1878) | Strouhal number is explicitly supplied; no lock-in assessment. Cross-flow RMS displacement is `NOT_EVALUATED` with a null value. The withdrawn expression returned velocity (#318). |
 | Wellhead fatigue | `calculations/wellhead_fatigue.py`: S-N cycles, annual damage and life; cites OTC (1989) | Synthetic curve and cycle rate; no service-life prediction. |
@@ -48,17 +48,17 @@ line. Review the implementing function before using a result outside this demo.
 
 The [DNV publisher catalogue](https://rules.dnv.com/servicedocuments/dnvpm)
 identifies the October 2013 edition of DNV-OS-F101, *Submarine Pipeline
-Systems*. Section 5 of that edition places pressure containment (bursting)
-in D200 and local buckling under combined loading in D600. The D300 and D500 pointers in the migrated
-module refer to general local buckling and propagation buckling respectively.
+Systems*. The Section 5 clause assignments, page numbers and equation comparisons are assumed
+pending verification against an authorized copy. This includes the D200 and D600 groupings
+and the migrated module’s D300 and D500 pointers.
 
-| Library call | Section 5 comparison | What prevents qualification |
+| Library call | Assumed Section 5 reference | What the library screens |
 | --- | --- | --- |
-| `burst_pressure_capacity` | D202, pressure resistance, p. 73 | The screen uses outside diameter and a fabrication multiplier. The reference uses diameter less wall and a different stress conversion. Nominal wall and caller strengths need a traceable design basis. |
+| `burst_pressure_capacity` | D202, pressure resistance, p. 73 | The screen uses outside diameter and a fabrication multiplier. Nominal wall and caller strengths need a traceable design basis. |
 | `pressure_containment_check` | D201, pressure limits, p. 73 | The screen compares local incidental pressure with one factored resistance. It lacks external pressure and the mill and system test limits. |
-| `local_buckling_combined_loading` | D605, load control with internal overpressure, pp. 76–77 | The screen adds linear pressure and axial ratios to squared bending. The reference couples bending and axial force and squares a modified pressure ratio. The screen does not check the permitted diameter-to-wall and axial load ranges. |
+| `local_buckling_combined_loading` | D605, load control with internal overpressure, pp. 76–77 | The screen adds linear pressure and axial ratios to squared bending. It does not check diameter-to-wall and axial load ranges. |
 
-The comparison identifies differences only. Neither an authorized project
+Neither an authorized project
 copy nor independent verification of strengths, wall allowances, pressure
 conditions and safety classes is on record (#192). The default factors
 carry no design approval. In particular, the gallery's synthetic geometry
@@ -88,8 +88,8 @@ recommended design values.
 
 The method follows `pipeline_dnv.burst_pressure_capacity` and
 `pressure_containment_check`. The source module cites DNV OS-F101 (2013), but
-the burst and combined-loading routines use library-simplified expressions that
-do not reproduce the cited standard equations. The following arithmetic tests
+the burst and combined-loading routines use library-simplified expressions.
+Their equation comparisons are assumed pending verification. The following arithmetic tests
 the implementation only. Its characteristic-strength divisor is used by the function;
 the tensile branch is non-governing for these inputs, so the flow stress is
 `100.0 Pa`.

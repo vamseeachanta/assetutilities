@@ -274,6 +274,25 @@ class TestEmptyCustomInputs:
         cfg = manager.generateYMLInput(None, {"loads": {"speed": 10}})
         assert cfg == {"loads": {"force": 150, "speed": 10}}
 
+    @pytest.mark.parametrize("text", ["[]", "false", "0", "null", "~", '""'])
+    @pytest.mark.parametrize("from_file", [False, True])
+    def test_explicit_non_mapping_cannot_select_defaults(
+        self, manager, tmp_path, text, from_file
+    ):
+        default = tmp_path / "defaults.yml"
+        default.write_text("loads: {force: 150, speed: 5}\n")
+        manager.ApplicationInputFile = str(default)
+        if from_file:
+            custom = tmp_path / "custom.yml"
+            custom.write_text(text)
+            run = None
+            manager.get_custom_file(run, inputfile=str(custom))
+        else:
+            run = {"CustomInputs": text, "DefaultInputFile": str(default)}
+            manager.get_custom_file(run)
+        with pytest.raises(ValueError, match="custom.yml" if from_file else "CustomInputs"):
+            manager.generateYMLInput(run, {"loads": {"speed": 10}})
+
     @pytest.mark.parametrize("text", ["- 150\\n- 5", "150", "[force, speed]", "a: [1"])
     def test_text_that_is_not_a_mapping_is_refused(self, manager, text):
         run = {"CustomInputs": text, "DefaultInputFile": None, "RunName": "r"}

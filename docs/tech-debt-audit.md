@@ -54,9 +54,12 @@ desire for predictable, AI-composable functions.
 
 ### Theme C — Dead / unreachable code
 
+**Correction after #228.** Keep `common/reportgen/section_writers.py`.
+`reportgen/__init__.py` imports `SectionMarkdownWriter` and `SectionDocxWriter`,
+which registers both classes for use by the Markdown and Word report configurations.
+
 | Sev | Rule | file:line | Issue | Suggested fix |
 |-----|------|-----------|-------|----------------|
-| Med | Lint / consistency (37–39) | `common/reportgen/section_writers.py` (whole module) | Module is **never imported** anywhere; the `reportgen` basename routes to `reportgen.py` (`engine.py:126`), not `section_writers`. File header is two `#todo` lines (`section_writers.py:12-13`). Confirmed dead in #29/#91 work | Delete the module, or wire it in and add a test |
 | Med | Unreachable code (37–39) | `common/database.py:296` ; `common/database.py:1099` ; `common/ApplicationManager.py:189` (region) ; `common/visualizations.py` (after :176) | `print(...)` placed **after** `sys.exit()` — unreachable. (e.g. `database.py:295` `sys.exit()` then `:296` `print("Access file connection failed")`) | Remove the dead print; move the message *before* the raise/exit |
 | Low | Stub clarity (already handled by #91) | `engine.py:71-82` (`gitpython`), `engine.py:95-104` (`text_analytics`) | These are **not** dead imports — #91 replaced them with explicit `NotImplementedError`. No top-of-file `import git` / GitPython dependency exists (grep-confirmed clean). Listed here only to record that the previously-suspected "dead gitpython import" is already resolved | No action; keep as loud stubs |
 
@@ -97,16 +100,15 @@ of magnitude over and concentrate risk/complexity.
 
 ## Quick wins (low risk, high consistency payoff)
 
-1. **Delete `common/reportgen/section_writers.py`** — confirmed unreachable (no importer); removes dead code outright. (Theme C)
-2. **Remove the unreachable `print(...)` lines after `sys.exit()`** at `database.py:296`, `database.py:1099`, `ApplicationManager.py:189`, `visualizations.py` (post-:176). Pure cleanup, no behavior change. (Theme C)
-3. **Replace the 4 `sys.exit()` calls in library code** (`database.py:295,1100`, `ApplicationManager.py:188`, `visualizations.py:176`) with `raise`. Small, high-value safety fix. (Theme B)
-4. **Move the move-the-needle hardcoded paths in `file_ops.py:15,18,40,41` and `database.py:269,286`** into config defaults so the functions become runnable by anyone. (Theme D)
-5. **Sweep bare `except:` → `except Exception as e:` + log** file-by-file (per the standard's "basename by basename" refactor approach, line 19), starting with the two hottest files: `excel_utilities.py` (7) and `database.py` (5). Ensure tests exist first per clean_code.md line 39. (Theme A)
+1. **Remove the unreachable `print(...)` lines after `sys.exit()`** at `database.py:296`, `database.py:1099`, `ApplicationManager.py:189`, `visualizations.py` (post-:176). Pure cleanup, no behavior change. (Theme C)
+2. **Replace the 4 `sys.exit()` calls in library code** (`database.py:295,1100`, `ApplicationManager.py:188`, `visualizations.py:176`) with `raise`. Small, high-value safety fix. (Theme B)
+3. **Move the move-the-needle hardcoded paths in `file_ops.py:15,18,40,41` and `database.py:269,286`** into config defaults so the functions become runnable by anyone. (Theme D)
+4. **Sweep bare `except:` → `except Exception as e:` + log** file-by-file (per the standard's "basename by basename" refactor approach, line 19), starting with the two hottest files: `excel_utilities.py` (7) and `database.py` (5). Ensure tests exist first per clean_code.md line 39. (Theme A)
 
 ## Suggested sequencing
 
 Per clean_code.md line 19 ("refactoring … basename by basename") and line 39 ("for legacy code,
-ensure tests exist before using AI to fix"): land the **quick wins 1–3** first (mechanical, low-risk),
+ensure tests exist before using AI to fix"): land the **quick wins 1–2** first (mechanical, low-risk),
 then tackle **Theme A bare-excepts** one module at a time behind tests, then **Theme D config
 externalization**, leaving **Theme F decomposition** for last as it is the highest-churn.
 

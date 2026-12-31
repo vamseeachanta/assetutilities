@@ -82,6 +82,8 @@ def _regular_files(root: Path, errors: list[dict], skipped: list[dict]):
     def onerror(exc):
         errors.append(_error(root, Path(exc.filename) if exc.filename else root, exc))
 
+    # Ordinary Win32 paths can trim trailing dots and spaces on lookup.
+    ordinary_windows = sys.platform == "win32" and not root.drive.startswith("\\\\?\\")
     # Python 3.11 os.walk documents onerror and followlinks=False:
     # https://docs.python.org/3.11/library/os.html#os.walk.
     for directory, directories, names in os.walk(
@@ -90,6 +92,8 @@ def _regular_files(root: Path, errors: list[dict], skipped: list[dict]):
         for name in sorted(directories + names):
             path = Path(directory) / name
             try:
+                if ordinary_windows and name.endswith((".", " ")):
+                    raise OSError(errno.EINVAL, "ambiguous Windows name")
                 metadata = path.lstat()
             except OSError as exc:
                 errors.append(_error(root, path, exc))

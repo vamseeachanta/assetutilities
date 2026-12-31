@@ -15,8 +15,7 @@ TABLE = "| Item | Value |\n|:--|--:|\n| Load | 5 |\n\n| Span | 12 |"
 
 
 @pytest.fixture
-def dom(tmp_path, monkeypatch):
-    monkeypatch.setattr(DocumentDOM, "_instance", None)  # one shared object otherwise
+def dom(tmp_path):
     document = DocumentDOM()
     document.initialize_dom_from_config(
         {
