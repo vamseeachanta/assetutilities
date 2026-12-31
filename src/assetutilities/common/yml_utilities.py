@@ -64,6 +64,40 @@ def update_deep(d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMap
     return update_deep_dictionary(d, u)
 
 
+def _refuse_in_context(context: Any, finalize: Callable[[Any], Any]) -> Any:
+    """Replace values ``finalize`` refuses before Jinja can turn them into text.
+
+    Jinja applies ``finalize`` only to an expression's result, after ``~`` or a
+    filter such as ``lower`` has already made None read "None" (Jinja 3.1 API,
+    ``Environment.finalize``; templates, "Other Operators").
+    """
+    memo: dict[int, Any] = {}
+
+    def visit(value: Any) -> Any:
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (Mapping, list, tuple)):
+            identity = id(value)
+            if identity in memo:
+                return memo[identity]
+            if isinstance(value, Mapping):
+                result: dict[Any, Any] = {}
+                memo[identity] = result
+                result.update((key, visit(item)) for key, item in value.items())
+                return result
+            items: list[Any] = []
+            memo[identity] = items
+            items.extend(visit(item) for item in value)
+            return items
+        try:
+            finalize(value)
+        except ValueError as e:
+            return StrictUndefined(hint=str(e), exc=ValueError)
+        return value
+
+    return visit(context)
+
+
 def resolve_placeholders(
     data: Any,
     context: Optional[Mapping[str, Any]] = None,
@@ -90,7 +124,11 @@ def resolve_placeholders(
             context, supporting self-referential documents (the common case).
         finalize: Optional Jinja ``finalize`` callback applied to each
             expression value before it becomes text. A ``ValueError`` it
-            raises is not caught, so callers can refuse some values.
+            raises is not caught, so callers can refuse some values. Context
+            values it refuses (leaves inside mappings, lists and tuples) are
+            also refused when an expression converts them first, for example
+            by ``~`` or a string filter: they render as an undefined that
+            raises the same ``ValueError`` on any use. ``default`` replaces it.
 
     Returns:
         A new structure mirroring ``data`` with every resolvable placeholder
@@ -107,6 +145,8 @@ def resolve_placeholders(
     render_context = {
         key: value for key, value in context.items() if isinstance(key, str)
     }
+    if finalize is not None:
+        render_context = _refuse_in_context(render_context, finalize)
 
     # Jinja 3.1 API: sandboxed rendering and keep_trailing_newline preserve
     # config text without exposing Python internals through template attributes.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, MutableMapping
+from numbers import Number
 from typing import Any
 import datetime
 from copy import deepcopy
@@ -22,8 +23,25 @@ from assetutilities.common.data import AttributeDict, SaveData
 from assetutilities.common.set_logging import set_logging
 from assetutilities.common.update_deep import update_deep_dictionary
 from assetutilities.common.yml_utilities import resolve_placeholders
+from assetutilities.constants._numeric import check_magnitude
 
 save_data = SaveData()
+
+
+def _run_name_part(value: Any) -> Any:
+    """Accept text or a finite real number as a RunName or label substitution.
+
+    None, NaN, infinities, booleans, durations, dates, complex numbers,
+    masked entries and containers would render as text such as "None" or
+    "nan" and make unrelated runs share one log and result file. The engine and
+    the label check pass this to resolve_placeholders as ``finalize``.
+    """
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, Number):
+        raise ValueError(f"RunName or label substitution must be text or a number, got {value!r}")
+    check_magnitude("RunName or label substitution", value)
+    return value
 
 
 def _load_custom_yaml(stream: Any) -> Any:
@@ -382,6 +400,15 @@ class ConfigureApplicationInputs:
                     resolve_placeholders(selector, context) != selected_basename
                 ):
                     raise ValueError("Custom basename changed after loading defaults")
+            # The label becomes part of the log and result filenames. Data
+            # rendering keeps None as "None"; the name must not.
+            meta = cfg.get("meta")
+            label = meta.get("label") if isinstance(meta, Mapping) else None
+            if isinstance(label, str):
+                try:
+                    resolve_placeholders(label, context, finalize=_run_name_part)
+                except ValueError as e:
+                    raise ValueError(f"meta.label: {e}") from e
             return resolve_placeholders(cfg, context)
         return resolve_placeholders(cfg)
 

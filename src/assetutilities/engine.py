@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from numbers import Number
 from os import PathLike, fspath
 from typing import Any, Optional
 
@@ -9,13 +8,13 @@ from typing import Any, Optional
 from assetutilities.common._validation import _blank
 from assetutilities.common.ApplicationManager import (
     ConfigureApplicationInputs,
+    _run_name_part,
     merge_template_context,
 )
 
 # Loguru logging shim (issue #28). Drop-in replacement for `logging.info(...)`;
 # the run-log file is still configured by ApplicationManager via set_logging.
 from assetutilities.common.logging_setup import logger
-from assetutilities.constants._numeric import check_magnitude
 from assetutilities.common.file_management import FileManagement
 from assetutilities.common.update_deep import AttributeDict
 from assetutilities.common.yml_utilities import WorkingWithYAML, resolve_placeholders
@@ -25,21 +24,6 @@ library_name = "assetutilities"
 
 app_manager = ConfigureApplicationInputs()
 wwyaml = WorkingWithYAML()
-
-
-def _run_name_part(value: Any) -> Any:
-    """Accept text or a finite real number as a RunName substitution.
-
-    None, NaN, infinities, booleans, durations, dates, complex numbers,
-    masked entries and containers would render as text such as "None" or
-    "nan" and make unrelated runs share one log and result file.
-    """
-    if isinstance(value, str):
-        return value
-    if not isinstance(value, Number):
-        raise ValueError(f"RunName substitution must be text or a number, got {value!r}")
-    check_magnitude("RunName substitution", value)
-    return value
 
 
 def engine(

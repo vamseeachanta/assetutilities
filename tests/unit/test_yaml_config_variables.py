@@ -1066,3 +1066,104 @@ def test_utf8_readers_accept_bom_and_non_ascii_text(tmp_path, loader):
     source = tmp_path / "unicode.yml"
     source.write_text("\ufefflabel: café\n", encoding="utf-8", newline="\n")
     assert loader(source.as_posix()) == {"label": "café"}
+
+
+@pytest.mark.parametrize("missing", [None, float("nan")], ids=["None", "NaN"])
+@pytest.mark.parametrize(
+    ("run_name", "label"),
+    [
+        ("{{ 'run_' ~ job }}", None),
+        ("{{ job | lower }}", None),
+        ("run_{{ job | string }}", None),
+        ("{{ '%s' | format(job) }}", None),
+        ("test", "{{ job }}"),
+        ("test", "{{ 'x_' ~ job }}"),
+        ("test", "{{ job | upper }}"),
+    ],
+    ids=["concat", "lower", "string", "format", "label", "label-concat", "label-upper"],
+)
+def test_missing_value_in_converted_name_keeps_earlier_runs(
+    tmp_path, missing, run_name, label
+):
+    """The second reader's R7 cases: text conversion must not hide a missing value."""
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    output = tmp_path / "output"
+    meta = f'  meta: {{label: "{label}"}}\n' if label else ""
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            f"RunName: \"{run_name}\"\n"
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"{meta}"
+            f"  case: {case}\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="RunName" if label is None else "label"):
+            engine(
+                inputfile=str(source),
+                root_folder=str(output),
+                overrides={"job": missing},
+            )
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("run_name", "label", "stem"),
+    [
+        ("{{ 'run_' ~ job }}", None, "run_A"),
+        ("{{ job | lower }}", None, "a"),
+        ("{{ job | default('x') }}", None, "A"),
+        ("test", "{{ 'x_' ~ job }}", "test_x_A"),
+        ("test", "{{ n }}", "test_7"),
+    ],
+)
+def test_converted_name_accepts_text_and_numbers(tmp_path, run_name, label, stem):
+    from assetutilities.engine import engine
+
+    custom = "file_management: {flag: false}\ncase: x\nmissing: .nan\n"
+    if label:
+        custom += f'meta: {{label: "{label}"}}\n'
+    cfg = {
+        "basename": "yaml_utilities",
+        "job": "A",
+        "RunName": run_name,
+        "DefaultInputFile": None,
+        "CustomInputs": custom,
+    }
+    engine(cfg=cfg, root_folder=str(tmp_path), overrides={"n": np.int32(7)})
+    assert [path.name for path in (tmp_path / "results").glob("*.yml")] == [
+        f"{stem}.yml"
+    ]
+    assert [path.stem for path in (tmp_path / "logs").glob("*.log")] == [stem]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, np.bool_(False), np.ma.masked, np.timedelta64(1, "D"),
+     datetime(2026, 12, 30), complex(1, 2), float("inf")],
+    ids=repr,
+)
+def test_label_substitution_refuses_non_name_values(tmp_path, value):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "test",
+        "DefaultInputFile": None,
+        "CustomInputs": 'file_management: {flag: false}\nmeta: {label: "{{ suffix ~ \'\' }}"}',
+    }
+    with pytest.raises(ValueError, match="label"):
+        engine(cfg=cfg, root_folder=str(tmp_path), overrides={"suffix": value})
+    assert not list(tmp_path.iterdir())
+
+
+def test_data_rendering_still_shows_missing_values():
+    from assetutilities.common.yml_utilities import resolve_placeholders
+
+    data = {"a": None, "b": float("nan"), "s": "{{ a }}-{{ b }}"}
+    assert resolve_placeholders(data)["s"] == "None-nan"
