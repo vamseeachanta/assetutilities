@@ -10,6 +10,8 @@ Start with an optional `### Title` line followed by one or more `- ` list items.
 The check rejects extra headings at any indentation, including inside lists, block quotes
 and code blocks. Even a single `-` can underline a quoted paragraph to make a heading.
 A `#` comment in a code block counts as a heading. Issue references such as `#310` are fine.
+A line holding a nonbreaking space is not blank, so a `-` or `=` line after it is an underline.
+HTML heading tags `<h1>` to `<h6>`, opening or closing, are refused anywhere, the title line included.
 
 ```markdown
 ### Drilling riser integrity: invalid inputs are refused
