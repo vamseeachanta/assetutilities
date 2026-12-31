@@ -15,7 +15,7 @@
 - Results for valid input do not change. Calls that returned a number for invalid input now raise:
   `drag_coefficient_bundle` with two or more risers and p/D outside its stated range [1.5, 4.0]
   (p/D = 1.0 gave 2.4); `vandiver_added_mass_coefficient` for any shape other than `"circular"`;
-  `kim_natural_frequency_with_pressure` for a buckled riser (gave 0.0 Hz) or a zero weight or length
+  `kim_natural_frequency_with_pressure` for a negative radicand (gave 0.0 Hz) or a zero weight or length
   (gave the vacuum frequency); `CasingPipeProperties` with a zero wall (burst rating 0.0) or a
   wall of OD/2 or more; `maintenance_cost_mtbf` with a zero MTBF (was `ZeroDivisionError`).
 - `calculations.polynomial` (`Polynomial.evaluate_polynomial`, an empty stub that returned `None`)
