@@ -39,7 +39,9 @@ def _run_name_part(value: Any) -> Any:
     if isinstance(value, str):
         return value
     if not isinstance(value, Number):
-        raise ValueError(f"RunName or label substitution must be text or a number, got {value!r}")
+        raise ValueError(
+            f"RunName or label substitution must be text or a number, got {value!r}"
+        )
     check_magnitude("RunName or label substitution", value)
     return value
 

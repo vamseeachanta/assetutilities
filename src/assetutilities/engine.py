@@ -63,7 +63,9 @@ def engine(
     CustomInputs accepts YAML mapping text. A null override leaves supplied
     text in place. RunName must resolve to a single filename component, and
     each value substituted into it must be text or a finite real number
-    (not None, NaN, a boolean, a date or a duration). It and
+    (not None, NaN, a boolean, a date or a duration), also when the
+    expression converts it to text first (``~`` or a string filter); the
+    same applies to a templated meta.label. It and
     DefaultInputFile to a nonblank path or null. Only these two controls are
     rendered against the outer mapping and overrides before parsing the text.
     Inner expressions see the final merged values, with outer variables as
