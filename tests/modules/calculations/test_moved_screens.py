@@ -1,6 +1,7 @@
 """Public paths and deprecation messages for issue 347."""
 
 from importlib import import_module, reload
+from inspect import signature
 
 import pytest
 
@@ -25,13 +26,40 @@ def test_old_import_warns_and_exports_original_functions(old, new, count):
     assert len(module.__all__) == count
     for name in module.__all__:
         public = getattr(module, name)
-        if name == "kim_natural_frequency_with_pressure":
+        if name == "kim_natural_frequency_with_pressure" and (
+            "mode_number" not in signature(getattr(target, name)).parameters
+        ):
             # The compatibility guard checks a rounded zero after delegating
             # to this exact function. Ordinary values must pass through intact.
             args = (0.5, 1000.0, 2000.0, 10.0, 5000.0, 500000.0)
             assert public(*args) == getattr(target, name)(*args)
             public = public.__wrapped__
         assert public is getattr(target, name)
+
+
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        ((0.01, 304.8, 0, 100, 5000, 490332.5), 0.0),
+        ((0.05, 600, 0, 100, 5000, 500000), 0.04803078),
+    ],
+)
+def test_taut_string_pressure_uses_engine_tension_and_mode(monkeypatch, args, expected):
+    from assetutilities.calculations import drilling_riser
+    from digitalmodel.drilling_riser import screening
+
+    # digitalmodel #5901 (8a4a7892). T = 4 f² L W / (g n²), in lbf.
+    # In the first case T and compression both equal 30,480 lbf.
+    def taut_string(f, internal, external, area, length, weight, mode_number=1):
+        tension = 4 * f**2 * length * weight / ((9.80665 / 0.3048) * mode_number**2)
+        radicand = 1 - (internal - external) * area / tension
+        return 0.0 if abs(radicand) <= 1e-12 else f * radicand**0.5
+
+    monkeypatch.setattr(screening, "kim_natural_frequency_with_pressure", taut_string)
+    public = drilling_riser.kim_natural_frequency_with_pressure
+    assert public(*args) == pytest.approx(expected)
+    assert public(*args, mode_number=1) == pytest.approx(expected)
+    assert public is taut_string
 
 
 def test_only_riser_functions_moved_from_tlp():

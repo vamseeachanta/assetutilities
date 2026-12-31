@@ -146,3 +146,19 @@ def test_health_lock_contends_and_releases(tmp_path):
         assert "verification error" in data["problems"][0]
     with lock_path.open("a+b") as lock:
         health.acquire_lock(lock)
+
+
+def test_inaccessible_lock_reports_unhealthy(tmp_path):
+    # A directory at the lock path denies opening even for privileged users.
+    (tmp_path / "assetutilities-main-health.lock").mkdir()
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--dry-run"],
+        env={**os.environ, "TMPDIR": str(tmp_path), "TEMP": str(tmp_path), "TMP": str(tmp_path)},
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 1
+    report = json.loads(result.stdout)
+    assert report["healthy"] is False
+    assert report["commit"] is None
+    assert len(report["problems"]) == 1
+    assert "verification error" in report["problems"][0]
