@@ -1,6 +1,8 @@
 import os
 import re
+from contextlib import contextmanager
 from html import escape
+from itertools import count
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +11,7 @@ from typing import Any, Optional
 from docx import Document
 from loguru import logger
 
+from assetutilities.common._atomic import atomic_open
 from assetutilities.common._validation import _blank
 
 from .citations import render_citation
@@ -37,6 +40,9 @@ class ReportWriterRegistry:
 
 class ReportWriter(ABC):
     """Abstract base class for report writers"""
+
+    #: File format the writer produces; None when a custom writer does not say.
+    report_format: Optional[str] = None
 
     def __init__(self, dom: Any):
         """Accept a report DOM with a supported format and output paths.
@@ -103,19 +109,48 @@ class ReportWriter(ABC):
             return f"{file_stub}.out.{extension}"
         return f"{file_stub}.{timestamp}.out.{extension}"
 
+    @contextmanager
+    def _output(self, binary=False):
+        """Replace fixed outputs atomically and create timestamped files exclusively."""
+        path = Path(self.output_dir) / self.target_file
+        options = {} if binary else {"encoding": "utf-8", "newline": "\n"}
+        if not self.dom.report_details.get("timestamped_filename", True):
+            with atomic_open(path, "wb" if binary else "w", **options) as stream:
+                yield stream
+            logger.info(f"Generated report at: {path}")
+            return
+
+        target = Path(self.target_file)
+        base = target.name.removesuffix(".out" + target.suffix)
+        for index in count():
+            try:
+                stream = path.open("xb" if binary else "x", **options)
+                break
+            except FileExistsError:
+                target = target.with_name(f"{base}.{index + 1}.out{target.suffix}")
+                path = Path(self.output_dir) / target
+        self.target_file = str(target)
+        try:
+            with stream:
+                yield stream
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        logger.info(f"Generated report at: {path}")
+
 
 class DefaultMDWriter(ReportWriter):
     """Default implementation of markdown report writer"""
+
+    report_format = "md"
 
     def __init__(self, dom: Any):
         super().__init__(dom)
 
     def flush(self) -> None:
         """Generate markdown report"""
-        output_path = Path(os.path.join(self.output_dir, self.target_file))
-        logger.info(f"Writing default markdown report to: {output_path.as_posix()}")
 
-        with open(output_path, "w", encoding="utf-8", newline="\n") as f:
+        with self._output() as f:
             # Write first section
             f.write(f"# {self.dom.first_section.name}\n")
             for para in self.dom.first_section.paragraphs:
@@ -152,11 +187,11 @@ class DefaultMDWriter(ReportWriter):
                             else:  # text type
                                 f.write(f"{para['content']}\n")
 
-        logger.info(f"Generated default markdown report at: {output_path.as_posix()}")
-
 
 class DefaultDOCXWriter(ReportWriter):
     """Default implementation of Word document report writer"""
+
+    report_format = "docx"
 
     def __init__(self, dom: Any):
         super().__init__(dom)
@@ -188,8 +223,6 @@ class DefaultDOCXWriter(ReportWriter):
 
     def flush(self) -> None:
         """Generate Word document report"""
-        output_path = Path(os.path.join(self.output_dir, self.target_file))
-        logger.info(f"Writing default Word report to: {output_path.as_posix()}")
 
         doc = Document()
 
@@ -231,25 +264,41 @@ class DefaultDOCXWriter(ReportWriter):
                             doc.add_paragraph(para["content"])
 
         # Save document
-        doc.save(str(output_path))
-        logger.info(f"Generated default Word report at: {output_path.as_posix()}")
+        with self._output(binary=True) as stream:
+            doc.save(stream)
 
 
 def parse_markdown_table(markdown_table: str) -> tuple[list[str], list[list[str]]]:
     """Parse the pipe tables used by reportgen, preserving escaped cell pipes."""
+    if not isinstance(markdown_table, str):
+        raise ValueError("markdown_table content must be text")
     lines = markdown_table.strip().splitlines()
 
     def cells(line):
-        return [
-            cell.strip().replace(r"\|", "|")
-            for cell in re.split(r"(?<!\\)\|", line.strip())[1:-1]
-        ]
+        parts = re.split(r"(?<!\\)\|", line.strip())
+        if parts[0] == "":
+            parts.pop(0)
+        if parts and parts[-1] == "":
+            parts.pop()
+        return [cell.strip().replace(r"\|", "|") for cell in parts]
 
-    return cells(lines[0]), [cells(line) for line in lines[2:] if line.strip()]
+    if len(lines) < 2:
+        raise ValueError("Table requires headers and a separator")
+    headers = cells(lines[0])
+    separator = cells(lines[1])
+    rows = [cells(line) for line in lines[2:] if line.strip()]
+    if not headers or any(len(row) != len(headers) for row in [separator, *rows]):
+        raise ValueError("Table rows must match the header column count")
+    # The second line is discarded, so it must be a separator, not a result row.
+    if not all(re.fullmatch(r":?-+:?", cell) for cell in separator):
+        raise ValueError("Table second line must be a separator such as |---|---|")
+    return headers, rows
 
 
 class DefaultHTMLWriter(ReportWriter):
     """Self-contained HTML with escaped content and inline print styling."""
+
+    report_format = "html"
 
     def _paragraph(self, para: dict) -> str:
         if para.get("type") == "citation":
@@ -268,7 +317,6 @@ class DefaultHTMLWriter(ReportWriter):
         return f"<p>{escape(str(para['content']))}</p>\n"
 
     def flush(self) -> None:
-        output_path = self.output_dir / self.target_file
         title = escape(self.dom.first_section.name)
         parts = [
             '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">',
@@ -287,7 +335,7 @@ class DefaultHTMLWriter(ReportWriter):
                 parts.append(f"<h3>{escape(subsection['name'])}</h3>\n")
                 parts.extend(self._paragraph(p) for p in subsection["paragraphs"])
         parts.append("</body></html>\n")
-        with output_path.open("w", encoding="utf-8", newline="\n") as stream:
+        with self._output() as stream:
             stream.write("".join(parts))
 
 
