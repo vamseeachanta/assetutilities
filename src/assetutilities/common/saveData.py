@@ -8,6 +8,8 @@ from typing import Any
 import yaml
 from yaml import SafeDumper
 
+from assetutilities.common._atomic import atomic_open
+
 
 class NoAliasDumper(SafeDumper):
     """Safe dumper that writes repeated objects in full, without anchors or aliases.
@@ -26,8 +28,15 @@ noalias_dumper = NoAliasDumper
 
 
 def saveDataJson(data: Any, fileName: str) -> None:
-    with open(fileName + ".json", "w") as f:
-        json.dump(data, f)
+    def check_keys(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("duplicate JSON key after serialization")
+
+    with atomic_open(fileName + ".json", "w+", encoding="utf-8") as f:
+        json.dump(data, f, allow_nan=False)
+        # Check the actual encoded names, including nested numeric and boolean keys.
+        f.seek(0)
+        json.load(f, object_pairs_hook=check_keys)
 
 
 class OrderedDumper(NoAliasDumper):
@@ -82,13 +91,13 @@ def dump_ordered(dictionary: Any) -> str:
 def saveDataYaml(data: Any, fileName: str, default_flow_style: Any = False) -> None:
     #     setup_yaml()
     if default_flow_style is None:
-        with open(fileName + ".yml", "w") as f:
+        with atomic_open(fileName + ".yml") as f:
             yaml.dump(data, f)
     elif default_flow_style == "NonAlias":
-        with open(fileName + ".yml", "w") as f:
+        with atomic_open(fileName + ".yml") as f:
             yaml.dump(data, f, Dumper=noalias_dumper)
     elif default_flow_style == "OrderedDumper":
-        with open(fileName + ".yml", "w") as f:
+        with atomic_open(fileName + ".yml") as f:
             yaml.dump(data, f, Dumper=OrderedDumper)
     elif default_flow_style in ("ruamel", "round_trip_dump"):
         # Round-trip (comment/format preserving) dump via the shared ruamel helper.
@@ -99,7 +108,7 @@ def saveDataYaml(data: Any, fileName: str, default_flow_style: Any = False) -> N
 
         save_yml(data, fileName + ".yml")
     else:
-        with open(fileName + ".yml", "w") as f:
+        with atomic_open(fileName + ".yml") as f:
             yaml.dump(data, f, default_flow_style=default_flow_style)
 
 

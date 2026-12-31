@@ -24,19 +24,11 @@ from assetutilities.common.reportgen.citations import (
     parse_references,
     render_citation,
 )
-from assetutilities.common.reportgen.dom import DocumentDOM
 from assetutilities.common.reportgen.writers import (
     DefaultMDWriter,
     ReportWriterRegistry,
 )
 from assetutilities.workflow_api import envelope
-
-
-@pytest.fixture(autouse=True)
-def reset_dom():
-    DocumentDOM._instance = None
-    yield
-    DocumentDOM._instance = None
 
 
 @pytest.fixture
