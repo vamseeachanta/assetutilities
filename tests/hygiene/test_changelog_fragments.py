@@ -177,6 +177,43 @@ def test_hidden_heading_preserves_files(tmp_path: Path, fragment: bytes, args: t
     assert {path: path.read_bytes() for path in root.rglob("*.md")} == before
 
 
+@pytest.mark.parametrize("args", [
+    ("check",),
+    ("fold", "--version", "0.3.0", "--date", "2028-02-29"),
+], ids=["check", "fold"])
+@pytest.mark.parametrize(("fragment", "line"), [
+    # GFM 2.1: only spaces and tabs make a line blank, so U+00A0 continues the paragraph.
+    ("- entry\n\n[0.3.0]\n\u00a0\n---\n", 5),
+    ("- entry\n\n[0.3.0]\n\u00a0\t\n===\n", 5),
+    # GFM 4.6: <h1>..<h6> start an HTML block; inline they still render a heading.
+    ("- entry\n\n<h2>[0.3.0]</h2>\n", 3),
+    ("- entry\n  > <H6 class=x>[0.3.0]\n", 2),
+    ("- entry <h1>[0.3.0]</h1>\n", 1),
+    ("- entry\n\n</h3>\n", 3),
+    ("### Fixed <h2>[0.3.0]</h2>\n- entry\n", 1),
+    ("- entry\n\n<h4/>\n", 3),
+], ids=["nbsp-dash", "nbsp-equals", "html-h2", "html-quoted-upper", "html-inline",
+        "html-close", "html-title", "html-selfclose"])
+def test_nbsp_and_html_headings_preserve_files(tmp_path: Path, fragment: str, line: int,
+                                               args: tuple[str, ...]) -> None:
+    root = repo(tmp_path, {"first.md": "- keep\n", "second.md": fragment})
+    before = {path: path.read_bytes() for path in root.rglob("*.md")}
+    result = run(root, *args)
+    assert result.returncode == 1
+    assert f"second.md:{line}: no further headings" in result.stderr
+    assert {path: path.read_bytes() for path in root.rglob("*.md")} == before
+
+
+@pytest.mark.parametrize("text", [
+    "- entry\n  [0.3.0]\n\n  ---\n",
+    "- entry\n  <hr> and <header> and <h7> and <html> are not headings\n",
+    "- entry: h2 and &lt;h2&gt; are text\n",
+])
+def test_blank_lines_and_other_tags_are_not_headings(tmp_path: Path, text: str) -> None:
+    root = repo(tmp_path, {"5100-a.md": text})
+    assert run(root, "check").returncode == 0, run(root, "check").stderr
+
+
 def test_release_fold_refuses_a_heading_indented_inside_a_list_item(tmp_path: Path) -> None:
     """The second reader's case: four spaces before '##' gave a second 0.3.0 heading."""
     root = repo(tmp_path, {"5100-a.md": "- entry\n\n    ## [0.3.0]\n"})

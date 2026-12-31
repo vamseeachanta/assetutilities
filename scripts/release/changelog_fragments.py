@@ -53,6 +53,9 @@ VERSION = re.compile(
 CONTAINER = re.compile(r">|[-+*](?=[ \t]|$)|[0-9]{1,9}[.)](?=[ \t]|$)")
 ATX = re.compile(r"#{1,6}(?:[ \t]|$)")
 SETEXT = re.compile(r"(?:=+|-+)[ \t]*")
+# GFM 4.6: an <h1>..<h6> start or end tag opens an HTML block, and inside a paragraph
+# GitHub still renders it as raw HTML, so the tag is refused anywhere on a line.
+HTML_HEADING = re.compile(r"</?h[1-6](?=[ \t/>]|$)", re.IGNORECASE)
 
 
 def _block_content(line: str) -> str:
@@ -110,13 +113,16 @@ def read_fragment(path: Path) -> Fragment:
     if first >= len(lines) or not lines[first].startswith("- "):
         raise FragmentError(f"{path.name}: start with a list item ('- module (#N): ...'), "
                             "optionally after one '### Title' line")
+    if first and HTML_HEADING.search(lines[0]):
+        raise FragmentError(f"{path.name}:1: no further headings; fold places the entry under its section")
     for number, line in enumerate(lines[first:], first + 1):
         if line.startswith(("<<<<<<<", ">>>>>>>", "=======")):
             raise FragmentError(f"{path.name}:{number}: conflict marker")
         content = _block_content(line)
         previous = lines[number - 2] if number > first + 1 else ""
-        underlined = previous.strip() and SETEXT.fullmatch(content)
-        if ATX.match(content) or underlined:
+        # GFM 2.1: only spaces and tabs make a line blank (U+00A0 does not).
+        underlined = previous.strip(" \t") and SETEXT.fullmatch(content)
+        if ATX.match(content) or underlined or HTML_HEADING.search(line):
             raise FragmentError(f"{path.name}:{number}: no further headings; fold places the entry under its section")
     return Fragment(path, text)
 
