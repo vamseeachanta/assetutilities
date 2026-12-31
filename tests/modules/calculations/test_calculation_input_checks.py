@@ -1,7 +1,9 @@
 # ABOUTME: Bad input to the calculation functions raises ValueError naming the field (#319-#325, #327-#330).
 # ABOUTME: Valid inputs return the values main returned before the checks were added.
+import datetime
 import math
 
+import numpy as np
 import pytest
 
 from assetutilities.calculations import casing_pipe as cp
@@ -78,8 +80,8 @@ BAD = [
     ("324", lambda: dr.jacobsen_suppression_damage_ratio(0.5, -1.0), "suppression_effectiveness"),
     ("324", lambda: dr.jacobsen_suppression_damage_ratio(-0.5, 0.5), "unsuppressed_damage"),
     ("324", lambda: dr.jacobsen_suppression_damage_ratio(NAN, 0.5), "unsuppressed_damage"),
-    # #325 buckled riser, missing weight or length
-    ("325", lambda: dr.kim_natural_frequency_with_pressure(0.1, 20000.0, 0.0, 100.0, 5000.0, 100000.0), "buckled"),
+    # #325 negative radicand, missing weight or length
+    ("325", lambda: dr.kim_natural_frequency_with_pressure(0.1, 20000.0, 0.0, 100.0, 5000.0, 100000.0), "negative radicand"),
     ("325", lambda: _kim(riser_weight_lbf=0.0), "riser_weight_lbf"),
     ("325", lambda: _kim(riser_length_ft=0.0), "riser_length_ft"),
     ("325", lambda: _kim(riser_length_ft=NAN), "riser_length_ft"),
@@ -204,7 +206,31 @@ def test_valid_result_unchanged(name):
         assert result == pytest.approx(expected, rel=1e-15, abs=0.0)
 
 
-def test_kim_at_the_buckling_limit_returns_zero():
+@pytest.mark.parametrize("field", [
+    "fn_vacuum_hz", "internal_pressure_psi", "external_pressure_psi",
+    "pipe_cross_section_in2", "riser_length_ft", "riser_weight_lbf",
+])
+def test_legacy_pressure_requires_real_scalars(field):
+    for value in (
+        True, np.bool_(True), np.ma.masked, np.ma.array(1, mask=True), NAN, INF,
+        None, 1 + 0j, np.complex128(1), "invalid", datetime.datetime(2028, 2, 29),
+        datetime.timedelta(days=1), np.datetime64("2028-02-29"),
+        np.timedelta64(1, "ns"), np.timedelta64(1, "D"),
+    ):
+        with pytest.raises(ValueError, match=field):
+            _kim(**{field: value})
+
+
+def test_legacy_pressure_int32_product_does_not_wrap():
+    # 50,000 psi * 50,000 in² = 2,500,000,000 lbf exceeds signed int32.
+    result = dr.kim_natural_frequency_with_pressure(
+        np.int32(1), np.int32(0), np.int32(50_000), np.int32(50_000),
+        np.int32(5000), np.int32(500_000),
+    )
+    assert result == pytest.approx(math.sqrt(1 + 5000 * math.pi**2))
+
+
+def test_kim_at_exact_cancellation_returns_zero():
     # 1 + (0 - p) * A / (W / pi^2) = 0 exactly when p * A = W / pi^2
     weight = 1e6
     area = 10.0

@@ -110,11 +110,18 @@ class TestKimNaturalFrequencyWithPressure:
         fn_high_p = kim_natural_frequency_with_pressure(0.5, 4_000.0, 2_000.0, 10.0, 5000.0, 500_000.0)
         assert fn_high_p < fn_low_p
 
-    def test_buckled_riser_is_refused(self):
+    @pytest.mark.parametrize("vacuum_hz", [0.05, 0.5])
+    def test_negative_radicand_has_no_real_frequency(self, vacuum_hz):
         # 1 + (2000 - 10000) psi * 10 in^2 / (5e5 lbf / pi^2) = -0.579; this was
         # clamped and returned 0.0 Hz before #325
-        with pytest.raises(ValueError, match="buckled"):
-            kim_natural_frequency_with_pressure(0.5, 10_000.0, 2_000.0, 10.0, 5000.0, 500_000.0)
+        with pytest.raises(ValueError, match="negative radicand.*no real frequency") as exc:
+            kim_natural_frequency_with_pressure(vacuum_hz, 10_000.0, 2_000.0, 10.0, 5000.0, 500_000.0)
+        assert "buckl" not in str(exc.value).lower()
+
+    def test_legacy_pressure_docstring_identifies_the_assumption(self):
+        doc = kim_natural_frequency_with_pressure.__doc__
+        assert "assumed" in doc and "no real frequency" in doc
+        assert "buckl" not in doc.lower()
 
     def test_external_pressure_increases_frequency(self):
         # Higher external pressure increases effective tension → higher natural frequency
@@ -453,7 +460,7 @@ def test_compression_rounded_to_the_reference_force_is_still_refused():
     # but the binary product rounds to exactly one.
     above = math.nextafter(1 / 3, math.inf)
     assert above * 3 == 1.0
-    with pytest.raises(ValueError, match="internal_pressure_psi.*buckled"):
+    with pytest.raises(ValueError, match="internal_pressure_psi.*negative radicand"):
         kim_natural_frequency_with_pressure(1, above, 0, 3, 2, math.pi**2)
 
 
@@ -468,11 +475,11 @@ def test_pressure_roundoff_cannot_erase_a_positive_radicand():
 def test_compression_rounded_below_the_reference_force_is_still_refused():
     # #325, positive-frequency overload. W/pi² = 1 lbf. In decimal,
     # (1024.3383333333334 - 1024.005) psi * 3 in² = 1.0000000000002 lbf,
-    # so the riser is buckled. The binary difference and product give
+    # so the radicand is negative. The binary difference and product give
     # 0.9999999999997726 lbf, and the engine alone returns about 4.8e-7 Hz.
     internal, external = 1024.3383333333334, 1024.005
     assert (internal - external) * 3 < 1.0
-    with pytest.raises(ValueError, match="internal_pressure_psi.*buckled"):
+    with pytest.raises(ValueError, match="internal_pressure_psi.*negative radicand"):
         kim_natural_frequency_with_pressure(1, internal, external, 3, 2, math.pi**2)
 
 
@@ -516,7 +523,7 @@ def test_pressure_boundary_with_external_pressure():
 
     assert frequency(math.nextafter(1.5, 0)) > 0
     assert frequency(1.5) == 0
-    with pytest.raises(ValueError, match="buckled"):
+    with pytest.raises(ValueError, match="negative radicand"):
         frequency(math.nextafter(1.5, math.inf))
 
 
@@ -525,7 +532,7 @@ def test_serialized_pressure_screen_keeps_the_boundary_guard():
 
     restored = pickle.loads(pickle.dumps(kim_natural_frequency_with_pressure))
     assert restored is kim_natural_frequency_with_pressure
-    with pytest.raises(ValueError, match="buckled"):
+    with pytest.raises(ValueError, match="negative radicand"):
         restored(1, math.nextafter(1 / 3, math.inf), 0, 3, 2, math.pi**2)
 
 
