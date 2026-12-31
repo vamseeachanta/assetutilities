@@ -190,10 +190,11 @@ def test_hidden_heading_preserves_files(tmp_path: Path, fragment: bytes, args: t
     ("- entry\n  > <H6 class=x>[0.3.0]\n", 2),
     ("- entry <h1>[0.3.0]</h1>\n", 1),
     ("- entry\n\n</h3>\n", 3),
+    ("- entry\n\n<h5\fclass=x>[0.3.0]\n", 3),
     ("### Fixed <h2>[0.3.0]</h2>\n- entry\n", 1),
     ("- entry\n\n<h4/>\n", 3),
 ], ids=["nbsp-dash", "nbsp-equals", "html-h2", "html-quoted-upper", "html-inline",
-        "html-close", "html-title", "html-selfclose"])
+        "html-close", "html-formfeed", "html-title", "html-selfclose"])
 def test_nbsp_and_html_headings_preserve_files(tmp_path: Path, fragment: str, line: int,
                                                args: tuple[str, ...]) -> None:
     root = repo(tmp_path, {"first.md": "- keep\n", "second.md": fragment})

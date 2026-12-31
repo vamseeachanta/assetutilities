@@ -55,7 +55,7 @@ ATX = re.compile(r"#{1,6}(?:[ \t]|$)")
 SETEXT = re.compile(r"(?:=+|-+)[ \t]*")
 # GFM 4.6: an <h1>..<h6> start or end tag opens an HTML block, and inside a paragraph
 # GitHub still renders it as raw HTML, so the tag is refused anywhere on a line.
-HTML_HEADING = re.compile(r"</?h[1-6](?=[ \t/>]|$)", re.IGNORECASE)
+HTML_HEADING = re.compile(r"</?h[1-6](?=[ \t\v\f/>]|$)", re.IGNORECASE)
 
 
 def _block_content(line: str) -> str:
