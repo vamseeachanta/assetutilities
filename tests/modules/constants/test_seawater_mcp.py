@@ -82,6 +82,42 @@ def test_closed_form_viscosity_coefficient_source():
         assert "water_correlation" in source
 
 
+# Copied from openpnm/models/phase/viscosity/_funcs.py, water_correlation, in
+# openpnm-3.4.1-py3-none-any.whl from PyPI (wheel sha256 76c8a00e41ef86d6...
+# 1005dd06, as published; _funcs.py sha256 ed3b7d5e2fdcdca0...62cc5c64c7).
+OPENPNM_341 = {
+    "a1": 1.5700386464e-01, "a2": 6.4992620050e01, "a3": -9.1296496657e01,
+    "a4": 4.2844324477e-05, "a5": 1.5409136040e00, "a6": 1.9981117208e-02,
+    "a7": -9.5203865864e-05, "a8": 7.9739318223e00, "a9": -7.5614568881e-02,
+    "a10": 4.7237011074e-04,
+}
+
+
+def _openpnm_341_mu(t_ab, tc, s):
+    c = OPENPNM_341
+    mu_w = c["a4"] + 1 / (c["a1"] * (tc + c["a2"]) ** 2 + c["a3"])
+    a = c["a5"] + c["a6"] * t_ab + c["a7"] * t_ab**2
+    b = c["a8"] + c["a9"] * t_ab + c["a10"] * t_ab**2
+    return mu_w * (1 + a * s + b * s**2)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [c for c in CASES if "dynamic_viscosity_pa_s" in c["expected"]],
+    ids=lambda c: c["name"],
+)
+def test_closed_form_cases_follow_openpnm_341_coefficients(case):
+    tc = case["input"]["temperature_c"]
+    s = case["input"]["salinity_g_per_kg"] / 1000
+    mu = case["expected"]["dynamic_viscosity_pa_s"]
+    # A and B in degrees Celsius reproduce the fixture to double precision.
+    assert _openpnm_341_mu(tc, tc, s) == pytest.approx(mu, rel=1e-14, abs=0)
+    if s:
+        # OpenPNM's own kelvin evaluation of A and B does not.
+        kelvin = _openpnm_341_mu(tc + 273.15, tc, s)
+        assert abs(kelvin / mu - 1) > case["tolerance"]["rel"]
+
+
 def test_result_carries_method_reference_tolerance_and_version():
     out = mcp_tool(BASE)
     assert out["tool"] == TOOL_NAME
