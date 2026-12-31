@@ -73,10 +73,10 @@ def main():
     now = datetime.now(UTC)
     report = {"time": now.isoformat(), "commit": None, "nightly_commit": None}
     problems, tests = [], set()
-    with open(
-        Path(tempfile.gettempdir()) / "assetutilities-main-health.lock", "a+b"
-    ) as lock:
-        try:
+    try:
+        with open(
+            Path(tempfile.gettempdir()) / "assetutilities-main-health.lock", "a+b"
+        ) as lock:
             if sys.argv[1:] not in ([], ["--dry-run"]):
                 raise ValueError
             acquire_lock(lock)
@@ -110,14 +110,14 @@ def main():
                 inspect_run(night, problems, tests)
             if head != api("commits/main", "--jq", ".sha").strip():
                 problems.append("main changed during check")
-        except (
-            OSError,
-            subprocess.SubprocessError,
-            KeyError,
-            TypeError,
-            ValueError,
-        ) as exc:
-            problems.append(f"verification error ({type(exc).__name__})")
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        problems.append(f"verification error ({type(exc).__name__})")
     report.update(healthy=not problems, problems=problems, failing_tests=sorted(tests))
     print(json.dumps(report))
     return int(bool(problems))

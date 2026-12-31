@@ -1,25 +1,38 @@
 """Shared math helpers — interpolation, numerical integration, and pipe geometry."""
 import math
+import sys
 import warnings
 from bisect import bisect_left
-from typing import List
+from typing import List, Union
 
 from assetutilities.calculations import _checks
 
 
-def _check_samples(xs: List[float], ys: List[float]) -> tuple:
-    """Check every sample and return both tables as Python floats.
+def _coordinate(name: str, value: float, *, positive: bool = False) -> Union[int, float]:
+    """Accept finite real coordinates, strictly positive when requested."""
+    if not isinstance(positive, bool):
+        raise ValueError("positive must be a boolean")
+    check = _checks.require_positive if positive else _checks.require_finite
+    number = check(name, value)
+    # Mixed subtraction rounds the integer operand even when the float is
+    # an exact midpoint. Recover whole coordinates from the original scalar.
+    if number.is_integer():
+        whole = int(value)
+        if whole == value:
+            return whole
+    return number
 
-    Computing with the returned floats, not the caller's values, keeps NumPy
-    fixed-width integers (int8, uint16, int32) from wrapping around (#398).
-    """
-    return tuple(
-        [_checks.require_finite(f"{name}[{i}]", value) for i, value in enumerate(values)]
-        for name, values in (("xs", xs), ("ys", ys))
+
+def _check_samples(xs: List[float], ys: List[float]) -> tuple:
+    """Validate two sequences of finite reals and keep whole coordinates exact."""
+    return (
+        [_coordinate(f"xs[{i}]", value) for i, value in enumerate(xs)],
+        [_checks.require_finite(f"ys[{i}]", value) for i, value in enumerate(ys)],
     )
 
 
 def _check_interval(x: float, x0: float, x1: float, allow_extrapolation: bool = False) -> None:
+    """Check validated coordinates against distinct bounds and a Python bool flag."""
     if not isinstance(allow_extrapolation, bool):
         raise ValueError("allow_extrapolation must be a boolean")
     if x0 == x1:
@@ -40,15 +53,16 @@ def linear_interp(
     y1: float,
     allow_extrapolation: bool = False,
 ) -> float:
-    """Interpolate between distinct points in either order.
+    """Interpolate finite real values between distinct coordinates in either order.
 
-    Outside the closed interval raise ValueError, or warn if the caller
-    expressly requests extrapolation.
+    Outside the closed interval raise ValueError, or warn if the Python
+    boolean allow_extrapolation is True.
     """
-    x, x0, x1, y0, y1 = (
-        _checks.require_finite(name, value)
-        for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1))
-    )
+    x = _coordinate("x", x)
+    x0 = _coordinate("x0", x0)
+    x1 = _coordinate("x1", x1)
+    y0 = _checks.require_finite("y0", y0)
+    y1 = _checks.require_finite("y1", y1)
     _check_interval(x, x0, x1, allow_extrapolation)
     if x == x0:
         return y0
@@ -57,8 +71,8 @@ def linear_interp(
     # Start from the nearer point to avoid cancelling the endpoint value.
     if abs(x - x1) < abs(x - x0):
         x0, y0, x1, y1 = x1, y1, x0, y0
-    if not math.isfinite(x1 - x0):
-        # Opposite large endpoints can overflow their difference.
+    if abs(x1 - x0) > sys.float_info.max:
+        # Comparing directly avoids converting an oversized integer span to float.
         x, x0, x1 = x / 2, x0 / 2, x1 / 2
     t = (x - x0) / (x1 - x0)
     if y0 < 0 < y1 or y1 < 0 < y0:
@@ -69,9 +83,9 @@ def linear_interp(
 def table_interp_1d(
     x: float, xs: List[float], ys: List[float]
 ) -> float:
-    """Piecewise-linear interpolation over a sorted table.
+    """Interpolate a finite real query within a strictly ascending grid.
 
-    Refuse repeated abscissas and out-of-range queries. NaN gives NaN.
+    Both columns must contain the same number of finite reals, at least two.
     """
     xs, ys = _check_samples(xs, ys)
     if len(xs) != len(ys):
@@ -82,10 +96,7 @@ def table_interp_1d(
         if xs[i + 1] <= xs[i]:
             raise ValueError("xs must be sorted in strictly ascending order")
 
-    # NaN fails every comparison below and would come out as the last value.
-    if math.isnan(x):
-        return math.nan
-    x = _checks.require_finite("x", x)
+    x = _coordinate("x", x)
 
     _check_interval(x, xs[0], xs[-1])
     i = bisect_left(xs, x)
@@ -97,11 +108,12 @@ def table_interp_1d(
 def log_linear_interp(
     x: float, x0: float, y0: float, x1: float, y1: float
 ) -> float:
-    """Log-log interpolation on the closed interval between positive endpoints."""
-    x, x0, x1, y0, y1 = (
-        _checks.require_positive(name, value)
-        for name, value in (("x", x), ("x0", x0), ("x1", x1), ("y0", y0), ("y1", y1))
-    )
+    """Interpolate positive finite reals in log space within distinct x bounds."""
+    x = _coordinate("x", x, positive=True)
+    x0 = _coordinate("x0", x0, positive=True)
+    x1 = _coordinate("x1", x1, positive=True)
+    y0 = _checks.require_positive("y0", y0)
+    y1 = _checks.require_positive("y1", y1)
     # Compare in the original units. Adjacent floats can have equal logs.
     _check_interval(x, x0, x1)
     if x == x0:
@@ -127,7 +139,10 @@ def _check_integration_order(xs: List[float]) -> None:
 
 
 def trapezoidal(xs: List[float], ys: List[float]) -> float:
-    """Signed trapezoidal integral on a strictly increasing or decreasing grid."""
+    """Integrate at least two finite real pairs on a strictly monotone grid.
+
+    The signed trapezoidal integral has units of x times y.
+    """
     xs, ys = _check_samples(xs, ys)
     if len(xs) != len(ys):
         raise ValueError("xs and ys must have the same length")
@@ -137,15 +152,16 @@ def trapezoidal(xs: List[float], ys: List[float]) -> float:
     total = 0.0
     for i in range(len(xs) - 1):
         dx = xs[i + 1] - xs[i]
-        total += 0.5 * dx * (ys[i] + ys[i + 1])
+        # Divide by an integer so even a span above float range can be halved.
+        total += (dx / 2) * (ys[i] + ys[i + 1])
     return total
 
 
 def simpsons(xs: List[float], ys: List[float]) -> float:
-    """Signed Simpson's 1/3 integral on a strictly increasing or decreasing grid.
+    """Integrate an odd count of at least three finite real pairs on a strictly monotone grid.
 
-    The two intervals of each pair must have the same width; the rule is wrong
-    otherwise, so uneven spacing raises ``ValueError``.
+    Simpson's 1/3 rule requires equal widths within each pair of intervals
+    (relative tolerance 1e-6). The signed result has units of x times y.
     """
     xs, ys = _check_samples(xs, ys)
     if len(xs) != len(ys):
@@ -156,7 +172,7 @@ def simpsons(xs: List[float], ys: List[float]) -> float:
     _check_integration_order(xs)
     total = 0.0
     for i in range(0, n - 2, 2):
-        h = (xs[i + 2] - xs[i]) / 2.0
+        h = (xs[i + 2] - xs[i]) / 2
         if not math.isclose(xs[i + 1] - xs[i], h, rel_tol=1e-6):
             raise ValueError(
                 f"Simpson's rule needs evenly spaced points, got "

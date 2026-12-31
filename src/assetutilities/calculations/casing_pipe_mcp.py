@@ -15,10 +15,10 @@ Method, stated here and in every result:
   boundaries are the API empirical functions of Yp, see
   :func:`~assetutilities.calculations.casing_pipe.collapse_factors`.
 - Pipe-body yield: ``Yp * pi / 4 * (D**2 - d**2)``.
-- Temperature: burst and pipe-body yield are multiplied by a linear derating
-  factor (1.0 up to 200 degF, then 3 % per 100 degF). That factor is industry
-  practice for carbon and low-alloy steel, not an API TR 5C3 equation; collapse
-  is not derated. Values are not rounded to API table precision.
+- Temperature: the assumed factor for burst and pipe-body yield is 1.0 through
+  200 degF, then decreases by 0.03 per 100 degF. Verify this assumption against
+  material-specific strength data at service temperature. Collapse is not
+  derated. Values are not rounded to API table precision.
 """
 
 from __future__ import annotations
@@ -179,8 +179,8 @@ def mcp_tool(payload: dict) -> dict:
     result states the unit of each output.
 
     Reference: the method section of this module's docstring (API TR 5C3 /
-    ISO TR 10400 burst and collapse, pipe-body yield, and the stated
-    industry-practice temperature derating).
+    ISO TR 10400 burst and collapse, pipe-body yield, and assumed temperature
+    derating requiring material-specific verification).
     """
     inputs = _validate(payload)
     pipe = CasingPipeProperties(
@@ -227,9 +227,9 @@ def mcp_tool(payload: dict) -> dict:
             ),
             "pipe_body_yield": "Yp * pi / 4 * (D**2 - d**2)",
             "temperature_derating": (
-                "1.0 up to 200 degF, then minus 0.03 per 100 degF; industry "
-                "practice for carbon and low-alloy steel, not an API TR 5C3 "
-                "equation; applied to burst and pipe-body yield"
+                "Assumed factor for burst and pipe-body yield is 1.0 through "
+                "200 degF, then decreases by 0.03 per 100 degF. Material-specific "
+                "verification at service temperature is required."
             ),
             "rounding": "none; API tables round pressures to 10 psi",
         },

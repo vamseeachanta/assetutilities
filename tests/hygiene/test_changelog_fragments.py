@@ -56,6 +56,19 @@ def test_the_repository_fragments_are_valid() -> None:
     assert cf.UNRELEASED in text.split("\n"), "fold needs the [Unreleased] heading"
 
 
+def test_nested_branch_fragment_cannot_be_omitted(tmp_path: Path) -> None:
+    root = repo(tmp_path, {"flat.md": "- keep"})
+    nested = root / "changelog.d/pump/update.md"
+    nested.parent.mkdir()
+    nested.write_text("- entry")
+    for args in [("check",), ("fold", "--version", "0.3.0")]:
+        result = run(root, *args)
+        assert result.returncode == 1 and "pump" in result.stderr
+    assert (root / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+    assert (root / "changelog.d/flat.md").read_text() == "- keep"
+    assert nested.read_text() == "- entry"
+
+
 def test_fold_into_unreleased_sorts_by_name_and_deletes_the_fragments(tmp_path: Path) -> None:
     root = repo(tmp_path, {"5200-b.md": "- b (#5200): second.\n",
                            "5100-a.md": "- a (#5100): first,\n  over two lines.\n"})
@@ -110,6 +123,23 @@ def test_windows_line_endings_are_normalised(tmp_path: Path) -> None:
     ("5100-a.md", "\n  \n", "empty"),
     ("5100-a.md", "a (#5100): no list item\n", "start with a list item"),
     ("5100-a.md", "- a\n### Added\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n   ##\t[0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n[0.3.0]\n---\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n[0.3.0]\n  ===\n", "no further headings"),
+    # Headings inside list items count from the item's indentation (GFM 5.2).
+    ("5100-a.md", "- entry\n\n    ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n\t## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n    [0.3.0]\n    -------\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n    [0.3.0]\n    =======\n", "no further headings"),
+    ("5100-a.md", "- ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n  - ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n  1. ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n\n  > ## [0.3.0]\n", "no further headings"),
+    ("5100-a.md", "- entry\n  ```\n  code\n## [0.3.0]\n", "no further headings"),
+    # Code blocks are not exempt, so no mix of containers and fences hides a heading.
+    ("5100-a.md", "- entry\n\n  ```bash\n  # a shell comment\n  ```\n", "no further headings"),
+    ("5100-a.md", "- entry\n  > ```\n  \n  > # x\n", "no further headings"),
     ("5100-a.md", "## [Unreleased]\n- a\n", "start with a list item"),
     ("5100-a.md", "### Title only\n", "start with a list item"),
     ("5100-a.md", "### A\n### B\n- a\n", "start with a list item"),
@@ -125,6 +155,85 @@ def test_bad_fragments_are_refused_and_nothing_changes(tmp_path: Path, name: str
         assert result.returncode == 1 and message in result.stderr, (command, result.stderr)
     assert (root / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
     assert (root / "changelog.d" / "5000-good.md").exists()
+
+
+@pytest.mark.parametrize("args", [
+    ("check",),
+    ("fold", "--version", "0.3.0", "--date", "2028-02-29"),
+], ids=["check", "fold"])
+@pytest.mark.parametrize("fragment", [
+    b"- entry\n  > [0.3.0]\n  > -\n",
+    b"- entry\n  > > [0.3.0]\n  > > - \t\n",
+    b"- entry\r\r## [0.3.0]\r",
+    b"- entry\r\n  [0.3.0]\r  ===\n",
+], ids=["quoted-dash", "nested-dash", "bare-cr", "mixed-endings"])
+def test_hidden_heading_preserves_files(tmp_path: Path, fragment: bytes, args: tuple[str, ...]) -> None:
+    root = repo(tmp_path, {"first.md": "- keep\n"})
+    (root / "changelog.d/second.md").write_bytes(fragment)
+    before = {path: path.read_bytes() for path in root.rglob("*.md")}
+    result = run(root, *args)
+    assert result.returncode == 1
+    assert "second.md:3: no further headings" in result.stderr
+    assert {path: path.read_bytes() for path in root.rglob("*.md")} == before
+
+
+@pytest.mark.parametrize("args", [
+    ("check",),
+    ("fold", "--version", "0.3.0", "--date", "2028-02-29"),
+], ids=["check", "fold"])
+@pytest.mark.parametrize(("fragment", "line"), [
+    # GFM 2.1: only spaces and tabs make a line blank, so U+00A0 continues the paragraph.
+    ("- entry\n\n[0.3.0]\n\u00a0\n---\n", 5),
+    ("- entry\n\n[0.3.0]\n\u00a0\t\n===\n", 5),
+    # GFM 4.6: <h1>..<h6> start an HTML block; inline they still render a heading.
+    ("- entry\n\n<h2>[0.3.0]</h2>\n", 3),
+    ("- entry\n  > <H6 class=x>[0.3.0]\n", 2),
+    ("- entry <h1>[0.3.0]</h1>\n", 1),
+    ("- entry\n\n</h3>\n", 3),
+    ("- entry\n\n<h5\fclass=x>[0.3.0]\n", 3),
+    ("### Fixed <h2>[0.3.0]</h2>\n- entry\n", 1),
+    ("- entry\n\n<h4/>\n", 3),
+], ids=["nbsp-dash", "nbsp-equals", "html-h2", "html-quoted-upper", "html-inline",
+        "html-close", "html-formfeed", "html-title", "html-selfclose"])
+def test_nbsp_and_html_headings_preserve_files(tmp_path: Path, fragment: str, line: int,
+                                               args: tuple[str, ...]) -> None:
+    root = repo(tmp_path, {"first.md": "- keep\n", "second.md": fragment})
+    before = {path: path.read_bytes() for path in root.rglob("*.md")}
+    result = run(root, *args)
+    assert result.returncode == 1
+    assert f"second.md:{line}: no further headings" in result.stderr
+    assert {path: path.read_bytes() for path in root.rglob("*.md")} == before
+
+
+@pytest.mark.parametrize("text", [
+    "- entry\n  [0.3.0]\n\n  ---\n",
+    "- entry\n  <hr> and <header> and <h7> and <html> are not headings\n",
+    "- entry: h2 and &lt;h2&gt; are text\n",
+])
+def test_blank_lines_and_other_tags_are_not_headings(tmp_path: Path, text: str) -> None:
+    root = repo(tmp_path, {"5100-a.md": text})
+    assert run(root, "check").returncode == 0, run(root, "check").stderr
+
+
+def test_release_fold_refuses_a_heading_indented_inside_a_list_item(tmp_path: Path) -> None:
+    """The second reader's case: four spaces before '##' gave a second 0.3.0 heading."""
+    root = repo(tmp_path, {"5100-a.md": "- entry\n\n    ## [0.3.0]\n"})
+    result = run(root, "fold", "--version", "0.3.0", "--date", "2028-02-29")
+    assert result.returncode == 1 and "5100-a.md:3: no further headings" in result.stderr
+    assert (root / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+    assert (root / "changelog.d" / "5100-a.md").exists()
+
+
+@pytest.mark.parametrize("text", [
+    "- entry\n  ```\n  #!/bin/sh and #5 are not headings\n  ```\n",
+    "- seven hashes are text\n  ####### x\n",
+    "- see #310\n  #5bolt and #311 are references, not headings\n",
+    "- entry\n  - nested item\n    1. ordered item\n",
+])
+def test_issue_references_and_nested_lists_are_not_headings(tmp_path: Path, text: str) -> None:
+    root = repo(tmp_path, {"5100-a.md": text})
+    assert run(root, "check").returncode == 0
+    assert cf.read_fragment(root / "changelog.d" / "5100-a.md").text == text.strip("\n")
 
 
 def test_non_utf8_fragment_is_refused(tmp_path: Path) -> None:
@@ -147,11 +256,29 @@ def test_missing_unreleased_heading_is_refused(tmp_path: Path) -> None:
     assert (root / "changelog.d" / "5100-a.md").exists()
 
 
-@pytest.mark.parametrize("args", [("--version", "two"), ("--version", "2.2.0", "--date", "15/01/2027")])
+@pytest.mark.parametrize("args", [
+    ("--version", "two"),
+    ("--version", "0.3.0.1"),
+    ("--version", "0.03.0"),
+    ("--version", "0.3.0-rc.01"),
+    ("--version", "0.3.0+build..1"),
+    ("--version", "2.2.0", "--date", "15/01/2027"),
+    ("--version", "2.2.0", "--date", "2027-02-29"),
+    ("--version", "2.2.0", "--date", "20270201"),
+])
 def test_bad_version_or_date_is_refused(tmp_path: Path, args: tuple[str, ...]) -> None:
     root = repo(tmp_path, {"5100-a.md": "- a\n"})
     assert run(root, "fold", *args).returncode == 1
     assert (root / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+    assert (root / "changelog.d/5100-a.md").read_text() == "- a\n"
+
+
+def test_leap_day_and_semver_suffixes_are_preserved(tmp_path: Path) -> None:
+    root = repo(tmp_path, {"entry.md": "- versioned"})
+    version = "0.3.0-rc-test.1+build.007"
+    result = run(root, "fold", "--version", version, "--date", "2028-02-29")
+    assert result.returncode == 0, result.stderr
+    assert f"## [{version}] - 2028-02-29" in (root / "CHANGELOG.md").read_text()
 
 
 def test_check_counts_valid_fragments(tmp_path: Path) -> None:

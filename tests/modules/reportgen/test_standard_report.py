@@ -445,3 +445,24 @@ def test_pdf_normalization_retains_link_and_outline_destinations(tmp_path, monke
     assert annotation["/Dest"][0] == target
     assert reader.outline[0]["/Title"] == "Evidence"
     assert reader.get_destination_page_number(reader.outline[0]) == 1
+
+
+def test_cli_preserves_input_report(tmp_path, monkeypatch):
+    source = tmp_path / "loads.json"
+    source.write_bytes(SAMPLE.read_bytes())
+    monkeypatch.setattr("sys.argv", ["report", str(source), "--output", str(source)])
+    with pytest.raises(SystemExit) as error:
+        api().main()
+    assert error.value.code == 2
+    assert source.read_bytes() == SAMPLE.read_bytes()
+
+
+def test_revision_order_compares_calendar_dates():
+    report = sample()
+    report["revision"] = "B"
+    report["revisions"] = [
+        {"revision": "A", "date": "2026-12-01", "change": "Initial"},
+        {"revision": "B", "date": "20260101", "change": "Update"},
+    ]
+    with pytest.raises(ValueError, match="chronological"):
+        api().validate_report(report)

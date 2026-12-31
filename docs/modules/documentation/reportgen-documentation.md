@@ -8,10 +8,9 @@ and a worked formatting example.
 
 1. **dom.py**
    - Purpose: Implements Document Object Model for report structure
-   - Key Patterns: Singleton pattern with thread safety
    - Classes:
      - `Section`: Represents document sections with paragraphs
-     - `DocumentDOM`: Main DOM implementation with singleton pattern
+     - `DocumentDOM`: Holds one report and its current section
    - Usage: Central data structure for report content
    - Inputs: Configuration dictionary, text content, sympy expressions
    - Outputs: Structured document representation
@@ -24,7 +23,7 @@ and a worked formatting example.
      - `ReportGenerator`: Main generator class
    - Usage: Entry point for report generation
    - Inputs: Configuration dictionary
-   - Outputs: Generated reports in markdown/docx formats
+   - Outputs: Markdown, Word and HTML reports
 
 3. **writers.py**
    - Purpose: Writer implementations for different output formats
@@ -34,9 +33,10 @@ and a worked formatting example.
      - `ReportWriter`: Abstract base class
      - `DefaultMDWriter`: Markdown writer
      - `DefaultDOCXWriter`: Word document writer
+     - `DefaultHTMLWriter`: HTML writer
    - Usage: Converts DOM to specific output formats
    - Inputs: DocumentDOM instance
-   - Outputs: Markdown/Word files
+   - Outputs: Markdown, Word and HTML files
 
 4. **decorator.py**
    - Purpose: Function documentation decorator
@@ -72,6 +72,8 @@ def my_function():
     # function code
     pass
 
+my_function()
+
 # Add content directly
 generator.dom.add_paragraph("Some content")
 generator.flush_report()
@@ -80,6 +82,31 @@ generator.flush_report()
 2. Module Implementation
 
 ``python -m assetutilities config.yml``
+
+## Where decorated calls go
+
+Successful initialization selects the report in the current context. Calling
+`generator.dom.select()`, adding a section or switching sections also selects
+it. Constructing a generator or rejecting its configuration leaves the
+selection unchanged.
+
+Appending a paragraph or a SymPy expression can create a default section
+without selecting the report. A worker that adds an expression to one report
+can therefore send later decorated checks to the next selected report.
+`add_sympy_expression(text, expr)` takes a UTF-8 string (which may be empty)
+and a SymPy expression. Symbols with unknown values are allowed. Known
+non-real or non-finite expressions, explicit imaginary units, infinities,
+NaN and malformed Unicode are rejected before either paragraph is added.
+
+`@explain_function()` uses the local selection first. A worker without one
+uses the most recently selected report. Before the first selection, calls
+go to a shared temporary document. A trial call leaves the worker free to
+follow the first configured report. The trial stays out of that report.
+
+For one shared report, select the section before submitting work and wait for
+all calls to finish before flushing. A reused worker follows later selections
+until it selects its own report. When several reports run concurrently, call
+`generator.dom.select()` in each task before its decorated checks.
 
 # Implementation Flow
 
@@ -110,8 +137,9 @@ sequenceDiagram
     participant Writer
 
     Client->>ReportGenerator: initialize_from_config()
-    ReportGenerator->>DOM: create singleton instance
-    ReportGenerator->>DOM: initialize_dom_from_config()
+    ReportGenerator->>DOM: load_config() on a new document
+    ReportGenerator->>Writer: initialize configured writer if requested
+    ReportGenerator->>DOM: select() after successful setup
     
     alt Using Decorator
         Client->>DOM: @explain_function
@@ -121,7 +149,7 @@ sequenceDiagram
     end
 
     Client->>ReportGenerator: flush_report()
-    ReportGenerator->>Writer: create writer
+    ReportGenerator->>Writer: create default writer if needed
     Writer->>Writer: flush()
 ```
 
@@ -135,17 +163,23 @@ sequenceDiagram
 
     CLI->>Engine: engine(config)
     Engine->>ReportGen: run(config)
-    ReportGen->>DOM: initialize_dom_from_config()
-    ReportGen->>Writer: create writer
+    ReportGen->>DOM: load_config() on a new document
+    ReportGen->>Writer: initialize configured writer if requested
+    ReportGen->>DOM: select() after successful setup
+    ReportGen->>Writer: create default writer if needed
     Writer->>Writer: flush()
     Writer-->>CLI: Generated files
 ```
 
 ## Key Features
-- Thread-safe singleton DOM
+- Separate documents for independent generators
 - Pluggable writer implementations
 - Function documentation decorator
 - Support for markdown tables
 - Support for SymPy expressions
 - Configurable section structure
-- Multiple output formats (MD, DOCX)
+- Multiple output formats (MD, DOCX, HTML)
+
+## Continual improvement
+
+Keep the client examples and worker tests in sync as report writers evolve.

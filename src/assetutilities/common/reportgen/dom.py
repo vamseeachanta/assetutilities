@@ -2,10 +2,29 @@
 Document Object Model (DOM) for report generation.
 """
 
-import threading
-from typing import Any, ClassVar, Dict, List, Optional, Union
+from contextvars import Context, ContextVar, copy_context
+from datetime import date
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
 
 import sympy as im_sympy
+
+from assetutilities.calculations._checks import require_finite
+
+from .standard import _text
+
+
+def _paragraph_text(value):
+    """Keep text verbatim and render finite real scalars without rounding."""
+    if isinstance(value, str) or type(value) is int:
+        return str(value)
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("paragraph content must be finite")
+    else:
+        require_finite("paragraph content", value)
+    # Validate the scalar, but display its original precision.
+    return str(value).removesuffix(".0")
 
 
 class Section:
@@ -19,51 +38,35 @@ class Section:
 class DocumentDOM:
     LATEX_DELIM: str = "$"
 
-    _instance: ClassVar[Optional["DocumentDOM"]] = None
-    _lock = threading.Lock()  # Add class-level lock
+    _active = ContextVar("active_report")
+    _shared: "DocumentDOM"
+    _local_only = ContextVar("local_report_selection_only", default=False)
 
-    # - [ ] #todo add thread safety to singleton pattern
-    def __new__(cls) -> "DocumentDOM":
-        """Ensure single DOM instance with thread safety"""
-        if cls._instance is None:
-            with (
-                cls._lock
-            ):  # Acquire lock before checking again (double-checked locking)
-                if cls._instance is None:  # Check again after acquiring lock
-                    cls._instance = super().__new__(cls)
-                    cls._instance.important_paths = {
-                        "project_root": "",
-                        "inputs_path": "",
-                        "outputs_path": "",
-                        "assets_path": "",
-                    }
-                    cls._instance.report_details = {
-                        "name": "",
-                        "client_logo": "",
-                        "project_name": "",
-                        "project_num": "",
-                        "engineer": "",
-                        "reviewer": "",
-                        "date": "",
-                        "target_file_stub": "",  # Added this
-                        "target_report_type": "md",  # Default to markdown
-                    }
-                    cls._instance.first_section = Section("default")
-                    cls._instance.sections: List[Section] = []
-                    cls._instance.references = []
-                    cls._instance.current_section: Optional[Section] = None
-        return cls._instance
+    @classmethod
+    def _writer_context(cls) -> Context:
+        """Keep selections made by a writer constructor private until it succeeds."""
+        context = copy_context()
+        context.run(cls._local_only.set, True)
+        return context
+
+    @classmethod
+    def current(cls) -> "DocumentDOM":
+        """Return the local selection or the shared document without binding it."""
+        return cls._active.get(cls._shared)
+
+    def select(self) -> "DocumentDOM":
+        """Select this document locally and for workers without a selection."""
+        self._active.set(self)
+        if not self._local_only.get():
+            DocumentDOM._shared = self
+        return self
 
     def __init__(self):
-        """Initialize DOM structure"""
-        """
-        pass
-        # emptying this to fit singleton pattern
         self.important_paths = {
             "project_root": "",
             "inputs_path": "",
             "outputs_path": "",
-            "assets_path": ""
+            "assets_path": "",
         }
         self.report_details = {
             "name": "",
@@ -73,15 +76,15 @@ class DocumentDOM:
             "engineer": "",
             "reviewer": "",
             "date": "",
-            "target_md_file": "",
-            "target_word_file": ""
+            "target_file_stub": "",
+            "target_report_type": "md",
         }
 
         # Initialize first section as mandatory
         self.first_section = Section("default")
         self.sections: List[Section] = []
         self.current_section: Optional[Section] = None
-        """
+        self.references = []
 
     def _initialize_first_section(self) -> None:
         """Initialize the first section with report details"""
@@ -100,22 +103,28 @@ class DocumentDOM:
         ]
 
     def initialize_dom_from_config(self, config: Dict[str, Any]) -> None:
-        """Initialize DOM from configuration dictionary"""
+        """Select this document once its report configuration has loaded."""
+        self.load_config(config)
+        self.select()
+
+    def load_config(self, config: Dict[str, Any]) -> None:
+        """Load a report dictionary without changing the active document."""
         from .citations import parse_references, render_citation
 
+        if not isinstance(config, dict):
+            raise ValueError("report config must be a dictionary")
         self.references = parse_references(config)
         self.sections = []
         self.current_section = None
         self.report_details = dict(config.get("report_details", {}))
         self.important_paths = config.get("important_paths", {})
 
-        # Set default target_report_type if not in config
-        if "target_report_type" in config:
-            self.report_details["target_report_type"] = config[
-                "target_report_type"
-            ].lower()
-        elif "target_report_type" not in self.report_details:
-            self.report_details["target_report_type"] = "md"
+        target = config.get(
+            "target_report_type", self.report_details.get("target_report_type", "md")
+        )
+        if not isinstance(target, str):
+            raise ValueError("target_report_type must be text")
+        self.report_details["target_report_type"] = target.lower()
 
         # Initialize first section
         self._initialize_first_section()
@@ -134,54 +143,76 @@ class DocumentDOM:
                     render_citation(paragraph, self.references)
 
     def _process_sections(self, sections_data: List[Dict[str, Any]]) -> None:
-        """Process all sections from config data"""
+        """Load a sequence of section dictionaries without selecting the report."""
+        if not isinstance(sections_data, (list, tuple)):
+            raise ValueError("sections_L1 must be a list")
         for section_data in sections_data:
-            section = self.add_section(section_data["name"])
-            self._process_paragraphs(section, section_data.get("paragraphs", []))
+            if not isinstance(section_data, dict):
+                raise ValueError("each section must be a dictionary")
+            section = Section(_text(section_data.get("name"), "section name"))
+            section.paragraphs = self._paragraphs(section_data.get("paragraphs", []))
             self._process_subsections(section, section_data.get("sections_L2", []))
+            self.sections.append(section)
+            self.current_section = section
 
     def _process_subsections(
         self, section: Section, subsections_data: List[Dict[str, Any]]
     ) -> None:
-        """Process subsections for a section"""
-        if subsections_data:
-            section.subsections = []
-            for subsection in subsections_data:
-                sub = {
-                    "name": subsection["name"],
-                    "paragraphs": [],  # Initialize empty paragraphs list
+        """Append a list or tuple of named subsection dictionaries to a Section."""
+        if not isinstance(section, Section):
+            raise ValueError("subsections require a parent section")
+        if not isinstance(subsections_data, (list, tuple)):
+            raise ValueError("sections_L2 must be a list")
+        for subsection in subsections_data:
+            if not isinstance(subsection, dict):
+                raise ValueError("each subsection must be a dictionary")
+            section.subsections.append(
+                {
+                    "name": _text(subsection.get("name"), "subsection name"),
+                    "paragraphs": self._paragraphs(subsection.get("paragraphs", [])),
                 }
-                paragraphs = []
-                # Process paragraphs first
-                for para_list in subsection.get("paragraphs", []):
-                    for para in para_list:
-                        if isinstance(para, dict):
-                            paragraphs.append(para)
-                        else:
-                            paragraphs.append({"type": "text", "content": para})
-                sub["paragraphs"] = paragraphs
-                section.subsections.append(sub)
+            )
 
-    def _process_paragraphs(
-        self, section: Union[Section, Dict[str, Any]], paragraphs_data: List[List[Any]]
-    ) -> None:
-        """Process paragraphs for a section or subsection dict"""
-        if isinstance(section, dict):
-            if "paragraphs" not in section:
-                section["paragraphs"] = []
-            target = section["paragraphs"]
-        else:
-            target = section.paragraphs
-
-        for para_list in paragraphs_data:
-            for para in para_list:
-                if isinstance(para, dict):
-                    target.append(para)
-                else:
-                    target.append({"type": "text", "content": para})
+    @staticmethod
+    def _paragraphs(entries):
+        """Read flat or grouped lists/tuples of scalars and typed paragraphs."""
+        if not isinstance(entries, (list, tuple)):
+            raise ValueError("paragraphs must be a list")
+        result = []
+        for entry in entries:
+            group = entry if isinstance(entry, (list, tuple)) else [entry]
+            for item in group:
+                para = (
+                    dict(item)
+                    if isinstance(item, dict)
+                    else {"type": "text", "content": item}
+                )
+                kind = para.get("type")
+                if not isinstance(kind, str) or not kind.isidentifier():
+                    raise ValueError("paragraph requires a type identifier")
+                # Legacy image, table and expression entries carry their own
+                # metadata. Normalize every ordinary paragraph before dispatch.
+                if kind != "citation" and (
+                    "content" in para
+                    or kind in ("text", "number", "markdown_table", "im_sympy")
+                ):
+                    if "content" not in para:
+                        raise ValueError("paragraph requires content")
+                    content = para["content"]
+                    if kind == "number" and isinstance(content, str):
+                        raise ValueError("number paragraph requires a numeric scalar")
+                    if kind == "markdown_table" and not isinstance(content, str):
+                        raise ValueError("markdown_table paragraph requires text")
+                    # YAML loads unquoted calendar dates as date objects.
+                    if kind == "text" and type(content) is date:
+                        content = content.isoformat()
+                    para["content"] = _paragraph_text(content)
+                result.append(para)
+        return result
 
     def add_section(self, name: str, title: str = None) -> Section:
         """Add a new section to the document"""
+        self.select()
         section = Section(name, title)
         self.sections.append(section)
         self.current_section = section
@@ -191,33 +222,40 @@ class DocumentDOM:
         """Switch to an existing section or create new if not exists"""
         for section in self.sections:
             if section.name == name:
+                self.select()
                 self.current_section = section
                 return section
         return self.add_section(name)
 
-    def add_paragraph(self, text: str) -> None:
-        """Add a plain text paragraph to current section"""
-        if not self.current_section:
-            self.add_section("default")
-        self.current_section.paragraphs.append({"type": "text", "content": text})
-
-    """
-        Adds a sympy expression as a paragraph to the current section
-    """
+    def add_paragraph(self, text: Any) -> None:
+        """Append UTF-8 text or a finite real scalar without selecting a report."""
+        content = _paragraph_text(text)
+        content.encode("utf-8")  # Reject malformed text before changing the report.
+        if self.current_section is None:
+            # A worker using the fallback must stay free to follow the next report.
+            self.current_section = Section("default")
+            self.sections.append(self.current_section)
+        self.current_section.paragraphs.append({"type": "text", "content": content})
 
     def add_sympy_expression(self, text: str, expr: im_sympy.Expr) -> None:
-        """Append text and im_sympy expression to current section"""
-        if not self.current_section:
-            self.add_section("default")
-        self.current_section.paragraphs.append({"type": "text", "content": text})
-        self.current_section.paragraphs.append(
-            {"type": "im_sympy", "content": im_sympy.latex(expr)}
-        )
+        """Append a UTF-8 label and a real symbolic expression without selecting."""
+        if not isinstance(text, str):
+            raise ValueError("expression label requires text")
+        # An unconstrained symbol can be real and finite even if SymPy is unsure.
+        if (
+            not isinstance(expr, im_sympy.Expr)
+            or expr.is_real is False
+            or expr.is_finite is False
+            or expr.has(
+                im_sympy.nan, im_sympy.I, im_sympy.oo, -im_sympy.oo, im_sympy.zoo
+            )
+        ):
+            raise ValueError("expected a real, finite SymPy expression")
+        latex = im_sympy.latex(expr)
+        latex.encode("utf-8")  # Validate both parts before appending the label.
+        self.add_paragraph(text)
+        self.current_section.paragraphs.append({"type": "im_sympy", "content": latex})
 
 
-"""
-
-untracked (in git) issues and backlog
-
-
-"""
+# Calls before the first selection share a document without selecting it.
+DocumentDOM._shared = DocumentDOM()
