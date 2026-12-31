@@ -1,7 +1,9 @@
 # ABOUTME: Bad input to the calculation functions raises ValueError naming the field (#319-#325, #327-#330).
 # ABOUTME: Valid inputs return the values main returned before the checks were added.
+import datetime
 import math
 
+import numpy as np
 import pytest
 
 from assetutilities.calculations import casing_pipe as cp
@@ -202,6 +204,30 @@ def test_valid_result_unchanged(name):
         assert result is expected
     else:
         assert result == pytest.approx(expected, rel=1e-15, abs=0.0)
+
+
+@pytest.mark.parametrize("field", [
+    "fn_vacuum_hz", "internal_pressure_psi", "external_pressure_psi",
+    "pipe_cross_section_in2", "riser_length_ft", "riser_weight_lbf",
+])
+def test_legacy_pressure_requires_real_scalars(field):
+    for value in (
+        True, np.bool_(True), np.ma.masked, np.ma.array(1, mask=True), NAN, INF,
+        None, 1 + 0j, np.complex128(1), "invalid", datetime.datetime(2028, 2, 29),
+        datetime.timedelta(days=1), np.datetime64("2028-02-29"),
+        np.timedelta64(1, "ns"), np.timedelta64(1, "D"),
+    ):
+        with pytest.raises(ValueError, match=field):
+            _kim(**{field: value})
+
+
+def test_legacy_pressure_int32_product_does_not_wrap():
+    # 50,000 psi * 50,000 in² = 2,500,000,000 lbf exceeds signed int32.
+    result = dr.kim_natural_frequency_with_pressure(
+        np.int32(1), np.int32(0), np.int32(50_000), np.int32(50_000),
+        np.int32(5000), np.int32(500_000),
+    )
+    assert result == pytest.approx(math.sqrt(1 + 5000 * math.pi**2))
 
 
 def test_kim_at_exact_cancellation_returns_zero():
