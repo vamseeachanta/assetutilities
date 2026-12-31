@@ -4,7 +4,7 @@ Each case runs through the public API (benchmarks/engineering_utilities/run.py)
 and is compared with a published value (NIST SP 811, NIST Handbook 44,
 DNV-RP-C203, EIA, Eurostat) or an independent closed-form calculation shown in
 the case. A case that disagrees is a finding with an open issue; it is marked
-xfail (strict) here until the module is fixed, so a fix shows up as XPASS.
+xfail (strict) in KNOWN_GAPS until the module is fixed, so a fix shows up as XPASS.
 """
 
 from __future__ import annotations
@@ -26,20 +26,10 @@ _spec.loader.exec_module(run)
 
 CASES = run.load_cases()
 
-_WRAP = "#398: math_helpers computes in the caller's fixed-width NumPy integer type, which wraps"
 # Case id -> issue for a known discrepancy (do not change the module here).
-KNOWN_GAPS: dict[str, str] = {
-    "conv-psi-none-refused": "#400: None raises TypeError from numpy.isfinite, not ValueError",
-    "mcp-numpy-int64-value": "#399: mcp_tool refuses numpy.int64 as 'not a finite number'",
-    "mcp-numpy-float32-value": "#399: mcp_tool refuses numpy.float32 as 'not a finite number'",
-    "sn-tiny-stress-underflow": "#401: S**m underflows to 0.0 and raises ZeroDivisionError",
-    "interp-linear-numpy-int8-grid": _WRAP,
-    "interp-linear-numpy-uint16-falling-values": _WRAP,
-    "interp-table-numpy-uint16-values": _WRAP,
-    "integ-trapezoid-numpy-uint16-decreasing-grid": _WRAP,
-    "integ-simpson-numpy-int8-grid": _WRAP,
-    "pipe-inertia-numpy-int32-synthetic-metres": _WRAP,
-}
+# Empty: the four defects found by this benchmark were fixed on main
+# (#398 by #403, #399, #400 and #401 closed 24 Dec 2026), so all cases pass.
+KNOWN_GAPS: dict[str, str] = {}
 
 SOURCE_TYPES = {"standard", "published_table", "hand_calculation"}
 
@@ -132,10 +122,17 @@ def test_runner_raises_case_needs_the_named_exception():
 
 
 def test_runner_nan_expectation_passes_only_on_nan():
-    nan_case = _case(call=_TABLE, kwargs={"x": float("nan"), "xs": [0.0, 1.0], "ys": [0.0, 1.0]},
+    # table_interp_1d now refuses a NaN query (#447), so a stand-in returns the value.
+    from unittest.mock import patch
+
+    target = "assetutilities.math_helpers.table_interp_1d"
+    nan_case = _case(call=_TABLE, kwargs={"x": 0.5, "xs": [0.0, 1.0], "ys": [0.0, 1.0]},
                      expected={"y": float("nan")})
-    assert run.run_case(nan_case)["passes"]
-    assert not run.run_case({**nan_case, "kwargs": {**nan_case["kwargs"], "x": 0.5}})["passes"]
+    with patch(target, return_value=float("nan")):
+        assert run.run_case(nan_case)["passes"]
+    for value in (0.5, float("inf"), 0.0):
+        with patch(target, return_value=value):
+            assert not run.run_case(nan_case)["passes"]
 
 
 def test_runner_or_raises_admits_only_the_named_error():
@@ -274,6 +271,19 @@ def test_strict_run_rejects_unknown_case_ids(ids, capsys):
     assert "pipe-inertia-numpy-int32-synthetic-metres" in err  # the rename is named
 
 
-def test_strict_run_of_a_known_gap_exits_1():
-    assert run.main(["--strict", "--id", "pipe-inertia-numpy-int32-synthetic-metres"]) == 1
+def test_strict_run_of_a_failing_case_exits_1():
+    from unittest.mock import patch
+
+    pipe = "pipe-inertia-numpy-int32-synthetic-metres"
+    target = "assetutilities.math_helpers.pipe_moment_of_inertia"
+    with patch(target, return_value=1.0):  # a wrong answer must fail strict mode
+        assert run.main(["--strict", "--id", pipe]) == 1
+    assert run.main(["--strict", "--id", pipe]) == 0
     assert run.main(["--strict", "--id", "conv-ft-to-m-zero"]) == 0
+
+
+def test_renamed_nan_case_id_names_the_new_id(capsys):
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--strict", "--id", "interp-table-nan-gives-nan"])
+    assert stop.value.code == 2
+    assert "interp-table-nan-refused" in capsys.readouterr().err

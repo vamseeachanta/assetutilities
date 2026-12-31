@@ -44,6 +44,11 @@
 #   [APS-E]    American Physical Society, Energy Units (5.80 million Btu per
 #              barrel of oil equivalent; 1 toe = 10^7 kcal_IT):
 #              https://www.aps.org/policy/reports/popa-reports/energy/units.cfm
+#              Assumed: the page refused a re-check on 31 Dec 2026 (HTTP 403),
+#              so no figure here rests on it alone.
+#   [USC-45K]  26 U.S.C. 45K(d)(5), barrel-of-oil equivalent: "a Btu content of
+#              5.8 million"; GPO copy, 2023 edition, read 31 Dec 2026:
+#              https://www.govinfo.gov/content/pkg/USCODE-2023-title26/html/USCODE-2023-title26-subtitleA-chap1-subchapA-partIV-subpartD-sec45K.htm
 #   [ESTAT]    Eurostat, Glossary: Tonnes of oil equivalent (toe), 41.868 GJ:
 #              https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Glossary:Tonnes_of_oil_equivalent_(toe)
 #
@@ -570,8 +575,9 @@ cases:
   units: {value: BOE, from_unit_str: "-", to_unit_str: "-", q: MMBtu}
   source:
     type: published_table
-    ref: "[APS-E] nominal 5.80 million Btu per barrel of oil equivalent"
-    confirmed_by: "26 U.S.C. 45K(d)(5), Btu content of 5.8 million (cited in the module)"
+    ref: "[USC-45K] a barrel-of-oil equivalent is the fuel with a Btu content of 5.8 million (cited in the module)"
+    assumed: true
+    reason: "One confirmed source: [APS-E] (nominal 5.80 million Btu per BOE) is assumed, its page refused a re-check (HTTP 403, 31 Dec 2026)"
   hand_calculation: "1 BOE = 5.8e6 Btu = 5.8 MMBtu (nominal; EIA's current crude estimate is lower)."
 
 - id: energy-therm-to-mmbtu
@@ -601,7 +607,7 @@ cases:
   source:
     type: standard
     ref: "[NIST-B8] British thermal unit_IT to J, 1.055 056 E+03; kWh to J, 3.6 E+06"
-    confirmed_by: "[ESTAT]/[APS-E] 1 toe = 1e7 kcal_IT = 41.868 GJ, i.e. 1 cal_IT = 4.1868 J, from which Btu_IT = 4.1868 x 453.59237 x 5/9 = 1055.05585262 J"
+    confirmed_by: "[ESTAT] (and [APS-E], assumed) 1 toe = 1e7 kcal_IT = 41.868 GJ, i.e. 1 cal_IT = 4.1868 J, from which Btu_IT = 4.1868 x 453.59237 x 5/9 = 1055.05585262 J"
   hand_calculation: >-
     3.6e6 / 1055.05585262 = 3412.141633 Btu. The tolerance (2e-7) covers the
     7-figure NIST value 1055.056 J, which is 1.4e-7 above the exact IT value.
@@ -629,7 +635,7 @@ cases:
   source:
     type: published_table
     ref: "[ESTAT] 1 toe = 41.868 GJ"
-    confirmed_by: "[APS-E] IEA toe = 1e7 kcal_IT = 41.868 GJ"
+    confirmed_by: "[APS-E] IEA toe = 1e7 kcal_IT = 41.868 GJ (assumed: page refused a re-check, HTTP 403, 31 Dec 2026)"
   hand_calculation: >-
     41.868 GJ. The module defines 1 TOE as 3.968e7 Btu (rounded, documented in
     registry.py as 0.008 % low); 3.968e7 x 1055.056 J = 41.8646 GJ, within the
@@ -1179,17 +1185,19 @@ cases:
     confirmed_by: "Function docstring: refuse out-of-range queries"
   hand_calculation: "ValueError."
 
-- id: interp-table-nan-gives-nan
+- id: interp-table-nan-refused
+  renamed_from: [interp-table-nan-gives-nan]
   function: assetutilities.math_helpers:table_interp_1d
   call: assetutilities.math_helpers:table_interp_1d
   kwargs: {x: .nan, xs: [1.0, 2.0, 3.0], ys: [10.0, 20.0, 40.0]}
-  expected: {y: .nan}
-  units: {x: "-", xs: "-", ys: "-", y: "-"}
+  raises: ValueError
+  raises_match: "(?<![\\w.])x\\b.*finite"
+  units: {x: "-", xs: "-", ys: "-"}
   source:
     type: hand_calculation
-    ref: "Explicit NaN rule in table_interp_1d (math_helpers.py:76, if math.isnan(x): return math.nan); without it every comparison with NaN is False and the lookup would return a table value"
-    confirmed_by: "Function docstring: NaN gives NaN"
-  hand_calculation: "NaN in, NaN out (not the last table value)."
+    ref: "table_interp_1d docstring: interpolate a finite real query; the query passes _checks.require_finite (#447, which replaced the earlier NaN-in, NaN-out rule)"
+    confirmed_by: "tests/test_math_helpers.py::test_table_interpolation_rejects_nan_query"
+  hand_calculation: "NaN is not a finite real query: ValueError naming x (not NaN, not a table value)."
 
 - id: interp-table-numpy-uint16-values
   function: assetutilities.math_helpers:table_interp_1d
