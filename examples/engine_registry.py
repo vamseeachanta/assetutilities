@@ -23,7 +23,7 @@ def run_example(output_folder: str) -> dict:
             "text": "alpha beta",
             "default": {
                 "log_level": "INFO",
-                "config": {"overwrite": {"output": True}},
+                "config": {"overwrite": {"output": False}},
             },
         },
         embed=True,
