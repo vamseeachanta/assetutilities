@@ -23,10 +23,10 @@ What counts as stated:
   Only numeric return annotations (and none) are checked.
 - **Reference.** The docstring has a nonempty section headed ``Reference``,
   ``References``, ``Ref``, ``Source`` or ``Standard``. Inside an argument
-  description a reference block ends at the next argument entry or section
-  heading, even an indented one. The first entry for each parameter in the
-  signature starts its description regardless of indentation. This includes
-  parameters named ``source`` or ``reference``.
+  description a reference block ends at a section heading or a new parameter
+  aligned with the previous entry. Align the names on the left, or align
+  their colons and start the name to the left of the reference heading.
+  Parameters can themselves be named ``source`` or ``reference``.
   A bare reference heading with a NumPy underline or a colon at column zero
   starts a separate section. Reference text cannot supply an argument or
   return unit. A docstring can also cite a
@@ -249,14 +249,19 @@ def states_reference(doc: str, sections: dict[str, list[str]] | None = None) -> 
 def _sections(
     doc: str, signature: inspect.Signature = inspect.Signature()
 ) -> dict[str, list[str]]:
-    """Split cleaned Google or NumPy text, optionally with an inspected signature."""
+    """Split cleaned Google or NumPy text, optionally with an inspected signature.
+
+    Empty text gives an empty summary. Non-text input or a signature of
+    any type other than ``inspect.Signature`` raises ``TypeError``.
+    """
     if not isinstance(signature, inspect.Signature):
         raise TypeError("signature must be an inspect.Signature")
     parameters = signature.parameters
     out: dict[str, list[str]] = {"summary": []}
     current = "summary"
     in_args = False
-    entry_indent = None
+    entry_indent = entry_end = None
+    reference_indent = 0
     lines = str.splitlines(doc)  # require text even for an empty input
     for i, line in enumerate(lines):
         if set(line.strip()) == {"-"}:  # NumPy underline
@@ -275,7 +280,7 @@ def _sections(
             }.get(name, name)
             out.setdefault(current, [])
             in_args = current == "args"
-            entry_indent = None
+            entry_indent = entry_end = None
             continue
 
         indent = len(line) - len(line.lstrip())
@@ -284,20 +289,25 @@ def _sections(
             if underlined or (indent == 0 and line.rstrip().endswith(":")):
                 in_args = False
 
-        # Aligned colons can put the next parameter farther right. A citation
-        # repeating a name cannot reopen a previously documented parameter.
         if in_args and (entry := _ARGUMENT.match(line)):
             name = entry["name"]
             key = f"arg:{name}"
-            # Standalone reference checks have no parameter names to consult.
+            # A citation can name a later parameter. Resume at an aligned
+            # row, ignoring even a matching colon inside the citation.
+            at_entry = (
+                current != "references"
+                or indent == entry_indent
+                or (indent < reference_indent and entry.end() == entry_end)
+            )
             inferred = not parameters and (entry_indent is None or indent <= entry_indent)
-            if key not in out and (name in parameters or inferred):
+            if at_entry and key not in out and (name in parameters or inferred):
                 current = key
-                entry_indent = indent
+                entry_indent, entry_end = indent, entry.end()
                 out[current] = [line[entry.end() :]]
                 continue
         if reference:
             current = "references"
+            reference_indent = indent
             out.setdefault(current, []).append(reference.group(1) or "")
             continue
         if current.startswith("arg:") and line.strip() and indent <= entry_indent:
@@ -696,8 +706,12 @@ def test_aligned_parameter_colons_keep_citation_units_out_of_the_rate(monkeypatc
             "Annual discount rate.",
             "Budget memo.\n                  discount_rate: Costs in USD.",
         ),
+        (
+            "Present value in USD.",
+            "Budget memo.\n                  discount_rate: Costs in USD.",
+        ),
     ],
-    ids=["after-npv", "after-rate", "repeated-name-in-citation"],
+    ids=["after-npv", "after-rate", "repeated-name-in-citation", "name-before-rate"],
 )
 def test_aligned_arguments_after_a_reference_keep_their_own_units(
     monkeypatch, after, citation
@@ -719,6 +733,36 @@ def test_aligned_arguments_after_a_reference_keep_their_own_units(
     with_unit = doc.replace("rate.", "rate as a fraction.")
     monkeypatch.setattr(annual_equivalent_cost, "__doc__", with_unit)
     assert check(annual_equivalent_cost) == []
+
+
+@pytest.mark.parametrize("indent", [7, 12], ids=["shallow", "deep"])
+@pytest.mark.parametrize(
+    ("first", "later", "unit"),
+    [
+        ("costs: Cash flows in USD.", "discount_rate", "fraction"),
+        # In the deeper case the two colons line up despite the indentation.
+        ("discount_rate: Annual rate as a fraction.", "costs", "USD"),
+    ],
+)
+def test_google_citation_cannot_document_a_later_argument(
+    monkeypatch, first, later, unit, indent
+):
+    from assetutilities.calculations.lifecycle_cost import net_present_value
+
+    doc = (
+        "Return the net present value in USD.\n\nArgs:\n"
+        f"    {first}\n"
+        "        Source: Budget memo.\n"
+        f"{' ' * indent}{later}: Costs in USD.\n"
+    )
+    for entry in ("", f"    {later}: Annual estimate.\n"):
+        monkeypatch.setattr(net_present_value, "__doc__", doc + entry)
+        assert check(net_present_value) == [f"{later}: no unit"]
+
+    doc = doc.replace("Costs in USD.", "See appendix.")
+    doc += f"    {later}: Annual estimate ({unit}).\n"
+    monkeypatch.setattr(net_present_value, "__doc__", doc)
+    assert check(net_present_value) == []
 
 
 def test_arguments_after_an_indented_reference_are_still_read():
