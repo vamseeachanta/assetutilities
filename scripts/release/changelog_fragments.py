@@ -50,17 +50,21 @@ VERSION = re.compile(
 # (GFM 5.1, 5.2), so strip every container marker and all indentation before looking
 # for one. Code blocks are not exempt: a heading-shaped line is refused wherever it is,
 # so no nesting of containers and fences can hide a heading from the check.
-CONTAINER = re.compile(r"[ \t]*(?:>|[-+*](?=[ \t]|$)|[0-9]{1,9}[.)](?=[ \t]|$))")
+CONTAINER = re.compile(r">|[-+*](?=[ \t]|$)|[0-9]{1,9}[.)](?=[ \t]|$)")
 ATX = re.compile(r"#{1,6}(?:[ \t]|$)")
 SETEXT = re.compile(r"(?:=+|-+)[ \t]*")
 
 
 def _block_content(line: str) -> str:
-    """The line without leading indentation, list markers and block-quote markers."""
+    """Strip containers from one Markdown line, preserving a Setext underline."""
     while True:
+        line = line.lstrip(" \t")
+        # Even a single '-' after a quote marker can underline a paragraph.
+        if SETEXT.fullmatch(line):
+            return line
         match = CONTAINER.match(line)
         if not match:
-            return line.lstrip(" \t")
+            return line
         line = line[match.end():]
 
 
@@ -88,14 +92,14 @@ def fragment_paths(directory: Path) -> list[Path]:
 
 
 def read_fragment(path: Path) -> Fragment:
-    """Read and validate one fragment; raise FragmentError naming the file."""
+    """Validate a UTF-8 Markdown fragment path, accepting LF, CRLF and CR."""
     if not NAME.match(path.name):
         raise FragmentError(f"{path.name}: name a fragment <issue>-<short-name>.md (letters, digits, '.', '_', '-')")
     try:
-        raw = path.read_bytes().decode("utf-8")
+        # Universal newlines give validation and folding the same logical lines.
+        text = path.read_text(encoding="utf-8").strip("\n")
     except UnicodeDecodeError as exc:
         raise FragmentError(f"{path.name}: not UTF-8 ({exc.reason})") from exc
-    text = raw.replace("\r\n", "\n").strip("\n")
     if not text.strip():
         raise FragmentError(f"{path.name}: empty")
     lines = text.split("\n")
@@ -111,8 +115,7 @@ def read_fragment(path: Path) -> Fragment:
             raise FragmentError(f"{path.name}:{number}: conflict marker")
         content = _block_content(line)
         previous = lines[number - 2] if number > first + 1 else ""
-        underlined = previous.strip() and (
-            SETEXT.fullmatch(line.lstrip(" \t")) or SETEXT.fullmatch(content))
+        underlined = previous.strip() and SETEXT.fullmatch(content)
         if ATX.match(content) or underlined:
             raise FragmentError(f"{path.name}:{number}: no further headings; fold places the entry under its section")
     return Fragment(path, text)

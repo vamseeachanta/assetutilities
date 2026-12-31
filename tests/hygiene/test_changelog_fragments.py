@@ -157,6 +157,26 @@ def test_bad_fragments_are_refused_and_nothing_changes(tmp_path: Path, name: str
     assert (root / "changelog.d" / "5000-good.md").exists()
 
 
+@pytest.mark.parametrize("args", [
+    ("check",),
+    ("fold", "--version", "0.3.0", "--date", "2028-02-29"),
+], ids=["check", "fold"])
+@pytest.mark.parametrize("fragment", [
+    b"- entry\n  > [0.3.0]\n  > -\n",
+    b"- entry\n  > > [0.3.0]\n  > > - \t\n",
+    b"- entry\r\r## [0.3.0]\r",
+    b"- entry\r\n  [0.3.0]\r  ===\n",
+], ids=["quoted-dash", "nested-dash", "bare-cr", "mixed-endings"])
+def test_hidden_heading_preserves_files(tmp_path: Path, fragment: bytes, args: tuple[str, ...]) -> None:
+    root = repo(tmp_path, {"first.md": "- keep\n"})
+    (root / "changelog.d/second.md").write_bytes(fragment)
+    before = {path: path.read_bytes() for path in root.rglob("*.md")}
+    result = run(root, *args)
+    assert result.returncode == 1
+    assert "second.md:3: no further headings" in result.stderr
+    assert {path: path.read_bytes() for path in root.rglob("*.md")} == before
+
+
 def test_release_fold_refuses_a_heading_indented_inside_a_list_item(tmp_path: Path) -> None:
     """The second reader's case: four spaces before '##' gave a second 0.3.0 heading."""
     root = repo(tmp_path, {"5100-a.md": "- entry\n\n    ## [0.3.0]\n"})
