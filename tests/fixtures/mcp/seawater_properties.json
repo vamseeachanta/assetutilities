@@ -1,6 +1,7 @@
 {
   "tool": "seawater_properties",
   "function": "assetutilities.constants.seawater.seawater_density, seawater_dynamic_viscosity, seawater_kinematic_viscosity",
+  "coefficient_source": "Cases 2 to 4 use the ten extended coefficients from OpenPNM 3.4.1, openpnm.models.phase.viscosity.water_correlation, with t in degrees Celsius for both the pure-water term (Sharqawy et al. 2010, Eq. 23) and the salinity correction (Eq. 22).",
   "comparator": "published-table and closed-form",
   "comparator_note": "Case 1 is the ITTC 7.5-02-01-03 table point quoted in issue #285. Cases 2 to 4 are the published equations written out in the fixture generator, not output of the code under test; they guard the port, not the physics.",
   "cases": [
