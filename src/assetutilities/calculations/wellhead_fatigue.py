@@ -129,12 +129,12 @@ def accumulate_fatigue_damage(
     Reference: derived here, the linear Palmgren-Miner sum
     D = sum(n_i / N_fi), each term from :func:`annual_fatigue_damage`.
     """
-    fractions = []
+    validated = []
     for i, (n_applied, n_f) in enumerate(blocks):
         _checks.require_non_negative(f"blocks[{i}] n_applied", n_applied)
         _checks.require_positive(f"blocks[{i}] n_f", n_f)
-        fractions.append(annual_fatigue_damage(n_applied, n_f))
-    return damage_sum(fractions)
+        validated.append((n_applied, n_f))
+    return damage_sum(validated)
 
 
 def sweeney_effective_stress(

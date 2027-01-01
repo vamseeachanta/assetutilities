@@ -14,6 +14,11 @@ class TestLinearInterpolation:
         with pytest.raises(ValueError, match="outside"):
             linear_interp(x=3.0, x0=1.0, y0=2.0, x1=2.0, y1=4.0)
 
+    def test_extrapolation_requires_boolean(self):
+        from assetutilities.math_helpers import linear_interp
+        with pytest.raises(ValueError, match="allow_extrapolation"):
+            linear_interp(12, 0, 100, 10, 50, allow_extrapolation="false")
+
     def test_extrapolation_allowed(self):
         from assetutilities.math_helpers import linear_interp
         with pytest.warns(UserWarning, match="outside"):

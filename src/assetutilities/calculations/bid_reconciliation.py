@@ -96,13 +96,17 @@ def _exact_input(name: str, value: object, check=_checks.require_finite) -> Frac
     to 2**53); any other number is checked by ``check`` and taken at its
     shortest decimal form. A value beyond the float range raises.
     """
-    if _is_exact(value):
+    kind = getattr(getattr(value, "dtype", None), "kind", None)
+    # NumPy durations can register as integers. Let the shared check refuse them.
+    if kind not in ("m", "M") and _is_exact(value):
         # Python ints, so fixed-width parts (numpy.int64) cannot overflow later
         exact = Fraction(int(value.numerator), int(value.denominator))
         _as_float(name, exact)  # range first, so ``check`` cannot overflow
         check(name, value)
         return exact
-    return _exact(check(name, value))
+    number = check(name, value)
+    # Widening a NumPy scalar changes its shortest decimal representation.
+    return Fraction(str(value)) if kind == "f" else _exact(number)
 
 
 def _scores(values: Mapping[str, Fraction]) -> dict:
@@ -126,7 +130,17 @@ def _score_float(name: str, score) -> float:
     return _as_float(name, score)
 
 
+def _require_mapping(name: str, value: object, *, items: bool = False) -> None:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{name} must be a mapping")
+    if items:
+        for code in value:
+            if not isinstance(code, str):
+                raise ValueError(f"{name}[{code!r}] item code must be a string")
+
+
 def _validated_rates(rates: Mapping[str, float]) -> dict:
+    _require_mapping("rates", rates)
     if len(rates) < 2:
         raise ValueError(f"rates must hold at least two vendors, got {len(rates)}")
     return {v: _exact_input(f"rates[{v!r}]", r) for v, r in rates.items()}
@@ -207,6 +221,8 @@ def reconcile_bid_tab(
     limit = _exact_input("z_limit", z_limit, _checks.require_positive)
     rel = _exact_input("rel_tolerance", rel_tolerance, _checks.require_non_negative)
     tol = _exact_input("abs_tolerance", abs_tolerance, _checks.require_non_negative)
+    _require_mapping("boq", boq, items=True)
+    _require_mapping("quotes", quotes)
     quantities = {i: _exact_input(f"boq[{i!r}]", q, _checks.require_non_negative)
                   for i, q in boq.items()}
 
@@ -214,6 +230,7 @@ def reconcile_bid_tab(
     rates_by_item: dict[str, dict[str, Fraction]] = {}
     rates_given: dict[str, dict[str, object]] = {}
     for vendor, lines in quotes.items():
+        _require_mapping(f"quotes[{vendor!r}]", lines, items=True)
         total = Fraction(0)
         for item, line in lines.items():
             field = f"quotes[{vendor!r}][{item!r}]"

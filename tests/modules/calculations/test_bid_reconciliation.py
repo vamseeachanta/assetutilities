@@ -313,3 +313,40 @@ def test_a_float_line_does_not_round_an_integer_total(zero):
                                  rel_tolerance=0)["arithmetic"]
     assert (entry["expected"], entry["difference"]) == (n, -1)
     assert entry["quoted"] - entry["expected"] == entry["difference"]
+
+
+def test_float32_rates_keep_shortest_decimal_for_outliers():
+    np = pytest.importorskip("numpy")
+    rates = dict(zip("XYZ", np.array([49999.99, 50000, 50000.06], dtype=np.float32)))
+    # Iglewicz and Hoaglin (1993), median 50000, MAD 0.01, 0.6745 * 6.
+    assert modified_z_scores(rates)["Z"] == 4.047
+    quotes = {v: {"A": (r, r)} for v, r in rates.items()}
+    outlier, = reconcile_bid_tab({"A": 1}, quotes)["outliers"]
+    assert (outlier["vendor"], outlier["z_score"]) == ("Z", 4.047)
+
+
+@pytest.mark.parametrize("call, field", [
+    (lambda: modified_z_scores(None), "rates"),
+    (lambda: reconcile_bid_tab(None, {}), "boq"),
+    (lambda: reconcile_bid_tab(BOQ, None), "quotes"),
+    (lambda: reconcile_bid_tab(BOQ, {"X": None}), r"quotes\['X'\]"),
+])
+def test_missing_mapping_names_field(call, field):
+    with pytest.raises(ValueError, match="^" + field):
+        call()
+
+
+@pytest.mark.parametrize("days", [2, "NaT"])
+def test_duration_is_not_a_quantity(days):
+    np = pytest.importorskip("numpy")
+    with pytest.raises(ValueError, match=r"^boq\['A'\]"):
+        reconcile_bid_tab({"A": np.timedelta64(days, "D")}, {"X": {"A": (2, 4)}})
+
+
+@pytest.mark.parametrize("boq, quotes, field", [
+    ({"A": 1, 2: 4}, {"X": {}}, r"boq\[2\]"),
+    ({}, {"X": {"A": (1, 1), 2: (4, 4)}}, r"quotes\['X'\]\[2\]"),
+])
+def test_non_string_item_code_names_field(boq, quotes, field):
+    with pytest.raises(ValueError, match="^" + field):
+        reconcile_bid_tab(boq, quotes)
