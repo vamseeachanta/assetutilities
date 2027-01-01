@@ -309,6 +309,32 @@ class MetricDefinitionStore:
                 f"no registered definition for ({metric_id!r}, {definition_version!r})"
             )
 
+    def matches_observation(self, observation: dict[str, Any]) -> bool:
+        """Require a complete observation dict for an exact registered version.
+
+        Rebuild the observation with make_metric_observation so that value,
+        uncertainty and evidence use the same domain at both admission points.
+        """
+        if not isinstance(observation, dict):
+            return False
+        definition = self.get_by_id(observation.get("metric_definition_id"))
+        if definition is None:
+            return False
+        try:
+            expected = make_metric_observation(
+                definition=definition,
+                run_id=observation["run_id"],
+                value=observation["value"],
+                quality_state=observation["quality_state"],
+                derivation_evidence=observation["derivation_evidence"],
+                uncertainty=observation["uncertainty"],
+            )
+        except (KeyError, TypeError, MetricsError, identity.IdentityError):
+            return False
+        return all(observation.get(key) == expected[key] for key in (
+            "algorithm_id", "metric_definition_version", "metric_observation_id"
+        ))
+
     def versions(self, metric_id: Any) -> tuple:
         """Return all registered ``definition_version`` values for ``metric_id``."""
         return tuple(v for (m, v) in self._by_key if m == metric_id)
@@ -518,25 +544,7 @@ def population_eligible(
         return False
     if run_algorithm_id != observation.get("algorithm_id"):
         return False
-    if store is None:
-        return False
-    definition = store.get_by_id(observation.get("metric_definition_id"))
-    if definition is None or definition["algorithm_id"] != run_algorithm_id:
-        return False
-    if definition["definition_version"] != observation.get("metric_definition_version"):
-        return False
-    try:
-        expected = make_metric_observation(
-            definition=definition,
-            run_id=observation["run_id"],
-            value=observation["value"],
-            quality_state=observation["quality_state"],
-            derivation_evidence=observation["derivation_evidence"],
-            uncertainty=observation["uncertainty"],
-        )
-        return observation["metric_observation_id"] == expected["metric_observation_id"]
-    except (KeyError, MetricsError, identity.IdentityError):
-        return False
+    return store is not None and store.matches_observation(observation)
 
 
 def assert_population_admissible(terminal_status: str | None, surface: str) -> bool:

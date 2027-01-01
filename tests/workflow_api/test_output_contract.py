@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -214,7 +215,7 @@ def test_undeclared_semantic_canonicalizer_fails_closed():
     decl = {
         "canonicalizer_id": "sortcols",
         "canonicalizer_version": "1.0.0",
-        "raw_hash": _digest("raw"),
+        "raw_hash": _digest("x"),
         "semantic_hash": _digest("sem"),
         "explicit_approval": "owner@ok",
     }
@@ -698,3 +699,258 @@ def _load_fold():
     finally:
         del sys.modules[spec.name]
     return module.fold
+
+
+@pytest.mark.parametrize("bad", [None, "unknown", "g" * 64])
+def test_invalid_digests_never_establish_equality(bad):
+    with pytest.raises(identity.OutputMismatchError):
+        output_contract.assert_output_equality(bad, bad)
+
+
+def _load_output(load):
+    return _curated_output(refs=(f"load_kN\n{load}\n",), media_type="text/csv")
+
+
+def test_null_contribution_still_counts_the_load():
+    for load, prefix in [(100, "b0b6724b"), (200, "4a3a7a55")]:
+        record = dict(_load_output(load), digest_contribution=None)
+        result = output_contract.output_equality_digest([record])
+        assert result["input_digest_count"] == 1
+        assert result["digest"].startswith(prefix)
+
+
+@pytest.mark.parametrize("contribution", ["excluded", "typo"])
+def test_digest_rejects_undeclared_exclusion(contribution):
+    record = dict(_load_output(100), digest_contribution=contribution)
+    with pytest.raises(output_contract.OutputContractError):
+        output_contract.output_equality_digest([record])
+
+
+def test_semantic_declaration_is_bound_to_current_load():
+    declaration = {
+        "canonicalizer_id": "sortcols",
+        "canonicalizer_version": "1",
+        "raw_hash": _digest("load_kN\n100\n"),
+        "semantic_hash": _digest("load_kN\n100\n"),
+        "explicit_approval": True,
+    }
+    with pytest.raises(output_contract.OutputContractError, match="raw_hash"):
+        output_contract.output_equality_digest(
+            [_load_output(200)], semantic_canonicalizer=declaration
+        )
+    declaration["raw_hash"] = declaration["semantic_hash"] = _digest("load_kN\n200\n")
+    result = output_contract.output_equality_digest(
+        iter([_load_output(200)]), semantic_canonicalizer=declaration
+    )
+    assert result["digest"].startswith("dd72f346")
+
+
+def test_digest_requires_artifact_evidence():
+    with pytest.raises(output_contract.OutputContractError, match="artifact_refs"):
+        output_contract.output_equality_digest([dict(_load_output(100), artifact_refs=[])])
+
+
+@pytest.mark.parametrize("depth", [float("nan"), float("inf"), -float("inf")])
+def test_numeric_depth_must_be_finite(depth):
+    with pytest.raises(output_contract.OutputContractError, match="depth_m"):
+        output_contract.assert_payload_conforms(_schema(), {"depth_m": depth})
+
+
+def test_failure_signature_preserves_stress_units():
+    def signature(unit):
+        return output_contract.failure_signature(
+            phase="solve", code="overload", detail=f"stress = 2 {unit}"
+        )
+
+    assert signature("N/m2") != signature("N/mm2")
+
+
+@pytest.mark.parametrize("digests", [[None], [_digest("log"), "bad"], _digest("log")])
+def test_diagnostics_require_individual_digests(digests):
+    record = dict(
+        failure_phase="solve", failure_code="E1",
+        failure_signature=output_contract.failure_signature(phase="solve", code="E1"),
+        curated_diagnostic_digests=digests, replay_evidence="log",
+    )
+    with pytest.raises(output_contract.OutputContractError, match="diagnostic"):
+        output_contract.make_failure_normalization(**record)
+    with pytest.raises(output_contract.OutputContractError, match="diagnostic"):
+        output_contract.assert_status_requirements("reproducible_failure", record)
+
+
+_INVALID_NUMBERS = (
+    True, np.bool_(False), np.ma.masked, None, np.nan, np.timedelta64(1, "ns"),
+    np.datetime64("2026-01-01"), 1j,
+)
+_INVALID_TEXT = (*_INVALID_NUMBERS, np.int32(3))
+
+
+@pytest.mark.parametrize("field", output_contract.FAILURE_NORMALIZATION_REQUIRED)
+@pytest.mark.parametrize("stage", ["construct", "status"])
+def test_failure_record_requires_valid_evidence_at_both_stages(field, stage):
+    record = dict(
+        failure_phase="solve", failure_code="overload", failure_signature="fsig-1:abc",
+        curated_diagnostic_digests=[_digest("log")], replay_evidence="log",
+    )
+    invalid = (
+        *_INVALID_TEXT, " \t\u202f", "", np.array([1, 2]),
+        datetime(2026, 1, 1), timedelta(seconds=1), [], (), {}, [True],
+        {"log": [None, " "]}, {"seed": 7, "log": np.nan},
+    )
+    for value in invalid:
+        bad = {**record, field: value}
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            if stage == "construct":
+                output_contract.make_failure_normalization(**bad)
+            else:
+                output_contract.assert_status_requirements("reproducible_failure", bad)
+    if stage == "status":
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            output_contract.assert_status_requirements(
+                "reproducible_failure", {k: v for k, v in record.items() if k != field}
+            )
+
+
+def test_success_must_omit_even_a_falsy_failure_signature():
+    for value in (None, "", False, np.ma.masked, np.array([1, 2])):
+        with pytest.raises(output_contract.OutputContractError, match="failure_signature"):
+            output_contract.assert_status_requirements("succeeded", {"failure_signature": value})
+
+
+def test_status_requires_terminal_text_and_a_record_dict():
+    for value in (np.array("succeeded"), " ", *_INVALID_TEXT):
+        with pytest.raises(output_contract.OutputContractError, match="status"):
+            output_contract.assert_status_requirements(value, {})
+        with pytest.raises(output_contract.OutputContractError, match="record"):
+            output_contract.assert_status_requirements("succeeded", value)
+
+
+@pytest.mark.parametrize("field", ["rule_id", "justification"])
+def test_exclusion_requires_nonblank_text_at_construction_and_replay(field):
+    for bad in (" ", "\t\n\u3000", "", *_INVALID_TEXT):
+        rule = {"rule_id": "r", "justification": "presentation only"}
+        rule[field] = bad
+        changes = dict(digest_contribution="excluded", exclusion_rule=rule)
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            _curated_output(**changes)
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            output_contract.output_equality_digest([dict(_curated_output(), **changes)])
+
+
+@pytest.mark.parametrize("kind", ["number", "integer"])
+def test_numeric_fields_require_finite_scalars_and_accept_numpy_integers(kind):
+    schema = _schema(fields={"depth_m": kind, "name": "string"})
+    assert output_contract.assert_payload_conforms(schema, {"depth_m": np.int32(3)})
+    with pytest.raises(output_contract.OutputContractError, match="missing required field"):
+        output_contract.assert_payload_conforms(schema, {"name": "A"})
+    for bad in (*_INVALID_NUMBERS, "3m", "2026-01-01", "12:00", np.float32("inf")):
+        with pytest.raises(output_contract.OutputContractError, match="depth_m"):
+            output_contract.assert_payload_conforms(schema, {"depth_m": bad})
+
+
+@pytest.mark.parametrize("left,right", [
+    ("stress = 2 N /m2", "stress = 2 N /mm2"),
+    ("rate = 2 /s", "rate = 2 /min"),
+    ("2 /s", "2 /min"),
+    ("pressure = 2.5e-3 kN  /m²", "pressure = 2.5e-3 kN  /mm²"),
+    ("D = 2 m² /s", "D = 2 m² /h"),
+    ("rate = 2 N /m2/s", "rate = 2 N /mm2/s"),
+    ("rate = 2 N /m2 /s", "rate = 2 N /m2 /h"),
+    ("q = 2 kg m /s", "q = 2 kg m /h"),
+    ("M = 2 kN·m /s", "M = 2 kN·m /h"),
+    ("M = 2 kN⋅m /s", "M = 2 kN⋅m /h"),
+    ("flux = 2 W/m² /K", "flux = 2 W/m² /C"),
+    ("M = 2 N.m /s", "M = 2 N.m /h"),
+    ("M = 2 kN*m /s", "M = 2 kN*m /h"),
+    ("D = 2 m²\u202f/s", "D = 2 m²\u202f/h"),
+    ("M = 2\u00a0kN * m /s", "M = 2\u00a0kN * m /h"),
+    ("2\u00a0/s", "2\u00a0/h"),
+    ("k = 2 W /m.K", "k = 2 W /mm.K"),
+    ("h = 2 W /m2.K", "h = 2 W /mm2.K"),
+    ("mu = 2 kg /m.s", "mu = 2 kg /m.h"),
+    ("q = 2 m3 /s.m", "q = 2 m3 /h.m"),
+    ("2 kg /m-s", "2 kg /m-h"),
+    ("2 at /s", "2 at /h"),
+    ("h [W /m2.K] = 2", "h [W /mm2.K] = 2"),
+    ("stress [N /m2] = 2", "stress [N /mm2] = 2"),
+    ("Q [m³ /s] = 2", "Q [m³ /h] = 2"),
+    ("stress = 2, units = N /m2", "stress = 2, units = N /mm2"),
+    ("flux [N /m2/s] = 2", "flux [N /mm2/s] = 2"),
+    ("flux = 2 /m²/s", "flux = 2 /mm²/s"),
+    ("units = N /m2/s", "units = N /mm2/s"),
+    ("units = /m²/s", "units = /mm²/s"),
+    ("h = 2 [W /m2.K]", "h = 2 [W /mm2.K]"),
+    ("stress = 2 [N /m2]", "stress = 2 [N /mm2]"),
+    ("M = 2 (N.m) /s", "M = 2 (N.m) /h"),
+    ("P = 2 MPa(g) /s", "P = 2 MPa(g) /h"),
+    ("Q = 2 m³(STP) /s", "Q = 2 m³(STP) /h"),
+    ("rate = 2 (/s)", "rate = 2 (/h)"),
+    ("q = 2 [W /(m².K)] /s", "q = 2 [W /(m².K)] /h"),
+])
+def test_failure_signature_keeps_spaced_denominators(left, right):
+    args = dict(phase="solve", code="overload")
+    assert output_contract.failure_signature(**args, detail=left) != (
+        output_contract.failure_signature(**args, detail=right)
+    )
+
+
+@pytest.mark.parametrize("left, right", [
+    ("code 2 at /scratch/u1/job.log", "code 2 at /scratch/u2/job.log"),
+    ("h = 2 [W /m2.K] at /scratch/u1/job.log", "h = 2 [W /m2.K] at /scratch/u2/job.log"),
+    ("cannot read file:///home/user-1/m.yml", "cannot read file:///home/user-2/m.yml"),
+    ("stress = 2 N /m2 in file:///tmp/a and /opt/results/a",
+     "stress = 2 N /m2 in file:///home/user/b and /var/log/b"),
+])
+def test_failure_signature_normalizes_paths(left, right):
+    args = dict(phase="solve", code="overload")
+    assert output_contract.failure_signature(**args, detail=left) == (
+        output_contract.failure_signature(**args, detail=right)
+    )
+
+
+def test_failure_signature_keeps_the_dotted_unit_but_strips_the_log_path():
+    args = dict(phase="solve", code="overload")
+    recorded = output_contract.failure_signature(
+        **args, detail="h = 2 W /m2.K at /scratch/u1/job.log"
+    )
+    moved = output_contract.failure_signature(
+        **args, detail="h = 2 W /m2.K at /scratch/u2/job.log"
+    )
+    changed = output_contract.failure_signature(
+        **args, detail="h = 2 W /mm2.K at /scratch/u2/job.log"
+    )
+    assert recorded == moved
+    assert moved != changed
+
+
+@pytest.mark.parametrize("quantity", ["time = 2 s", "rate = 2 N /m2 /s"])
+def test_failure_signature_normalizes_paths_immediately_after_units(quantity):
+    args = dict(phase="solve", code="overload")
+    assert output_contract.failure_signature(**args, detail=f"{quantity} /tmp/a") == (
+        output_contract.failure_signature(**args, detail=f"{quantity} /home/user/b")
+    )
+
+
+@pytest.mark.parametrize("detail", ["value = 2e-3 {}", "M = 2 N.m ({})"])
+def test_failure_signature_strips_paths_outside_the_quantity(detail):
+    args = dict(phase="solve", code="overload")
+    assert output_contract.failure_signature(**args, detail=detail.format("/a/b")) == (
+        output_contract.failure_signature(**args, detail=detail.format("/c/d"))
+    )
+
+
+@pytest.mark.parametrize("field", ["phase", "code", "detail", "frames"])
+def test_failure_signature_rejects_invalid_inputs(field):
+    for bad in (" \t", *_INVALID_TEXT):
+        args = dict(phase="solve", code="overload", detail="stress = 2 N /m2")
+        args[field] = bad
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            output_contract.failure_signature(**args)
+
+
+@pytest.mark.parametrize("field", ["module", "func", "file", "filename", "name"])
+def test_failure_signature_refuses_invalid_frame_text(field):
+    for bad in (" \t", *_INVALID_TEXT):
+        frame = {"module": "solver", field: bad}
+        with pytest.raises(output_contract.OutputContractError, match=field):
+            output_contract.failure_signature(phase="solve", code="overload", frames=[frame])

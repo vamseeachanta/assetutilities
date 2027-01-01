@@ -7,8 +7,8 @@ This module implements the on-main
 ``identity.output_equality`` + ``failure_policy`` blocks. It OWNS the
 ``output_equality_digest`` (which #3428 references while owning the
 ``mismatch -> reject_without_mutation`` POLICY, reused verbatim here via
-:func:`identity.assert_output_equality`). It is stdlib-only (``hashlib``, ``re``
-plus :mod:`identity`), matching :mod:`envelope`, :mod:`identity`, :mod:`artifact`.
+:func:`identity.assert_output_equality`). It uses :mod:`identity` for canonical serialization
+and :mod:`assetutilities.calculations._checks` for numeric validation.
 
 Design invariants (from the approved+remediated #3431 plan):
 
@@ -51,9 +51,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 import hashlib
+import numbers
 import re
 
-from assetutilities.workflow_api import identity
+from assetutilities.calculations._checks import require_finite
+from assetutilities.workflow_api import identity, metrics
 
 # ---- on-main contract constants -------------------------------------------
 DATASET_TABLE = "outputs"
@@ -83,10 +85,9 @@ SEMANTIC_EXCEPTION_REQUIRED = (
 )
 
 # Failure normalization required set (verbatim from failure_policy.normalization_requires).
+_FAILURE_TEXT_FIELDS = ("failure_phase", "failure_code", "failure_signature")
 FAILURE_NORMALIZATION_REQUIRED = (
-    "failure_phase",
-    "failure_code",
-    "failure_signature",
+    *_FAILURE_TEXT_FIELDS,
     "curated_diagnostic_digests",
     "replay_evidence",
 )
@@ -118,7 +119,7 @@ def is_curated_label(label: Any) -> bool:
     An unlabeled or unknown output defaults to EXCLUDED (fail-closed): it is never
     recorded and never contributes to the equality digest.
     """
-    return label in CURATED_LABELS
+    return isinstance(label, str) and label in CURATED_LABELS
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +157,7 @@ def _validate_artifact_refs(artifact_refs: Any) -> list[dict[str, Any]]:
 
 
 def _validate_exclusion_rule(rule: Any) -> dict[str, str]:
-    """A digest exclusion is permitted ONLY via a declared + justified rule."""
+    """Require a dict with nonblank text for both rule_id and justification."""
     if not isinstance(rule, dict):
         raise OutputContractError(
             "digest_contribution 'excluded' requires a declared exclusion_rule dict "
@@ -164,10 +165,10 @@ def _validate_exclusion_rule(rule: Any) -> dict[str, str]:
         )
     rule_id = rule.get("rule_id")
     justification = rule.get("justification")
-    if not rule_id or not isinstance(rule_id, str):
-        raise OutputContractError("exclusion_rule requires a non-empty 'rule_id'")
-    if not justification or not isinstance(justification, str):
-        raise OutputContractError("exclusion_rule requires a non-empty 'justification'")
+    if not isinstance(rule_id, str) or not rule_id.strip():
+        raise OutputContractError("exclusion_rule requires a nonblank 'rule_id'")
+    if not isinstance(justification, str) or not justification.strip():
+        raise OutputContractError("exclusion_rule requires a nonblank 'justification'")
     return {"rule_id": rule_id, "justification": justification}
 
 
@@ -217,19 +218,7 @@ def make_output_record(
 
     refs = _validate_artifact_refs(artifact_refs)
 
-    if digest_contribution is None:
-        digest_contribution = DIGEST_INCLUDED
-    if digest_contribution not in (DIGEST_INCLUDED, DIGEST_EXCLUDED):
-        raise OutputContractError(
-            f"digest_contribution must be 'included' or 'excluded', got {digest_contribution!r}"
-        )
-    resolved_rule = None
-    if digest_contribution == DIGEST_EXCLUDED:
-        resolved_rule = _validate_exclusion_rule(exclusion_rule)
-    elif exclusion_rule is not None:
-        raise OutputContractError(
-            "exclusion_rule only applies when digest_contribution == 'excluded'"
-        )
+    digest_contribution, resolved_rule = _resolve_contribution(digest_contribution, exclusion_rule)
 
     return {
         "role": role,
@@ -248,14 +237,22 @@ def make_output_record(
     }
 
 
-def _is_digest_eligible(record: dict[str, Any]) -> bool:
-    """A curated output contributes to the equality digest iff it is labelled
-    curated AND its ``digest_contribution`` is ``included``."""
-    if not isinstance(record, dict):
-        raise OutputContractError("output record must be a dict")
-    if not is_curated_label(record.get("curated_label")):
-        return False
-    return record.get("digest_contribution", DIGEST_INCLUDED) == DIGEST_INCLUDED
+def _resolve_contribution(digest_contribution, exclusion_rule):
+    if digest_contribution is None:
+        digest_contribution = DIGEST_INCLUDED
+    if digest_contribution not in (DIGEST_INCLUDED, DIGEST_EXCLUDED):
+        raise OutputContractError(
+            f"digest_contribution must be 'included' or 'excluded', got {digest_contribution!r}"
+        )
+    resolved_rule = None
+    if digest_contribution == DIGEST_EXCLUDED:
+        resolved_rule = _validate_exclusion_rule(exclusion_rule)
+    elif exclusion_rule is not None:
+        raise OutputContractError(
+            "exclusion_rule only applies when digest_contribution == 'excluded'"
+        )
+
+    return digest_contribution, resolved_rule
 
 
 # ---------------------------------------------------------------------------
@@ -263,16 +260,21 @@ def _is_digest_eligible(record: dict[str, Any]) -> bool:
 # ---------------------------------------------------------------------------
 
 def _type_ok(spec: str, value: Any) -> bool:
+    """Check a native field type. Numeric fields require finite real scalars
+    in float range, including NumPy scalars. Integers require integral types.
+    """
     if spec == "any":
         return True
     if spec == "null":
         return value is None
     if spec == "boolean":
         return isinstance(value, bool)
-    if spec == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if spec == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if spec in ("integer", "number"):
+        try:
+            require_finite("value", value)
+        except (ValueError, OverflowError):
+            return False
+        return spec == "number" or isinstance(value, numbers.Integral)
     if spec == "string":
         return isinstance(value, str)
     if spec == "array":
@@ -340,15 +342,39 @@ def output_equality_digest(
     Default (``raw_bytes_sha256``) = ``sha256(identity.canonicalize(sorted list of
     the per-artifact sha256 content_digests of every digest-eligible curated
     output))`` -- a digest-of-sorted-digests, boundary-safe (NOT raw concatenation).
-    Only outputs that are curated AND ``digest_contribution == included`` are counted.
+    Only curated outputs contribute. A missing or null contribution means
+    included. An exclusion needs a nonblank rule ID and justification.
+    Publication separately rejects any uncurated record in its output list.
 
     A semantic canonicalizer is honoured ONLY when fully declared (the five
     :data:`SEMANTIC_EXCEPTION_REQUIRED` fields); its ``semantic_hash`` becomes the
     digest. Undeclared normalization is presentation_only and never alters equality.
-    Returns ``{"algorithm", "version", "digest", "input_digest_count"}``.
+    Raw results include the number of digests. Semantic results instead carry
+    the approval and raw hash, which must match the sorted digest list or,
+    for a single artifact, the artifact's own digest.
     """
+    content_digests = []
+    for record in outputs:
+        if not isinstance(record, dict):
+            raise OutputContractError("output record must be a dict")
+        if not is_curated_label(record.get("curated_label")):
+            continue
+        contribution, _ = _resolve_contribution(
+            record.get("digest_contribution"), record.get("exclusion_rule")
+        )
+        refs = _validate_artifact_refs(record.get("artifact_refs"))
+        if contribution == DIGEST_INCLUDED:
+            content_digests.extend(ref["content_digest"] for ref in refs)
+    ordered = sorted(content_digests)
+    digest = hashlib.sha256(identity.canonicalize(ordered).encode("utf-8")).hexdigest()
+
     if semantic_canonicalizer is not None:
         decl = _validate_semantic_declaration(semantic_canonicalizer)
+        # One file can name its exact bytes. A set must bind the whole sorted list.
+        if decl["raw_hash"] != digest and ordered != [decl["raw_hash"]]:
+            raise OutputContractError("semantic raw_hash does not match the current outputs")
+        if not _is_hex_sha256(decl["semantic_hash"]):
+            raise OutputContractError("semantic_hash must be a 64-char hex sha256")
         return {
             "algorithm": f"semantic:{decl['canonicalizer_id']}@{decl['canonicalizer_version']}",
             "version": OUTPUT_EQUALITY_DIGEST_VERSION,
@@ -357,14 +383,6 @@ def output_equality_digest(
             "explicit_approval": decl["explicit_approval"],
         }
 
-    content_digests = []
-    for record in outputs:
-        if not _is_digest_eligible(record):
-            continue
-        for ref in record["artifact_refs"]:
-            content_digests.append(ref["content_digest"])
-    ordered = sorted(content_digests)
-    digest = hashlib.sha256(identity.canonicalize(ordered).encode("utf-8")).hexdigest()
     return {
         "algorithm": OUTPUT_EQUALITY_DEFAULT,
         "version": OUTPUT_EQUALITY_DIGEST_VERSION,
@@ -382,6 +400,8 @@ def assert_output_equality(
     raises :class:`identity.OutputMismatchError` and mutates NOTHING
     (``reject_without_mutation``); equal digests are accepted.
     """
+    if not _is_hex_sha256(recorded_digest) or not _is_hex_sha256(observed_digest):
+        raise identity.OutputMismatchError("output equality requires two SHA-256 digests")
     return identity.assert_output_equality(
         recorded_digest, observed_digest, prior_record=prior_record
     )
@@ -399,7 +419,14 @@ def make_failure_normalization(
     curated_diagnostic_digests: Any,
     replay_evidence: Any,
 ) -> dict:
-    """Build a reproducible-failure normalization record (all five fields required)."""
+    """Build a reproducible-failure record.
+
+    Phase, code and signature require nonblank text. Diagnostics require a
+    nonempty list or tuple of lowercase SHA-256 hex strings. Replay evidence
+    follows the observation evidence rules. Supply nonblank text or a
+    canonical dict, list or tuple containing nonblank text or a finite number.
+    Nulls may accompany content. Booleans are invalid even in a collection.
+    """
     record = {
         "failure_phase": failure_phase,
         "failure_code": failure_code,
@@ -407,42 +434,49 @@ def make_failure_normalization(
         "curated_diagnostic_digests": curated_diagnostic_digests,
         "replay_evidence": replay_evidence,
     }
-    missing = [k for k in FAILURE_NORMALIZATION_REQUIRED if not record.get(k)]
-    if missing:
-        raise OutputContractError(
-            f"failure normalization missing required fields: {missing}"
-        )
+    _validate_failure_normalization(record)
     return record
+
+
+def _validate_failure_normalization(record: dict[str, Any]) -> None:
+    """Check a run dict against the fields of :func:`make_failure_normalization`."""
+    for field in _FAILURE_TEXT_FIELDS:
+        if not metrics._present(field, record.get(field)):
+            raise OutputContractError(f"{field} must be nonblank text")
+    digests = record.get("curated_diagnostic_digests")
+    if (
+        not isinstance(digests, (list, tuple))
+        or not digests
+        or not all(map(_is_hex_sha256, digests))
+    ):
+        raise OutputContractError(
+            "curated_diagnostic_digests requires a nonempty list or tuple of SHA-256 digests"
+        )
+    try:
+        metrics._validate_evidence(record.get("replay_evidence"))
+    except metrics.MetricsError as exc:
+        raise OutputContractError("replay_evidence requires nonempty, canonical evidence") from exc
 
 
 def assert_status_requirements(status: str, record: dict[str, Any]) -> bool:
     """Enforce that success/failure requirement sets are disjoint via the signature.
 
-    ``failure_signature`` is the XOR discriminator: a ``succeeded`` record MUST NOT
-    carry one; a ``reproducible_failure`` record MUST carry one AND the full
-    normalization set. Raises :class:`OutputContractError` on violation.
+    The status must be terminal text and the record a dict. A ``succeeded``
+    record must omit ``failure_signature``. A ``reproducible_failure`` record
+    must meet all the requirements of :func:`make_failure_normalization`.
     """
     if not isinstance(record, dict):
         raise OutputContractError("run record must be a dict")
-    has_signature = bool(record.get("failure_signature"))
+    if not isinstance(status, str) or not identity.is_terminal_status(status):
+        raise OutputContractError(f"unknown / non-terminal status for surfacing: {status!r}")
     if status == _SUCCEEDED:
-        if has_signature:
+        if "failure_signature" in record:
             raise OutputContractError(
                 "a succeeded run MUST NOT carry a failure_signature (disjointness violated)"
             )
-        return True
-    if status == _REPRODUCIBLE_FAILURE:
-        if not has_signature:
-            raise OutputContractError(
-                "a reproducible_failure run MUST carry a failure_signature (XOR discriminator)"
-            )
-        missing = [k for k in FAILURE_NORMALIZATION_REQUIRED if not record.get(k)]
-        if missing:
-            raise OutputContractError(
-                f"reproducible_failure missing required normalization fields: {missing}"
-            )
-        return True
-    raise OutputContractError(f"unknown / non-terminal status for surfacing: {status!r}")
+    else:
+        _validate_failure_normalization(record)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -455,7 +489,23 @@ _VOL_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?
 _VOL_PID = re.compile(r"\bpid[=: ]\s*\d+", re.IGNORECASE)
 _VOL_HOST = re.compile(r"\bhost[=: ]\s*\S+", re.IGNORECASE)
 _VOL_WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s'\"]+")
-_VOL_UNIX_PATH = re.compile(r"(?:/[\w.\-]+)+/?")
+_NUMBER_TOKEN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_SPACE = r"[^\S\r\n]"  # Includes nonbreaking spaces, without crossing lines.
+_BARE_RATE = re.compile(rf"(?P<value>{_NUMBER_TOKEN}){_SPACE}*(?P<unit>/[^\W\d_]\w*)")
+# Match path contexts directly. A slash after a unit can introduce a
+# denominator anywhere in a diagnostic, including before the first value.
+_VOL_UNIX_PATH = re.compile(
+    rf"""
+    (?P<context>
+        file://
+      | (?<![\w./-]) (?=/(?:home|mnt|opt|tmp|usr|var)/)
+      | (?:^|[(]|\bat\b) {_SPACE}* (?=/[\w.-]+/)
+      | (?<!\w){_NUMBER_TOKEN} {_SPACE}+ (?=/[A-Za-z_.-]+/)
+    )
+    (?:/[\w.-]+)+/?
+    """,
+    re.VERBOSE | re.MULTILINE,
+)
 
 # Markers after which the remainder of a file path is an importable module path.
 _MODULE_ROOT_MARKERS = ("site-packages/", "dist-packages/")
@@ -463,14 +513,14 @@ _STDLIB_RE = re.compile(r"/lib/python\d+\.\d+/")
 
 
 def _strip_volatile(text: str) -> str:
-    if not text:
-        return ""
+    """Normalize an empty or nonblank diagnostic string."""
+    if not isinstance(text, str) or (text and not metrics._present("detail", text)):
+        raise OutputContractError("detail must be empty or nonblank text")
     text = _VOL_TIMESTAMP.sub("<ts>", text)
     text = _VOL_PID.sub("pid=<pid>", text)
     text = _VOL_HOST.sub("host=<host>", text)
     text = _VOL_WIN_PATH.sub("<path>", text)
-    text = _VOL_UNIX_PATH.sub("<path>", text)
-    return text
+    return _VOL_UNIX_PATH.sub(r"\g<context><path>", text)
 
 
 def _module_from_file(path: str) -> str:
@@ -501,9 +551,12 @@ def _module_from_file(path: str) -> str:
 
 
 def _normalize_frame(frame: Any) -> str:
-    """Reduce a stack frame to ``module.func`` (drop file path + line number)."""
+    """Use a frame dict with nonblank module or file and optional function text."""
     if not isinstance(frame, dict):
         raise OutputContractError("each frame must be a dict")
+    for key in ("module", "file", "filename", "func", "name"):
+        if key in frame and not metrics._present(key, frame[key]):
+            raise OutputContractError(f"frame {key} must be nonblank text")
     func = frame.get("func") or frame.get("name") or "<unknown>"
     module = frame.get("module")
     if not module:
@@ -519,17 +572,46 @@ def failure_signature(
 ) -> str:
     """Compute a stable, cross-machine failure signature.
 
-    Strips volatile paths/timestamps/pids/hosts from ``detail`` and normalizes each
-    stack frame to its module ``qualname`` (``module.func``, dropping file path and
-    line number) so the same fault hashes identically on any machine. The result is
-    versioned (``fsig-1:<hex>``).
+    Phase and code are nonblank text. Detail is empty or nonblank text.
+    Frames are an iterable of dicts with a module or file and optional
+    function name. Each supplied name or path must be nonblank text.
+    Identity validation rejects standalone quantities such as ``2 kN``.
+    Bare rates such as ``2 /min`` are split into value and unit for hashing.
+
+    Preserves units before or after the value, including ``stress [N /m2] = 2``,
+    ``units = N /m2`` and ``2 MPa(g) /s``. In ``2 W /m2.K at /scratch/job.log``
+    the signature keeps ``/m2.K`` and replaces the log path with ``<path>``.
+    Unix paths normalize in file URIs,
+    under ``/home/``, ``/mnt/``, ``/opt/``, ``/tmp/``, ``/usr/`` and ``/var/``, or
+    with a directory at line start, after ``at`` or after an opening parenthesis.
+    Immediately after a number and whitespace, a path needs a first directory
+    made of ASCII letters, dots, underscores or hyphens. Thus ``2 /a/b`` denotes
+    a path but ``2 /m²/s`` keeps the units. Other slash tokens remain literal,
+    even after ordinary words. Use a file URI for ambiguous paths.
+
+    Strips volatile paths, timestamps, pids and hosts. Normalizes each stack
+    frame to its module and function, dropping file path and line number.
+    The result is versioned (``fsig-1:<hex>``).
     """
+    for key, value in (("phase", phase), ("code", code)):
+        if not metrics._present(key, value):
+            raise OutputContractError(f"{key} must be nonblank text")
+    text = _strip_volatile(detail)
+    if isinstance(frames, (str, bytes, dict)):
+        raise OutputContractError("frames must be an iterable of frame dicts")
+    try:
+        frames = iter(frames)
+    except TypeError as exc:
+        raise OutputContractError("frames must be an iterable of frame dicts") from exc
     normalized_frames = [_normalize_frame(f) for f in frames]
+    # Identity requires separate value and unit fields for a bare quantity.
+    # Keep the original numeric spelling in this diagnostic, without rounding.
+    rate = _BARE_RATE.fullmatch(text.strip())
     payload = {
         "phase": phase,
         "code": code,
         "frames": normalized_frames,
-        "detail": _strip_volatile(detail),
+        "detail": rate.groupdict() if rate else text,
     }
     digest = hashlib.sha256(identity.canonicalize(payload).encode("utf-8")).hexdigest()
     return f"{FAILURE_SIGNATURE_VERSION}:{digest}"

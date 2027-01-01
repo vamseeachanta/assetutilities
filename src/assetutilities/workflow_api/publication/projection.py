@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from typing import Any
-from assetutilities.workflow_api import artifact, identity, inputs
+from assetutilities.workflow_api import artifact, identity, inputs, output_contract
 
 # ---- dataset layout constants ---------------------------------------------
 # HF DATA plane: content-addressed tables + the objects store.
@@ -170,6 +170,33 @@ class ProjectionError(ValueError):
     """Raised when a run cannot be projected under a single strict identity."""
 
 
+class _FrozenDict(dict):
+    """Keep dict compatibility with canonicalization and input admission."""
+
+    def __deepcopy__(self, memo):
+        # Metric validation snapshots evidence again. Its nested records are
+        # already immutable, so copying need not call the blocked __setitem__.
+        return self
+
+    def _readonly(self, *args, **kwargs):
+        raise TypeError("projection records are read-only")
+
+    __setitem__ = __delitem__ = __ior__ = _readonly
+    clear = pop = popitem = setdefault = update = _readonly
+
+
+def _snapshot(value: Any) -> Any:
+    if isinstance(value, _FrozenDict):
+        return value
+    if isinstance(value, Mapping):
+        return _FrozenDict((key, _snapshot(item)) for key, item in value.items())
+    if isinstance(value, (tuple, list)):
+        return tuple(_snapshot(item) for item in value)
+    if isinstance(value, (bytearray, memoryview)):
+        return bytes(value)
+    return value
+
+
 class RunProjection:
     """An immutable projection of one run's five records under a single identity."""
 
@@ -179,6 +206,14 @@ class RunProjection:
         "output_equality_digest", "metric_observations", "object_bytes",
         "evidence", "_card",
     )
+
+    def __setattr__(self, name, value):
+        if hasattr(self, name):
+            raise AttributeError("projection is read-only")
+        object.__setattr__(self, name, _snapshot(value))
+
+    def __delattr__(self, name):
+        raise AttributeError("projection is read-only")
 
     def __init__(
         self,
@@ -279,6 +314,49 @@ class RunProjection:
 _OMITTED: Any = object()
 
 
+def _check_output_equality(outputs: tuple, supplied: dict) -> dict:
+    """Verify curated records and return their recomputed raw or semantic digest.
+
+    The supplied record must match exactly. Raw counts must be finite
+    integral scalars, since e.g. True compares equal to a count of one.
+    """
+    # The digest filters out uncurated records. Publication retains every
+    # record, so none may be filtered out by its label.
+    for output in outputs:
+        if not isinstance(output, dict) or not output_contract.is_curated_label(
+            output.get("curated_label")
+        ):
+            raise ProjectionError("each output requires an allowed curated_label")
+    if not isinstance(supplied, dict):
+        raise ProjectionError("output equality must be a digest record")
+    declaration = None
+    algorithm = supplied.get("algorithm")
+    if isinstance(algorithm, str) and algorithm.startswith("semantic:"):
+        name, _, version = algorithm[len("semantic:"):].rpartition("@")
+        declaration = {
+            "canonicalizer_id": name,
+            "canonicalizer_version": version,
+            "raw_hash": supplied.get("raw_hash"),
+            "semantic_hash": supplied.get("digest"),
+            "explicit_approval": supplied.get("explicit_approval"),
+        }
+    try:
+        if declaration is None:
+            output_contract.assert_payload_conforms(
+                {"fields": {"algorithm": "string", "version": "string",
+                            "digest": "string", "input_digest_count": "integer"}},
+                supplied,
+            )
+        expected = output_contract.output_equality_digest(
+            outputs, semantic_canonicalizer=declaration
+        )
+    except output_contract.OutputContractError as exc:
+        raise ProjectionError(f"invalid output equality: {exc}") from exc
+    if supplied != expected:
+        raise ProjectionError("output equality does not match projected outputs")
+    return expected
+
+
 def build_projection(
     *,
     identity_context: dict[str, Any],
@@ -292,12 +370,13 @@ def build_projection(
     metric_store: Any = _OMITTED,
     evidence: dict[str, Any] = _OMITTED,
 ) -> RunProjection:
-    """Bind a clean identity context and output digest to a terminal run.
+    """Build a projection for an identity-bearing terminal run.
 
-    Records may be one-shot iterables of dictionaries. The object mapping must
-    contain exactly the artifacts' lowercase SHA-256 keys and matching raw bytes.
-    The status must be succeeded or reproducible_failure. Omit the optional
-    evidence dictionary or store with an is_registered method when unused.
+    Input records must match the identity context. Artifacts must cover
+    exactly the supplied object bytes. Every output must be curated, with
+    references to those artifacts and a matching equality record. Observations
+    require a store and must match this run and their registered definitions.
+    Record iterables may be single-use. Evidence is optional metadata.
     """
     if not isinstance(terminal_status, str) or not identity.mints_identity(terminal_status):
         raise ProjectionError(
@@ -315,8 +394,8 @@ def build_projection(
         evidence = {}
     elif not isinstance(evidence, dict):
         raise ProjectionError("evidence must be a dictionary")
-    if metric_store is not _OMITTED and not callable(getattr(metric_store, "is_registered", None)):
-        raise ProjectionError("metric_store must provide is_registered")
+    if metric_store is not _OMITTED and not callable(getattr(metric_store, "matches_observation", None)):
+        raise ProjectionError("metric_store must provide matches_observation")
 
     try:
         ident = identity.derive_run_identity(**identity_context)
@@ -334,7 +413,7 @@ def build_projection(
         if isinstance(records, (str, bytes, Mapping)):
             raise ProjectionError(f"{name} must be an iterable of records")
         try:
-            snapshots[name] = tuple(records)
+            snapshots[name] = tuple(map(_snapshot, records))
         except TypeError as exc:
             raise ProjectionError(f"{name} must be an iterable of records") from exc
         if not all(isinstance(record, dict) for record in snapshots[name]):
@@ -343,7 +422,8 @@ def build_projection(
     artifacts = snapshots["artifacts"]
     outputs = snapshots["outputs"]
     metric_observations = snapshots["metric_observations"]
-    object_bytes = dict(object_bytes)
+    object_bytes = _snapshot(object_bytes)
+    output_equality_digest = _snapshot(output_equality_digest)
 
     # strict bind: the input RECORDS must reproduce the identity's input_set_id
     records_digest = inputs.canonical_input_set_digest(input_records)
@@ -373,6 +453,8 @@ def build_projection(
     if object_bytes.keys() != digests:
         raise ProjectionError("object_bytes contains objects outside the projected artifacts")
 
+    output_equality_digest = _check_output_equality(outputs, output_equality_digest)
+
     # every output artifact_ref must resolve to a projected artifact
     for out in outputs:
         for ref in out.get("artifact_refs", ()):
@@ -394,13 +476,8 @@ def build_projection(
                 f"metric observation algorithm_id {obs.get('algorithm_id')!r} != "
                 f"{algorithm_id!r}"
             )
-        if metric_store is not _OMITTED and not metric_store.is_registered(
-            obs.get("metric_definition_id")
-        ):
-            raise ProjectionError(
-                f"metric observation references an unregistered definition "
-                f"{obs.get('metric_definition_id')!r}"
-            )
+        if metric_store is _OMITTED or not metric_store.matches_observation(obs):
+            raise ProjectionError("metric observation does not match a registered definition")
 
     return RunProjection(
         run_id=ident["run_id"],
