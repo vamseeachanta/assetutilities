@@ -7,3 +7,5 @@
   or from a closed form shown in each case. Run it with `python benchmarks/engineering_utilities/run.py`;
   `tests/benchmarks/test_bench_engineering_utilities.py` runs it under pytest. All 100 pass: the 10 cases that
   first failed found #398, #399, #400 and #401, now fixed on main.
+- The runner fails a case whose `expected` mapping is empty or missing, scores a Boolean expectation only against a
+  Boolean result (so `0.0` no longer passes `false`), and names a case that has no text id.

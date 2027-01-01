@@ -58,9 +58,10 @@
 # 9.80665 N = 4.4482216152605 N [NIST-B8 lists 4.448 222]; 1 kWh = 3.6e6 J,
 # 1 atm = 101325 Pa, 1 bar = 1e5 Pa (exact in [NIST-B8]).
 #
-# Tolerances: a conversion by an exact factor gets rel 1e-12 (a few units in
-# the last place of a double); a value known only to the 7 figures of
-# [NIST-B8] gets half a unit in its last figure; an S-N life gets rel 1e-9
+# Tolerances: a conversion by an exact factor gets rel 1e-12 (4,504 to 9,007
+# units in the last place of a double, since 1e-12 / 2^-52 = 4503.6 and
+# 1e-12 / 2^-53 = 9007.2 units in [1, 2)); a value known only to the 7
+# figures of [NIST-B8] gets half a unit in its last figure; an S-N life gets rel 1e-9
 # against the equation with the tabulated log a (the table is the definition).
 
 cases:
@@ -1131,7 +1132,7 @@ cases:
   source:
     type: hand_calculation
     ref: "Linear interpolation, closed form; x = 0 is the midpoint of [-100, 100]"
-    confirmed_by: "Finite-input check in linear_interp (math_helpers.py:41, require_finite on every argument); all values are in range for int8"
+    confirmed_by: "Finite-input check in linear_interp (math_helpers.py:61-65, require_finite on every argument); all values are in range for int8"
   hand_calculation: "0 + (0 - (-100)) x 2 / 200 = 1.0. In int8, 100 - (-100) wraps to -56."
 
 - id: interp-linear-numpy-uint16-falling-values
@@ -1191,7 +1192,7 @@ cases:
   call: assetutilities.math_helpers:table_interp_1d
   kwargs: {x: .nan, xs: [1.0, 2.0, 3.0], ys: [10.0, 20.0, 40.0]}
   raises: ValueError
-  raises_match: "(?<![\\w.])x\\b.*finite"
+  raises_match: "^x must be finite\\b"
   units: {x: "-", xs: "-", ys: "-"}
   source:
     type: hand_calculation
@@ -1326,7 +1327,7 @@ cases:
   source:
     type: hand_calculation
     ref: "Simpson's 1/3 rule needs an even number of intervals"
-    confirmed_by: "Point-count check in simpsons (math_helpers.py:142, n < 3 or n even raises ValueError)"
+    confirmed_by: "Point-count check in simpsons (math_helpers.py:170, n < 3 or n even raises ValueError)"
   hand_calculation: "3 intervals: ValueError."
 
 - id: integ-simpson-numpy-int8-grid
@@ -1394,7 +1395,7 @@ cases:
   source:
     type: hand_calculation
     ref: "wt = D/2 is a solid bar (no bore); the pipe formulas need wt < D/2"
-    confirmed_by: "Wall check in _validate_pipe_dims (math_helpers.py:166, wt_m >= od_m / 2 raises ValueError)"
+    confirmed_by: "Wall check in _validate_pipe_dims (math_helpers.py:194, wt_m >= od_m / 2 raises ValueError)"
   hand_calculation: "ValueError."
 
 - id: pipe-inertia-numpy-int32-synthetic-metres

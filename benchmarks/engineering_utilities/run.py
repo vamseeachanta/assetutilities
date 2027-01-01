@@ -117,7 +117,9 @@ def _extract(result: Any, path: str) -> Any:
 # Comparison and reporting
 # ---------------------------------------------------------------------------
 def _within(actual: Any, expected: Any, tol: dict) -> tuple[bool, float | None]:
-    if isinstance(expected, bool) or isinstance(expected, str) or expected is None:
+    if isinstance(expected, bool):  # 0.0 == False in Python; demand a real Boolean
+        return isinstance(actual, (bool, np.bool_)) and bool(actual) == expected, None
+    if isinstance(expected, str) or expected is None:
         return actual == expected, None
     if actual is None or isinstance(actual, (str, bool)):
         return False, None
@@ -180,6 +182,8 @@ def run_case(case: dict) -> dict:
     _check_units(case)
     if ("raises" in case) == ("expected" in case):
         raise ValueError(f"{case['id']}: give either expected or raises")
+    if "expected" in case and not (isinstance(case["expected"], dict) and case["expected"]):
+        raise ValueError(f"{case['id']}: expected must name at least one output")
     for key in ("kwargs", "expected"):
         _no_numeric_strings(case.get(key), key)
     func = _resolve(case["call"])
@@ -228,6 +232,9 @@ def run_case(case: dict) -> dict:
 def load_cases(path: Path = DEFAULT_CASES) -> list[dict]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     cases = data["cases"]
+    for index, case in enumerate(cases):
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"]:
+            raise ValueError(f"case {index} in {path} has no text id")
     ids = [c["id"] for c in cases]
     duplicates = {i for i in ids if ids.count(i) > 1}
     if duplicates:

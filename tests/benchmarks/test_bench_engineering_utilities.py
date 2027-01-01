@@ -287,3 +287,63 @@ def test_renamed_nan_case_id_names_the_new_id(capsys):
         run.main(["--strict", "--id", "interp-table-nan-gives-nan"])
     assert stop.value.code == 2
     assert "interp-table-nan-refused" in capsys.readouterr().err
+
+
+_FT = {"id": "probe", "call": "assetutilities.constants.conversions:ft_to_m",
+       "units": {"ft": "ft", "length": "m"}}
+
+
+def _write_cases(tmp_path, cases):
+    import yaml
+
+    path = tmp_path / "probe.yaml"
+    path.write_text(yaml.safe_dump({"cases": cases}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("ft", [0, 1, 1000])
+@pytest.mark.parametrize("expected", [{}, [], None])
+def test_strict_run_fails_a_case_with_no_expected_output(tmp_path, ft, expected):
+    path = _write_cases(tmp_path, [{**_FT, "kwargs": {"ft": ft}, "expected": expected}])
+    assert run.main(["--strict", "--cases", str(path)]) == 1
+
+
+@pytest.mark.parametrize("actual", [0.0, 0, 1.0, 1, None, "False"])
+@pytest.mark.parametrize("expected", [False, True])
+def test_boolean_expectation_needs_a_boolean_result(actual, expected):
+    assert run._within(actual, expected, {}) == (False, None)
+
+
+def test_boolean_expectation_accepts_python_and_numpy_booleans():
+    import numpy as np
+
+    for value in (False, np.bool_(False)):
+        assert run._within(value, False, {}) == (True, None)
+        assert run._within(value, True, {}) == (False, None)
+
+
+def test_strict_run_fails_a_number_scored_against_false(tmp_path):
+    path = _write_cases(tmp_path, [{**_FT, "kwargs": {"ft": 0}, "expected": {"length": False}}])
+    assert run.main(["--strict", "--cases", str(path)]) == 1
+    path = _write_cases(tmp_path, [{**_FT, "kwargs": {"ft": 0}, "expected": {"length": 0.0}}])
+    assert run.main(["--strict", "--cases", str(path)]) == 0
+
+
+@pytest.mark.parametrize("bad", [{"call": "x:y"}, {"id": ""}, {"id": 3}, "text", None])
+def test_a_case_without_a_text_id_is_named_in_the_error(tmp_path, bad):
+    path = _write_cases(tmp_path, [bad])
+    with pytest.raises(ValueError, match="case 0 .* has no text id"):
+        run.load_cases(path)
+
+
+@pytest.mark.parametrize("message, passes", [
+    ("x must be finite, got nan", True),
+    ("x is valid, ys must be finite", False),
+    ("x must be infinite", False),
+    ("xs must be finite, got nan", False),
+])
+def test_nan_query_refusal_must_name_x_as_not_finite(message, passes):
+    import re
+
+    case = next(c for c in CASES if c["id"] == "interp-table-nan-refused")
+    assert (re.search(case["raises_match"], message) is not None) is passes
