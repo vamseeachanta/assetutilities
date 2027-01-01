@@ -36,7 +36,39 @@ UNRELEASED = "## [Unreleased]"
 # Files in changelog.d that are not fragments.
 NOT_FRAGMENTS = {"README.md"}
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.md$")
-VERSION = re.compile(r"^\d+\.\d+\.\d+(?:[-.+][0-9A-Za-z.]+)?$")
+# Numeric core and prerelease identifiers forbid leading zeros. Build IDs allow them.
+NUMBER = r"(?:0|[1-9][0-9]*)"
+PRERELEASE = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+VERSION = re.compile(
+    rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+    rf"(?:-{PRERELEASE}(?:\.{PRERELEASE})*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+
+
+# A heading may sit inside a list item or block quote at any depth and indentation
+# (GFM 5.1, 5.2), so strip every container marker and all indentation before looking
+# for one. Code blocks are not exempt: a heading-shaped line is refused wherever it is,
+# so no nesting of containers and fences can hide a heading from the check.
+CONTAINER = re.compile(r">|[-+*](?=[ \t]|$)|[0-9]{1,9}[.)](?=[ \t]|$)")
+ATX = re.compile(r"#{1,6}(?:[ \t]|$)")
+SETEXT = re.compile(r"(?:=+|-+)[ \t]*")
+# GFM 4.6: an <h1>..<h6> start or end tag opens an HTML block, and inside a paragraph
+# GitHub still renders it as raw HTML, so the tag is refused anywhere on a line.
+HTML_HEADING = re.compile(r"</?h[1-6](?=[ \t\v\f/>]|$)", re.IGNORECASE)
+
+
+def _block_content(line: str) -> str:
+    """Strip containers from one Markdown line, preserving a Setext underline."""
+    while True:
+        line = line.lstrip(" \t")
+        # Even a single '-' after a quote marker can underline a paragraph.
+        if SETEXT.fullmatch(line):
+            return line
+        match = CONTAINER.match(line)
+        if not match:
+            return line
+        line = line[match.end():]
 
 
 class FragmentError(ValueError):
@@ -53,21 +85,24 @@ def fragment_paths(directory: Path) -> list[Path]:
     """Every fragment file, sorted by name. A missing directory holds none."""
     if not directory.is_dir():
         return []
-    return sorted(
-        (p for p in directory.iterdir() if p.is_file() and p.name not in NOT_FRAGMENTS and not p.name.startswith(".")),
-        key=lambda p: p.name,
-    )
+    paths = []
+    for path in sorted(directory.iterdir(), key=lambda p: p.name):
+        if path.is_dir():
+            raise FragmentError(f"{path.name}: keep fragments directly in changelog.d (replace '/' with '-')")
+        if path.is_file() and path.name not in NOT_FRAGMENTS and not path.name.startswith("."):
+            paths.append(path)
+    return paths
 
 
 def read_fragment(path: Path) -> Fragment:
-    """Read and validate one fragment; raise FragmentError naming the file."""
+    """Validate a UTF-8 Markdown fragment path, accepting LF, CRLF and CR."""
     if not NAME.match(path.name):
         raise FragmentError(f"{path.name}: name a fragment <issue>-<short-name>.md (letters, digits, '.', '_', '-')")
     try:
-        raw = path.read_bytes().decode("utf-8")
+        # Universal newlines give validation and folding the same logical lines.
+        text = path.read_text(encoding="utf-8").strip("\n")
     except UnicodeDecodeError as exc:
         raise FragmentError(f"{path.name}: not UTF-8 ({exc.reason})") from exc
-    text = raw.replace("\r\n", "\n").strip("\n")
     if not text.strip():
         raise FragmentError(f"{path.name}: empty")
     lines = text.split("\n")
@@ -78,11 +113,17 @@ def read_fragment(path: Path) -> Fragment:
     if first >= len(lines) or not lines[first].startswith("- "):
         raise FragmentError(f"{path.name}: start with a list item ('- module (#N): ...'), "
                             "optionally after one '### Title' line")
+    if first and HTML_HEADING.search(lines[0]):
+        raise FragmentError(f"{path.name}:1: no further headings; fold places the entry under its section")
     for number, line in enumerate(lines[first:], first + 1):
-        if line.startswith("#"):
-            raise FragmentError(f"{path.name}:{number}: no further headings; fold places the entry under its section")
         if line.startswith(("<<<<<<<", ">>>>>>>", "=======")):
             raise FragmentError(f"{path.name}:{number}: conflict marker")
+        content = _block_content(line)
+        previous = lines[number - 2] if number > first + 1 else ""
+        # GFM 2.1: only spaces and tabs make a line blank (U+00A0 does not).
+        underlined = previous.strip(" \t") and SETEXT.fullmatch(content)
+        if ATX.match(content) or underlined or HTML_HEADING.search(line):
+            raise FragmentError(f"{path.name}:{number}: no further headings; fold places the entry under its section")
     return Fragment(path, text)
 
 
@@ -109,8 +150,15 @@ def fold_text(changelog: str, fragments: list[Fragment], version: str | None = N
         raise FragmentError(f"CHANGELOG.md has no '{UNRELEASED}' heading") from None
     body = [f.text for f in fragments]
     head, rest = lines[: start + 1], lines[start + 1:]
+    if date is not None:
+        try:
+            parsed = _dt.date.fromisoformat(date)
+        except ValueError:
+            raise FragmentError(f"invalid calendar date {date!r}, expected YYYY-MM-DD") from None
+        if parsed.isoformat() != date:
+            raise FragmentError(f"date {date!r} is not YYYY-MM-DD")
     if version is not None:
-        if not VERSION.match(version):
+        if not VERSION.fullmatch(version):
             raise FragmentError(f"version {version!r} is not MAJOR.MINOR.PATCH")
         heading = f"## [{version}] - {date or _dt.date.today().isoformat()}"
         if any(line.strip().startswith(f"## [{version}]") for line in lines):
@@ -153,8 +201,6 @@ def main(argv: list[str] | None = None) -> int:
             count = len(read_fragments(directory))
             print(f"{count} changelog fragment(s) valid")
             return 0
-        if args.date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
-            raise FragmentError(f"date {args.date!r} is not YYYY-MM-DD")
         count = len(fragment_paths(directory))
         text = fold(changelog, directory, args.version, args.date, args.dry_run)
     except FragmentError as exc:
