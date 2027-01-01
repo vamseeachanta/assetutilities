@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 import os
 import re
@@ -97,12 +98,37 @@ class ZipUtilities:
         )
         if not found:
             return
-        try:
-            groups = _group_files_by_stem(
-                stems, directory, cfg["analysis"]["filename"]["extension"]
+        # Accepted: a non-empty list or tuple of text extensions such as "csv"
+        # or ".csv.gz". An empty list, a blank or dot-only entry, or one with
+        # spaces or path separators selects nothing, and writing would replace
+        # an existing archive with an empty one.
+        inputs = cfg["analysis"]["filename"]["extension"]
+        if (
+            not isinstance(inputs, (list, tuple))
+            or not inputs
+            or not all(
+                isinstance(ext, str)
+                and ext.lstrip(".")
+                and not re.search(r"[\s/\\]", ext)
+                for ext in inputs
             )
+        ):
+            logger.error("Expected a non-empty list of input file extensions")
+            return
+        try:
+            groups = _group_files_by_stem(stems, directory, inputs)
         except OSError as exc:
             logger.error(f"Cannot list files in {directory}: {exc}")
+            return
+
+        # All archives share the same folder and suffix. Keep file ownership
+        # intact even when a conflicting group cannot be written.
+        counts = Counter(os.path.normcase(stem) for stem in groups)
+        for stem in list(groups):
+            if counts[os.path.normcase(stem)] > 1:
+                logger.error(f"Conflicting ZIP output: {stem}.zip")
+                del groups[stem]
+        if not groups:
             return
 
         # Check if parallel processing should be used
