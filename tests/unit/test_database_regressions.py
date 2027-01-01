@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import types
 
+import numpy as np
 import pandas as pd
 import pytest
 from assetutilities.common.database import Database, get_db_connection
@@ -136,6 +137,21 @@ def db():
     instance.parse_dates = None
     yield instance
     instance.conn.close()
+
+
+def test_upsert_preserves_nanosecond_key(db):
+    original = 1767225600000000000
+    db.conn.execute("CREATE TABLE samples (id INTEGER PRIMARY KEY, load REAL)")
+    db.conn.execute("INSERT INTO samples VALUES (?, 15)", (original,))
+    sql, params = db.build_upsert_statement(
+        pd.DataFrame({"id": [original + 100], "load": [100.5]}),
+        {"table_name": "samples", "primary_key": "id"},
+    )
+    db.conn.execute(sql, params)
+    assert db.conn.execute("SELECT * FROM samples ORDER BY id").fetchall() == [
+        (original, 15),
+        (original + 100, 100.5),
+    ]
 
 
 class TestSaveToDb:
@@ -354,6 +370,26 @@ class TestTableStatistics:
         ((_name, frame),) = tables
         assert frame["c11"].tolist() == [2.0, 2.0]  # mean of each interval
 
+    @pytest.mark.parametrize("last", ["09:30", "09:45"])
+    def test_last_half_hour(self, db, tables, monkeypatch, last):
+        times = ["2020-01-01 09:05", f"2020-01-01 {last}"]
+        whole = pd.DataFrame([dict(ColumnName="time", Minimum=times[0], Maximum=times[1])])
+        readings = pd.DataFrame({"v": [10, 100]}, index=pd.to_datetime(times))
+
+        def traces(_table, column, _type, start, end, _time):
+            return readings[(readings.index >= start) & (readings.index < end)]
+
+        monkeypatch.setattr(db, "get_table_statistics_from_db", lambda _table: whole)
+        monkeypatch.setattr(db, "get_table_column_time_traces", traces)
+        cfg = {
+            "schema": "s",
+            "time_interval_in_hours": 0.5,
+            "sets": [{"table": "t", "columns": ["v"], "time": "time"}],
+        }
+        db.get_timeline_statistics(cfg, self.COLUMNS)
+        ((_name, frame),) = tables
+        assert frame["c10"].tolist() == [10, 100]
+
 
 def statistics(column, values, table="t"):
     return [
@@ -370,7 +406,309 @@ def statistics(column, values, table="t"):
     ]
 
 
+def largest_load(db, rows, related=None, count=2):
+    db.stats = pd.DataFrame(rows)
+    setting = {
+        "df": "stats",
+        "table_name": "t",
+        "column_name": "load",
+        "statistic": "Maximum",
+        "number_of_events": count,
+        "related_quantities": [] if related is None else [
+            {"table_name": "w", "column_name": related, "statistic": "Maximum"}
+        ],
+    }
+    return db.perform_extreme_event_analysis({"sets": [setting]})[0]
+
+
 class TestExtremeEvents:
+    @pytest.mark.parametrize("encode,gap", [(int, None), (str, np.nan), (np.int64, " NaN ")])
+    def test_integer_gap_preserves_event_and_related_load(self, db, encode, gap):
+        midnight = pd.Timestamp("2026-01-01")
+        times = pd.date_range("2025-12-31 23:00", periods=4, freq="h")
+        readings = [midnight.value - 100, midnight.value]
+        stamps = statistics("time_ns", [*readings, gap])
+        loads = statistics("load", [5, 55, 9])
+        values = [encode(value) for value in readings] + [gap]
+        for i, (stamp, load, value) in enumerate(zip(stamps, loads, values)):
+            stamp.update(ColumnDataType="INT8", Maximum=value)
+            for row in (stamp, load):
+                row.update(StartTime=times[i], EndTime=times[i + 1])
+        db.stats = pd.DataFrame(stamps + loads)
+        cfg = {"df": "stats", "table_name": "t", "statistic": "Maximum"}
+        setting = {
+            **cfg, "column_name": "time_ns", "number_of_events": np.int32(1),
+            "related_quantities": [{**cfg, "column_name": "load"}],
+        }
+        (events,) = db.perform_extreme_event_analysis({"sets": [setting]})
+        assert events["load_Maximum"].tolist() == [55]
+        assert events["StartTime"].tolist() == [midnight]
+        assert events["time_ns_Maximum"].tolist() == [midnight.value]
+
+        report = db.prepare_input_statistics({**cfg, "x": ["StartTime"], "y": ["time_ns"]})
+        assert report["time_ns"][:2].tolist() == readings
+        assert pd.isna(report.loc[2, "time_ns"])
+
+    @pytest.mark.parametrize("offset", ["Z", "-06:00"])
+    def test_absent_quantity_preserves_start_timezone(self, db, offset):
+        start = "2020-01-01T00:00:00" + offset
+        db.stats = pd.DataFrame(statistics("load", [100])).drop(columns="EndTime")
+        db.stats["StartTime"] = start
+        cfg = {
+            "df": "stats", "table_name": "t", "statistic": "Maximum",
+            "x": ["StartTime"], "y": ["load", "wind"],
+        }
+        report = db.prepare_input_statistics(cfg)
+        assert report.columns.tolist() == ["StartTime", "load", "wind"]
+        assert report["StartTime"].dt.tz == pd.Timestamp(start).tz
+        assert report["StartTime"].tolist() == [pd.Timestamp(start)]
+        assert report["load"].tolist() == [100]
+        assert report["wind"].isna().all()
+
+    @pytest.mark.parametrize("bad", [
+        False, np.bool_(True), np.ma.masked, np.nan, None, np.timedelta64(1, "ns"),
+        np.datetime64("2020-01-01"), 1j, "bad",
+    ])
+    @pytest.mark.parametrize("field", ["temp_df", "data_set_cfg"])
+    def test_invalid_report_argument(self, db, bad, field):
+        args = {
+            "temp_df": pd.DataFrame(statistics("load", [100])),
+            "data_set_cfg": {"x": ["StartTime"], "y": ["load"], "statistic": "Maximum"},
+        }
+        args[field] = bad
+        with pytest.raises(ValueError, match=f"{field} requires"):
+            db.format_table_statistics_df(**args)
+
+    @pytest.mark.parametrize("field", ["x", "y", "statistic"])
+    @pytest.mark.parametrize("bad", [
+        False, np.bool_(True), np.ma.masked, np.nan, None, np.timedelta64(1, "ns"),
+        np.datetime64("2020-01-01"), 1j, " ",
+    ])
+    def test_invalid_report_field(self, db, field, bad):
+        cfg = {"x": ["StartTime"], "y": ["load"], "statistic": "Maximum"}
+        cfg[field] = bad if field == "statistic" else [bad]
+        with pytest.raises(ValueError, match=field):
+            db.format_table_statistics_df(pd.DataFrame(statistics("load", [100])), cfg)
+
+    @pytest.mark.parametrize("bound", ["StartTime", "EndTime"])
+    @pytest.mark.parametrize("partial", ["2020-01", "2020", "09:30", "January 2020"])
+    def test_partial_date_cannot_match(self, db, bound, partial):
+        rows = statistics("load", [100]) + statistics("wind", [55], "w")
+        rows[1][bound] = partial
+        with pytest.raises(ValueError, match=bound):
+            largest_load(db, rows, "wind")
+
+    @pytest.mark.parametrize("gap", ["NAN", " NaN ", "\tnAn\n"])
+    def test_nan_text_is_a_gap(self, db, gap):
+        rows = statistics("load", [-20, gap])
+        events = largest_load(db, rows, count=np.int32(1))
+        assert events["load_Maximum"].tolist() == [-20]
+        assert largest_load(db, rows[1:]).empty
+        rows[1]["Maximum"] = " NaN? "
+        with pytest.raises(ValueError, match="Maximum"):
+            largest_load(db, rows)
+
+    @pytest.mark.parametrize("repeated", ["100", np.int32(100), np.nan, None])
+    def test_repeated_report_readings_align_once(self, db, repeated):
+        load = statistics("load", [100])[0]
+        rows = [dict(load, Maximum=repeated), load] + statistics("wind", [5, 55])
+        db.stats = pd.DataFrame(rows)
+        cfg = {
+            "df": "stats", "table_name": "t", "statistic": "Maximum",
+            "x": ["StartTime", "EndTime"], "y": ["load", "wind", "absent"],
+        }
+        report = db.prepare_input_statistics(cfg)
+        assert report["StartTime"].dt.day.tolist() == [1, 2]
+        assert report["EndTime"].dt.day.tolist() == [2, 3]
+        assert report["wind"].tolist() == [5, 55]
+        assert report.loc[0, "load"] == 100 and pd.isna(report.loc[1, "load"])
+        assert report["absent"].isna().all()
+
+    @pytest.mark.parametrize("with_end", [True, False])
+    def test_conflicting_report_readings(self, db, with_end):
+        load = statistics("load", [100])[0]
+        if not with_end:
+            del load["EndTime"]
+        db.stats = pd.DataFrame([load, dict(load, Maximum="101")])
+        cfg = {
+            "df": "stats", "table_name": "t", "statistic": "Maximum",
+            "x": ["StartTime"], "y": ["load"],
+        }
+        with pytest.raises(ValueError, match="Conflicting.*load"):
+            db.prepare_input_statistics(cfg)
+
+    @pytest.mark.parametrize("bound", ["StartTime", "EndTime"])
+    @pytest.mark.parametrize("extra_wind", [False, True])
+    def test_missing_bounds_cannot_match(self, db, bound, extra_wind):
+        rows = statistics("load", [100]) + statistics("wind", [55, 5], "w")
+        rows[0][bound] = rows[1][bound] = None
+        with pytest.raises(ValueError, match=bound):
+            largest_load(db, rows if extra_wind else rows[:2], "wind")
+
+    @pytest.mark.parametrize("bad", [
+        np.nan, pd.NaT, np.ma.masked, False, np.bool_(True), np.int32(1),
+        np.timedelta64(1, "ns"), 1j, "", "NaT", "not a time",
+    ])
+    def test_invalid_related_bound_is_rejected(self, db, bad):
+        rows = statistics("load", [100]) + statistics("wind", [55], "w")
+        rows[1]["EndTime"] = bad
+        with pytest.raises(ValueError, match="EndTime"):
+            largest_load(db, rows, "wind")
+
+    def test_absent_bound_column_is_rejected(self, db):
+        rows = statistics("load", [100])
+        del rows[0]["EndTime"]
+        with pytest.raises(ValueError, match="EndTime"):
+            largest_load(db, rows)
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    @pytest.mark.parametrize("mixed", ["both", "StartTime", "EndTime"])
+    def test_mixed_offsets_cannot_change_event_matches(self, db, reverse, mixed):
+        load = statistics("load", [9, 100])
+        wind = dict(load[1], TableName="w", ColumnName="wind", Maximum="5")
+        other = dict(wind, Maximum="55")
+        for bound in ("StartTime", "EndTime"):
+            for row in (*load, wind, other):
+                row[bound] += "T00:00:00"
+            if mixed in ("both", bound):
+                load[0][bound] += "-06:00"
+                other[bound] += "-06:00"
+        if reverse:
+            load.reverse()
+        with pytest.raises(ValueError, match="timezone"):
+            largest_load(db, load + [wind, other], "wind", count=np.int32(1))
+
+    @pytest.mark.parametrize("repeated", [5, 55])
+    def test_unselected_repeated_wind(self, db, repeated):
+        wind = statistics("wind", [5, 55], "w")
+        rows = statistics("load", [100]) + wind + [dict(wind[1], Maximum=str(repeated))]
+        events = largest_load(db, rows, "wind")
+        assert events[["load_Maximum", "wind_Maximum"]].values.tolist() == [[100, 5]]
+
+    def test_appending_same_statistics_does_not_displace_next_event(self, db):
+        rows = statistics("load", [100, 90]) + statistics("wind", [5, 6], "w")
+        events = largest_load(db, rows + rows, "wind", count=np.int32(2))
+        assert events[["load_Maximum", "wind_Maximum"]].values.tolist() == [
+            [100, 5], [90, 6]
+        ]
+
+    @pytest.mark.parametrize("index,field", [(0, "load_Maximum"), (1, "wind_Maximum")])
+    def test_conflicting_event_values(self, db, index, field):
+        rows = statistics("load", [100]) + statistics("wind", [5], "w")
+        rows.append(dict(rows[index], Maximum="55"))
+        with pytest.raises(ValueError, match=f"Conflicting.*{field}"):
+            largest_load(db, rows, "wind")
+
+    @pytest.mark.parametrize("bad", [
+        True, np.bool_(False), np.ma.masked, np.nan, None, np.inf, -1, 1.5,
+        np.timedelta64(1, "ns"), np.datetime64("2020-01-01"), 1j, "bad",
+    ])
+    def test_invalid_event_count(self, db, bad):
+        with pytest.raises(ValueError, match="number_of_events"):
+            largest_load(db, statistics("load", [100]), count=bad)
+
+    @pytest.mark.parametrize("bad", [
+        True, np.bool_(False), np.ma.masked, np.inf, np.timedelta64(1, "ns"),
+        np.datetime64("2020-01-01"), 1j, "bad",
+    ])
+    def test_invalid_numeric_observation(self, db, bad):
+        rows = statistics("load", [100])
+        rows[0]["Maximum"] = bad
+        with pytest.raises(ValueError, match="Maximum"):
+            largest_load(db, rows)
+
+    def test_missing_readings_do_not_conflict_with_an_observation(self, db):
+        rows = statistics("load", [-20]) + statistics("wind", [5], "w")
+        missing = [dict(row, Maximum=None) for row in rows]
+        assert largest_load(db, missing, "wind").empty
+        events = largest_load(db, missing + rows, "wind")
+        assert events[["load_Maximum", "wind_Maximum"]].values.tolist() == [[-20, 5]]
+
+    def test_all_missing_column_never_ranks_a_datetime_sentinel(self, db):
+        rows = statistics("load", [pd.NaT, pd.NaT])
+        for row in rows:
+            row["Maximum"] = pd.NaT
+        assert largest_load(db, rows).empty
+
+    def test_same_quantity_in_two_tables(self, db):
+        rows = statistics("load", [100, 90]) + statistics("load", [12, 22], "w")
+        events = largest_load(db, rows, "load")
+        assert events["t.load_Maximum"].tolist() == [100, 90]
+        assert events["w.load_Maximum"].tolist() == [12, 22]
+
+    def test_statistics_align_by_time(self, db):
+        rows = statistics("load", [100, 200]) + statistics("wind", [0, 12, 30])[1:]
+        cfg = {"x": ["StartTime"], "y": ["load", "wind"], "statistic": "Maximum"}
+        frame = db.format_table_statistics_df(pd.DataFrame(rows), cfg)
+        assert frame["StartTime"].dt.day.tolist() == [1, 2, 3]
+        assert frame.loc[1, ["load", "wind"]].tolist() == [200, 12]
+        assert pd.isna(frame.loc[0, "wind"]) and pd.isna(frame.loc[2, "load"])
+
+    def test_missing_values_never_rank(self, db):
+        rows = statistics("load", [-20, 0])
+        rows[1]["Maximum"] = float("nan")
+        events = largest_load(db, rows)
+        assert events["load_Maximum"].tolist() == [-20]
+        cfg = {"x": ["StartTime"], "y": ["load"], "statistic": "Maximum"}
+        assert pd.isna(db.format_table_statistics_df(db.stats, cfg).loc[1, "load"])
+
+    @pytest.mark.parametrize("dtype", ["FLOAT8", "INT8", "float4", "int2", "int4"])
+    def test_numeric_alias_ranking(self, db, dtype):
+        rows = statistics("load", [9, 100])
+        rows[0]["ColumnDataType"] = dtype
+        rows[1]["ColumnDataType"] = f" {dtype.lower()} "
+        events = largest_load(db, rows, count=np.int32(1))
+        assert events["load_Maximum"].tolist() == [100]
+        for row in rows:
+            row["Maximum"] = None
+        assert largest_load(db, rows).empty
+
+    @pytest.mark.parametrize("bad", [
+        False, np.bool_(True), np.ma.masked, np.nan, None, np.int32(1),
+        np.timedelta64(1, "ns"), np.datetime64("2020-01-01"), 1j, " ", "text", "float(",
+    ])
+    @pytest.mark.parametrize("index", [0, 1])
+    def test_ambiguous_type_metadata(self, db, index, bad):
+        rows = statistics("load", [9, 100])
+        rows[index]["ColumnDataType"] = bad
+        with pytest.raises(ValueError, match="DataType"):
+            largest_load(db, rows, count=1)
+
+    @pytest.mark.parametrize("layout", ["absent", "conflicting", "malformed"])
+    def test_invalid_type_schema(self, db, layout):
+        rows = statistics("load", [9, 100])
+        for row in rows:
+            if layout == "absent":
+                del row["ColumnDataType"]
+            elif layout == "conflicting":
+                row["DataType"] = "text"
+            else:
+                row["ColumnDataType"] = "float(garbage)"
+        with pytest.raises(ValueError, match="DataType"):
+            largest_load(db, rows)
+
+    def test_decimal_ranking(self, db):
+        rows = statistics("load", [9, 100])
+        for row in rows:
+            row["ColumnDataType"] = "decimal"
+        assert largest_load(db, rows)["load_Maximum"].tolist() == [100, 9]
+        rows[0]["Maximum"] = "invalid"
+        with pytest.raises(ValueError):
+            largest_load(db, rows)
+
+    def test_related_interval_must_match_both_bounds(self, db):
+        wind = statistics("wind", [5], "w")[0]
+        longer = dict(wind, EndTime="2020-01-07", Maximum="55")
+        events = largest_load(db, statistics("load", [100]) + [longer, wind], "wind")
+        assert events["wind_Maximum"].tolist() == [5]
+        unmatched = largest_load(db, statistics("load", [100]) + [longer], "wind")
+        assert unmatched["wind_Maximum"].isna().all()
+
+    def test_missing_column_in_existing_table(self, db):
+        assert largest_load(db, statistics("wind", [5])).empty
+        rows = statistics("load", [100]) + statistics("speed", [12], "w")
+        assert largest_load(db, rows, "wind")["wind_Maximum"].isna().all()
+
     def test_largest_events_carry_related_quantities(self, db):
         db.stats = pd.DataFrame(
             statistics("load", [5, 9, 7]) + statistics("wind", [1, 2], table="w")
@@ -411,3 +749,16 @@ def test_create_table_statement_is_saved(db, tmp_path):
     text = db.get_create_table_sql_code_from_df(pd.DataFrame({"a": [1]}), "t", str(path))
     assert 'CREATE TABLE "t"' in text
     assert path.read_text().splitlines() == text.splitlines()
+
+
+@pytest.mark.parametrize("field", ["column", "statistic", "bounds"])
+@pytest.mark.parametrize("bad", [
+    True, np.bool_(False), np.ma.masked, np.nan, None, np.int32(1),
+    np.timedelta64(1, "ns"), np.datetime64("2020-01-01"), 1j, " ",
+])
+def test_invalid_statistic_selector(db, field, bad):
+    rows = pd.DataFrame(statistics("load", [9, 100]))
+    args = {"column": "load", "statistic": "Maximum", "bounds": ["StartTime"]}
+    args[field] = [bad] if field == "bounds" else bad
+    with pytest.raises(ValueError, match=field):
+        db._statistic_series(rows, **args)

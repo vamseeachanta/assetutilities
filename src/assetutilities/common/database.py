@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 import os
 import re
 import traceback
 
 from loguru import logger
+
+from assetutilities.calculations._checks import require_finite, require_non_negative
+from assetutilities.common._validation import _blank
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -673,17 +676,10 @@ class Database:
                     time_interval = datetime.timedelta(
                         hours=cfg["time_interval_in_hours"]
                     )
-                    max_time = (
-                        parser.parse(max_time).replace(
-                            microsecond=0, second=0, minute=0
-                        )
-                        + time_interval
+                    # Intervals include the start and exclude the end.
+                    number_of_time_intervals = (
+                        (parser.parse(max_time) - min_time) // time_interval + 1
                     )
-                    number_of_time_intervals = int(
-                        (max_time - min_time) / time_interval
-                    )
-                    # DEBUG
-                    # number_of_time_intervals = 2
                     for time_interval_index in range(0, number_of_time_intervals):
                         # DEBUG
                         # for time_interval_index in range(0, 2):
@@ -846,10 +842,11 @@ class Database:
                 f"(columns: {df_columns})"
             )
 
-        row = df.iloc[0].to_list()
         placeholders = [f":v_{index}" for index in range(len(df_columns))]
+        # Reading the entire row can promote integer keys to float.
         parameters = {
-            f"v_{index}": self._as_bindable(value) for index, value in enumerate(row)
+            f"v_{index}": self._as_bindable(df.iat[0, index])
+            for index in range(len(df_columns))
         }
 
         update_columns = [column for column in df_columns if column != primary_key]
@@ -1100,58 +1097,45 @@ class Database:
     def perform_extreme_event_analysis(
         self, cfg_extreme_events: dict[str, Any]
     ) -> list[pd.DataFrame]:
+        """Rank up to number_of_events distinct intervals per primary quantity.
+
+        The count is a nonnegative whole number. Each interval needs both
+        timestamps. Missing measurements do not rank or supply related values.
+        Repeated observations agree or raise for the same primary interval
+        or for a related interval selected by the ranking.
+        """
         result_df_array = []
-        for set_index in range(0, len(cfg_extreme_events["sets"])):
-            cfg_setting = cfg_extreme_events["sets"][set_index]
-            df = getattr(self, cfg_setting["df"])
-            table_name = cfg_setting["table_name"]
-            temp_df = df[
-                (df.TableName == table_name) & (df.StatisticsClassId == 2)
-            ].copy()
-            statistics_df = self.format_table_statistics_df_for_extreme_events(
-                cfg_setting, temp_df
-            )
-            result_df = (
-                statistics_df.sort_values(
-                    by=cfg_setting["column_name"] + "_" + cfg_setting["statistic"],
-                    ascending=False,
-                )
-                .head(cfg_setting["number_of_events"])
-                .copy()
-            )
-            for quantity_index in range(0, len(cfg_setting["related_quantities"])):
-                cfg_related_quantity = cfg_setting["related_quantities"][quantity_index]
-                table_name = cfg_related_quantity["table_name"]
-                temp_df = df[
-                    (df.TableName == table_name) & (df.StatisticsClassId == 2)
-                ].copy()
-                temp_array = []
-                quantity_column_name = (
-                    cfg_related_quantity["column_name"]
-                    + "_"
-                    + cfg_related_quantity["statistic"]
-                )
-                if len(temp_df) > 0:
-                    statistics_df = self.format_table_statistics_df_for_extreme_events(
-                        cfg_related_quantity, temp_df
+        for setting in cfg_extreme_events["sets"]:
+            count = setting.get("number_of_events")
+            require_non_negative("number_of_events", count)
+            if count != int(count):
+                raise ValueError("number_of_events must be a whole number")
+            df = getattr(self, setting["df"])
+            quantities = [setting, *setting["related_quantities"]]
+            names = [q["column_name"] + "_" + q["statistic"] for q in quantities]
+            bounds = ["StartTime", "EndTime"]
+            for index, (quantity, name) in enumerate(zip(quantities, names)):
+                table = quantity["table_name"]
+                rows = df[(df.TableName == table) & (df.StatisticsClassId == 2)]
+                stats = self.format_table_statistics_df_for_extreme_events(quantity, rows)
+                if names.count(name) > 1:
+                    qualified = f"{table}.{name}"
+                    stats = stats.rename(columns={name: qualified})
+                    name = qualified
+                # Appending the same run must not use up a second event slot.
+                stats = stats.dropna(subset=[name]).drop_duplicates().set_index(bounds)
+                if index:
+                    stats = stats[stats.index.isin(result_df.index)]
+                if stats.index.has_duplicates:
+                    raise ValueError(f"Conflicting values for {name} in the same interval")
+                if index == 0:
+                    result_df = (
+                        stats.sort_values(by=name, ascending=False).head(int(count)).copy()
                     )
-                    for row_index in range(0, len(result_df)):
-                        try:
-                            related_quantity = statistics_df[
-                                statistics_df.StartTime
-                                == result_df.StartTime.iloc[row_index]
-                            ][quantity_column_name].iloc[0]
-                        except Exception as e:
-                            logger.debug(
-                                f"Related quantity unavailable for row "
-                                f"{row_index}: {e}"
-                            )
-                            related_quantity = None
-                        temp_array.append(related_quantity)
                 else:
-                    temp_array = [None] * len(result_df)
-                result_df[quantity_column_name] = temp_array
-            result_df_array.append(result_df)
+                    # Assignment aligns on both timestamps and leaves gaps missing.
+                    result_df[name] = stats[name]
+            result_df_array.append(result_df.reset_index())
 
         return result_df_array
 
@@ -1165,80 +1149,171 @@ class Database:
     def format_table_statistics_df(
         self, temp_df: pd.DataFrame, data_set_cfg: dict[str, Any]
     ) -> pd.DataFrame:
+        """Align a statistics DataFrame using a mapping of nonblank names.
+
+        x and y are lists or tuples of column names. The statistic field
+        names the values to align by StartTime and optional EndTime.
+        Keep intervals with only gaps and leave absent quantities missing.
+        """
         import pandas as pd
 
-        if data_set_cfg.__contains__("x") and data_set_cfg.__contains__("y"):
-            statistics_df_column_array = data_set_cfg["x"] + data_set_cfg["y"]
-        else:
+        if not isinstance(temp_df, pd.DataFrame):
+            raise ValueError("temp_df requires a statistics DataFrame")
+        if not isinstance(data_set_cfg, Mapping):
+            raise ValueError("data_set_cfg requires a mapping")
+        if "x" not in data_set_cfg or "y" not in data_set_cfg:
             # Raise instead of exiting so the caller can report a misconfigured
             # data set rather than losing the whole run (issue #80).
             raise ValueError(
                 "Data not defined for formatting table statistics: "
                 "data_set_cfg must contain both 'x' and 'y'"
             )
-        statistics_df = pd.DataFrame()
-        for column_index in range(0, len(statistics_df_column_array)):
-            column_name = statistics_df_column_array[column_index]
-            if column_name == "StartTime":
-                import dateutil.parser
+        columns = []
+        for axis in ("x", "y"):
+            names = data_set_cfg[axis]
+            if not isinstance(names, (list, tuple)) or any(_blank(name) for name in names):
+                raise ValueError(f"{axis} requires a list of nonblank column names")
+            columns.extend(names)
+        statistic = data_set_cfg.get("statistic")
+        if _blank(statistic):
+            raise ValueError("statistic requires a nonblank column name")
 
-                column_df = temp_df[
-                    temp_df.ColumnName == statistics_df_column_array[1]
-                ].sort_values(by=["StartTime"])
-                StartTime_array = column_df.StartTime.to_list()
-                StartTime_array = [
-                    dateutil.parser.parse(item) for item in StartTime_array
-                ]
-                statistics_df[column_name] = StartTime_array
-            else:
-                column_df = temp_df[
-                    temp_df.ColumnName == statistics_df_column_array[column_index]
-                ].sort_values(by=["StartTime"])
-                column_df.fillna(0, inplace=True)
-                column_array = column_df[data_set_cfg["statistic"]].to_list()
-                if (len(column_df) > 0) and (
-                    column_df.ColumnDataType.iloc[0] == "float"
-                ):
-                    column_array = [float(item) for item in column_array]
-                statistics_df[column_name] = column_array
+        bounds = ["StartTime"]
+        if "EndTime" in temp_df:
+            bounds.append("EndTime")
+        measurements = []
+        for name in dict.fromkeys(columns):
+            if name in bounds:
+                continue
+            values = self._statistic_series(temp_df, name, statistic, bounds)
+            # An absent quantity has no timezone to contribute to the join.
+            if values.empty:
+                continue
+            if values.index.has_duplicates:
+                intervals = values.groupby(level=bounds, sort=False)
+                if intervals.nunique().gt(1).any():
+                    raise ValueError(f"Conflicting values for {name} in the same interval")
+                # first() skips gaps without discarding all-missing intervals.
+                values = intervals.first()
+            measurements.append(values)
+        if not measurements:
+            return pd.DataFrame(columns=columns)
+        # Outer alignment retains intervals where only one instrument reported.
+        aligned = pd.concat(measurements, axis=1).sort_index().reset_index()
+        return aligned.reindex(columns=columns)
 
-        return statistics_df
+    @staticmethod
+    def _statistic_series(
+        rows: pd.DataFrame, column: str, statistic: str, bounds: list[str]
+    ) -> pd.Series:
+        """Index one statistic by dates or full year-month-day timestamps.
+
+        rows is a statistics DataFrame. The quantity and statistic names
+        must be nonblank text. All rows for a quantity must declare the same
+        SQL type in DataType or ColumnDataType. Bounds are StartTime and,
+        when available, EndTime. Each bound needs complete dates with one
+        timezone convention per quantity (all naive or one timezone).
+        Numeric columns accept finite reals, decimals or numeric text.
+        Integer series stay exact across gaps. Nulls and NaNs (including
+        trimmed NaN text) represent gaps, never observed values.
+        """
+        from datetime import date
+        from decimal import Decimal
+
+        import numpy as np
+        import pandas as pd
+
+        if not isinstance(rows, pd.DataFrame) or "ColumnName" not in rows:
+            raise ValueError("rows requires a statistics frame with ColumnName")
+        if _blank(column):
+            raise ValueError("column requires a nonblank quantity name")
+        if _blank(statistic) or statistic not in rows:
+            raise ValueError("statistic requires an existing field name")
+        if (
+            not isinstance(bounds, list)
+            or any(_blank(name) for name in bounds)
+            or bounds not in (["StartTime"], ["StartTime", "EndTime"])
+        ):
+            raise ValueError("bounds requires StartTime and optionally EndTime")
+        data = rows[rows.ColumnName == column].copy()
+        # Pandas fills omitted calendar fields even with format="ISO8601".
+        calendar = re.compile(
+            r"\d{4}(?:-\d{1,2}-\d{1,2}|/\d{1,2}/\d{1,2}|\d{4})(?:$|[T ])"
+        )
+        for bound in bounds:
+            if bound not in data or not all(
+                isinstance(value, date)
+                or (
+                    isinstance(value, np.datetime64)
+                    and np.datetime_data(value.dtype)[0] not in {"Y", "M"}
+                )
+                or (isinstance(value, str) and calendar.match(value))
+                for value in data[bound]
+            ):
+                raise ValueError(f"{bound} requires a complete date for each interval")
+            # Vectorized ISO parsing can copy an earlier offset onto a naive
+            # timestamp. Parse each value independently before building the index.
+            parsed = [
+                pd.to_datetime(value, format="ISO8601", errors="coerce")
+                for value in data[bound]
+            ]
+            try:
+                data[bound] = pd.DatetimeIndex(parsed)
+            except ValueError as exc:
+                raise ValueError(f"{bound} requires a consistent timezone") from exc
+            if data[bound].isna().any():
+                raise ValueError(f"{bound} requires a timestamp for each interval")
+        values = data.set_index(bounds)[statistic].rename(column)
+        if data.empty:
+            return values
+
+        # Timeline queries and saved statistics use different metadata names.
+        # Check every declaration before allowing values to be sorted as text.
+        metadata = data.loc[:, data.columns.isin(["ColumnDataType", "DataType"])]
+        types = set()
+        for declaration in metadata.to_numpy().flat:
+            if _blank(declaration):
+                raise ValueError(f"{column} requires nonblank DataType metadata")
+            types.add(declaration.strip().casefold())
+        if len(types) != 1:
+            raise ValueError(f"{column} requires one consistent DataType")
+        dtype = types.pop()
+        if dtype in {"text", "date", "time", "timestamp", "datetime"} or re.fullmatch(
+            r"n?(?:var)?char(?:\(\d+\))?", dtype
+        ):
+            return values
+        if not re.fullmatch(
+            r"(?:float[48]?|real|decimal|numeric|double(?: precision)?|"
+            r"int[248]?|integer|smallint|bigint|tinyint)(?:\s*\(\d+(?:,\s*\d+)?\))?",
+            dtype,
+        ):
+            raise ValueError(f"Unsupported DataType for {column}: {dtype}")
+
+        # Check flags and durations before pandas can turn them into numbers.
+        for value in values.dropna():
+            if not isinstance(value, (str, Decimal)):
+                require_finite(statistic, value)
+        # Object conversion keeps an all-NaT column from exposing its
+        # underlying integer sentinel as a measurement.
+        values = values.astype(object)
+        # Keep gaps in a separate mask so int64 values never need a float sentinel.
+        numbers = pd.to_numeric(values, errors="coerce", dtype_backend="numpy_nullable")
+        missing = values.isna() | values.map(
+            lambda value: isinstance(value, str) and value.strip().casefold() == "nan"
+        )
+        if (numbers.isna() & ~missing).any() or np.isinf(numbers).any():
+            raise ValueError(f"{statistic} must contain finite numbers")
+        return numbers
 
     def format_table_statistics_df_for_extreme_events(
         self, cfg_setting: dict[str, Any], temp_df: pd.DataFrame
     ) -> pd.DataFrame:
-        import pandas as pd
-
-        statistics_df_column_array = [
-            "StartTime",
-            "EndTime",
-            cfg_setting["column_name"],
-        ]
-        statistics_df = pd.DataFrame()
-        for column_index in range(0, len(statistics_df_column_array)):
-            column_name = statistics_df_column_array[column_index]
-            if column_name in ["StartTime", "EndTime"]:
-                import dateutil.parser
-
-                column_df = temp_df[
-                    temp_df.ColumnName == statistics_df_column_array[2]
-                ].sort_values(by=["StartTime"])
-                time_array = column_df[column_name].tolist()
-                time_array = [dateutil.parser.parse(item) for item in time_array]
-                statistics_df[column_name] = time_array
-            else:
-                column_df = temp_df[
-                    temp_df.ColumnName == statistics_df_column_array[column_index]
-                ].sort_values(by=["StartTime"])
-                column_df.fillna(0, inplace=True)
-                column_array = column_df[cfg_setting["statistic"]].tolist()
-                if column_df.ColumnDataType.iloc[0] == "float":
-                    column_array = [float(item) for item in column_array]
-                statistics_df[column_name + "_" + cfg_setting["statistic"]] = (
-                    column_array
-                )
-
-        return statistics_df
+        column = cfg_setting["column_name"]
+        statistic = cfg_setting["statistic"]
+        values = self._statistic_series(
+            temp_df, column, statistic, ["StartTime", "EndTime"]
+        )
+        return values.sort_index().reset_index(name=column + "_" + statistic)
 
     def get_create_table_sql_code_from_df(
         self,

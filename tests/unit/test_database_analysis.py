@@ -155,6 +155,25 @@ class TestTimeline:
 
         return save
 
+    @pytest.mark.parametrize("report", ["events", "aligned"])
+    def test_saved_timeline_feeds_reports(self, db, saved_statistics, report):
+        db.conn.execute("update StatisticsClass set StatisticsClassId = 2")
+        first, last = "2020-01-01 09:00:00", "2020-01-01 10:00:00"
+        db.conn.executemany("insert into readings values (?, ?)", [(9, first), (100, last)])
+        saved_statistics([["time", first, last]])
+        db.get_timeline_statistics(self.CFG, STATISTICS)
+        ((_, frame),) = db.saved
+        db.stats = frame.copy()
+        db.stats["Maximum"] = db.stats["Maximum"].astype(str)
+        cfg = {"df": "stats", "table_name": "readings", "statistic": "Maximum"}
+        if report == "events":
+            cfg.update(column_name="value", number_of_events=1, related_quantities=[])
+            (events,) = db.perform_extreme_event_analysis({"sets": [cfg]})
+            assert events["value_Maximum"].tolist() == [100]
+        else:
+            aligned = db.prepare_input_statistics(dict(cfg, x=["StartTime"], y=["value"]))
+            assert aligned["value"].tolist() == [9, 100]
+
     def test_time_column_may_stand_anywhere(self, db, saved_statistics):
         # The limits were read from row 0, so this stopped unless time came first.
         first, last = "2020-01-01 00:10:00", "2020-01-01 02:30:00"
