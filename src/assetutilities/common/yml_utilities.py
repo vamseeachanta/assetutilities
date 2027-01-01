@@ -64,38 +64,36 @@ def update_deep(d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMap
     return update_deep_dictionary(d, u)
 
 
-def _refuse_in_context(context: Any, finalize: Callable[[Any], Any]) -> Any:
-    """Replace values ``finalize`` refuses before Jinja can turn them into text.
+class _NameUndefined(StrictUndefined):
+    """Make %r and nested representations fail just like %s."""
 
-    Jinja applies ``finalize`` only to an expression's result, after ``~`` or a
-    filter such as ``lower`` has already made None read "None" (Jinja 3.1 API,
-    ``Environment.finalize``; templates, "Other Operators").
-    """
-    memo: dict[int, Any] = {}
+    __repr__ = StrictUndefined.__str__
+
+
+def _refuse_in_context(
+    context: Mapping[str, Any], finalize: Callable[[Any], Any]
+) -> dict[str, Any]:
+    """Expose only checked scalars to name expressions, with lazy lookup."""
+
+    class Lookup(_NameUndefined):
+        # Let Jinja fall back from dotted access to item lookup. A container
+        # itself is undefined, even when empty, so default() can replace it.
+        def __getattr__(self, name: str) -> Any:
+            raise AttributeError(name)
+
+        def __getitem__(self, key: Any) -> Any:
+            return visit(self._undefined_obj[key])
 
     def visit(value: Any) -> Any:
-        if isinstance(value, str):
-            return value
         if isinstance(value, (Mapping, list, tuple)):
-            identity = id(value)
-            if identity in memo:
-                return memo[identity]
-            if isinstance(value, Mapping):
-                result: dict[Any, Any] = {}
-                memo[identity] = result
-                result.update((key, visit(item)) for key, item in value.items())
-                return result
-            items: list[Any] = []
-            memo[identity] = items
-            items.extend(visit(item) for item in value)
-            return items
+            return Lookup("RunName or label requires a scalar", obj=value, exc=ValueError)
         try:
             finalize(value)
         except ValueError as e:
-            return StrictUndefined(hint=str(e), exc=ValueError)
+            return _NameUndefined(hint=str(e), exc=ValueError)
         return value
 
-    return visit(context)
+    return {key: visit(value) for key, value in context.items()}
 
 
 def resolve_placeholders(
@@ -125,10 +123,9 @@ def resolve_placeholders(
         finalize: Optional Jinja ``finalize`` callback applied to each
             expression value before it becomes text. A ``ValueError`` it
             raises is not caught, so callers can refuse some values. Context
-            values it refuses (leaves inside mappings, lists and tuples) are
-            also refused when an expression converts them first, for example
-            by ``~`` or a string filter: they render as an undefined that
-            raises the same ``ValueError`` on any use. ``default`` replaces it.
+            scalars it refuses become undefined before text conversion.
+            Mappings, lists and tuples support dotted or indexed lookup only.
+            Explicit ``default`` filters can replace an undefined value.
 
     Returns:
         A new structure mirroring ``data`` with every resolvable placeholder
@@ -142,6 +139,10 @@ def resolve_placeholders(
     """
     if context is None:
         context = data if isinstance(data, Mapping) else {}
+    elif not isinstance(context, Mapping):
+        raise TypeError("context must be a mapping")
+    if finalize is not None and not callable(finalize):
+        raise TypeError("finalize must be callable")
     render_context = {
         key: value for key, value in context.items() if isinstance(key, str)
     }
@@ -151,7 +152,7 @@ def resolve_placeholders(
     # Jinja 3.1 API: sandboxed rendering and keep_trailing_newline preserve
     # config text without exposing Python internals through template attributes.
     env = ImmutableSandboxedEnvironment(
-        undefined=StrictUndefined,
+        undefined=_NameUndefined if finalize is not None else StrictUndefined,
         autoescape=False,
         keep_trailing_newline=True,
         finalize=finalize,

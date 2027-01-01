@@ -62,13 +62,20 @@ template in the output name, including its optional `meta.label`, stops the run
 before logs or results open. Each value placed into `RunName` or into a
 templated `meta.label` must be text or a finite real number, such as `A`, `7`
 or `2.5`. A null, NaN, infinite, boolean, date, duration, complex, masked or
-container value raises `ValueError` before logs or results open, so it cannot
-rename separate runs `None` or `nan` and overwrite each other. This holds when
-the expression converts the value first, for example `{{ 'run_' ~ job }}`,
-`{{ job | lower }}` or `{{ job | string }}`. An explicit fallback such as
-`{{ job | default('x') }}` replaces the refused value. Ordinary data values
-are not checked: a null or NaN elsewhere in the YAML still renders as `None`
-or `nan`. The manager also checks the final log and result
+container value cannot supply a name. Without a fallback, the run raises
+`ValueError` before logs or results open. This also applies to conversions
+such as `{{ 'run_' ~ job }}`, `{{ job | lower }}`, `{{ job | string }}` and
+`{{ 'run_%r' | format(job) }}`. Select a scalar from a mapping, list or tuple
+with a lookup such as `{{ jobs[0].name }}`. Even an empty list cannot be
+printed as a name.
+
+An explicit fallback replaces a missing or refused value. For example, with
+`RunName: test`, a label of `{{ job | default(case) }}` and a null or NaN
+`job`, cases `A` and `B` produce stems `test_A` and `test_B`. Each saved
+configuration contains the same label used for its result and log. A separate
+data field containing `{{ job }}` still renders as `None` or `nan`.
+
+The manager also checks the final log and result
 paths after applying the label and overwrite settings. If either identifies
 the source or default file, including through a symbolic link or hard link,
 the run raises `ValueError` and leaves both inputs intact.
@@ -181,6 +188,9 @@ of the resolver implementation.
   and [section 7.1, Alias Nodes](https://yaml.org/spec/1.2.2/#71-alias-nodes).
 - [Jinja 3.1 template documentation, Variables](https://jinja.palletsprojects.com/en/stable/templates/#variables)
   and [Escaping](https://jinja.palletsprojects.com/en/stable/templates/#escaping).
+  The [default](https://jinja.palletsprojects.com/en/stable/templates/#jinja-filters.default)
+  filter handles undefined inputs and [format](https://jinja.palletsprojects.com/en/stable/templates/#jinja-filters.format)
+  uses printf-style formatting.
 - [Jinja 3.1 API documentation](https://jinja.palletsprojects.com/en/stable/api/),
   `StrictUndefined` and `keep_trailing_newline`;
   [sandbox documentation](https://jinja.palletsprojects.com/en/stable/sandbox/).

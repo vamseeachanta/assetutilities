@@ -402,15 +402,20 @@ class ConfigureApplicationInputs:
                     resolve_placeholders(selector, context) != selected_basename
                 ):
                     raise ValueError("Custom basename changed after loading defaults")
-            # The label becomes part of the log and result filenames. Data
-            # rendering keeps None as "None"; the name must not.
+            # Render the label only as a filename. Ordinary data rendering
+            # would turn a null into "None" instead of using its fallback.
             meta = cfg.get("meta")
             label = meta.get("label") if isinstance(meta, Mapping) else None
             if isinstance(label, str):
                 try:
-                    resolve_placeholders(label, context, finalize=_run_name_part)
+                    label = resolve_placeholders(label, context, finalize=_run_name_part)
                 except ValueError as e:
                     raise ValueError(f"meta.label: {e}") from e
+                # Keep the original context intact for single-pass references.
+                data = {**cfg, "meta": {**meta, "label": None}}
+                rendered = resolve_placeholders(data, context)
+                rendered["meta"]["label"] = label
+                return rendered
             return resolve_placeholders(cfg, context)
         return resolve_placeholders(cfg)
 

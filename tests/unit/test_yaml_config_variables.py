@@ -1167,3 +1167,109 @@ def test_data_rendering_still_shows_missing_values():
 
     data = {"a": None, "b": float("nan"), "s": "{{ a }}-{{ b }}"}
     assert resolve_placeholders(data)["s"] == "None-nan"
+
+
+@pytest.mark.parametrize("missing", [None, float("nan")], ids=["null", "nan"])
+def test_label_default_names_and_saves_both_cases(tmp_path, missing):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    output = tmp_path / "output"
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            "RunName: test\n"
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n"
+            '  meta: {label: "{{ job | default(case) }}"}\n'
+            '  ordinary: "{{ job }}"\n',
+            encoding="utf-8",
+        )
+        result = engine(
+            inputfile=str(source), root_folder=str(output), overrides={"job": missing}
+        )
+        assert result["meta"]["label"] == case
+        assert result["ordinary"] == str(missing)
+
+    for folder, ext in (("results", "yml"), ("logs", "log")):
+        assert {p.stem for p in (output / folder).glob(f"*.{ext}")} == {"test_A", "test_B"}
+    for case in ("A", "B"):
+        path = output / "results" / f"test_{case}.yml"
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert saved["meta"]["label"] == saved["case"] == case
+
+
+@pytest.mark.parametrize(
+    ("expression", "job"),
+    [
+        ("{{ 'run_%r' | format(job) }}", None),
+        ("{{ 'run_%r' | format(job) }}", float("nan")),
+        ("{{ '%r' | format(absent) }}", "A"),
+        ("{{ job | string }}", [None]),
+        ("{{ job | string }}", [float("nan")]),
+        ("{{ job | string }}", []),
+        ("{{ job | string }}", [None, None, None]),
+        ("{{ job | string }}", {}),
+        ("{{ '%r' | format(job[0]) }}", [np.timedelta64(1, "D")]),
+    ],
+)
+@pytest.mark.parametrize("field", ["RunName", "label"])
+def test_name_rejects_printable_representations(tmp_path, field, expression, job):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    output = tmp_path / "output"
+    run_name = expression if field == "RunName" else "test"
+    label = f'  meta: {{label: "{expression}"}}\n' if field == "label" else ""
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            f'RunName: "{run_name}"\n'
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n"
+            f"{label}",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match=field):
+            engine(inputfile=str(source), root_folder=str(output), overrides={"job": job})
+        assert not output.exists()
+
+
+def test_indexed_name_uses_scalar_and_label_fallback(tmp_path):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "{{ 'run_%r' | format(jobs[0].name) }}_{{ jobs[0].id }}",
+        "DefaultInputFile": None,
+        "CustomInputs": (
+            "file_management: {flag: false}\n"
+            'meta: {label: "{{ jobs[1] | default(jobs[0].name) }}"}'
+        ),
+        "jobs": [{"name": "A", "id": np.int32(7)}, None],
+    }
+    result = engine(cfg=cfg, root_folder=str(tmp_path))
+    assert result["meta"]["label"] == "A"
+    assert (tmp_path / "results" / "run_'A'_7_A.yml").is_file()
+    assert (tmp_path / "logs" / "run_'A'_7_A.log").is_file()
+
+
+@pytest.mark.parametrize("control", ["context", "finalize"])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        True, np.bool_(False), np.ma.masked, float("nan"), np.int32(7),
+        np.timedelta64(1, "D"), timedelta(days=1), datetime(2026, 12, 30),
+        np.datetime64("2026-12-30"), 1j, "not a control",
+    ],
+    ids=repr,
+)
+def test_renderer_rejects_invalid_controls_even_without_placeholders(control, invalid):
+    with pytest.raises(TypeError, match=control):
+        resolve_placeholders("literal", **{control: invalid})
