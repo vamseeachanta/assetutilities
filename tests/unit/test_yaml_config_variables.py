@@ -6,9 +6,12 @@ are arbitrary input data, not engineering constants or acceptance limits.
 """
 
 from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
+import yaml
 from loguru import logger
 
 from assetutilities.common.ApplicationManager import ConfigureApplicationInputs
@@ -157,6 +160,653 @@ def test_engine_loads_example_through_standard_cfg_path(tmp_path, monkeypatch):
     assert cfg["placeholder_tests"]["method"] == "placeholder"
     assert cfg["placeholder_tests"]["library"] == "assetutilities"
     assert list((tmp_path / "results").glob("*.yml"))
+
+
+def test_engine_override_makes_expression_valid(tmp_path):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    source.write_text(
+        "basename: yaml_utilities\n"
+        "parts: 0\n"
+        'portion: "{{ 12 / parts }}"\n'
+        "file_management: {flag: false}\n",
+        encoding="utf-8",
+    )
+    result = engine(inputfile=str(source), overrides={"parts": 3})
+    assert result["portion"] == "4.0"
+
+
+@pytest.mark.parametrize(
+    "selector", ['basename: "{{ workflow }}"', 'meta: {basename: "{{ workflow }}"}']
+)
+def test_engine_override_selects_defaults_and_runner(tmp_path, monkeypatch, selector):
+    from assetutilities.engine import engine
+    from assetutilities.engine_registry import FileManagementRunner
+
+    source = tmp_path / "input.yml"
+    source.write_text(
+        "workflow: yaml_utilities\n" + selector + "\nfile_management: {flag: false}\n",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def record_run(self, cfg):
+        calls.append(cfg["Analysis"]["basename"])
+        return cfg
+
+    monkeypatch.setattr(FileManagementRunner, "run", record_run)
+    result = engine(inputfile=str(source), overrides={"workflow": "file_management"})
+    assert calls == ["file_management"]
+    assert result["basename"] == "file_management"
+    assert result["file_management"]["filename"]["extension"] == []
+
+
+def test_engine_rejects_changed_selector_after_defaults(tmp_path):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    source.write_text(
+        """basename: "{{ 'file_management' if default is defined else 'yaml_utilities' }}"
+file_management: {flag: false}
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="basename"):
+        engine(inputfile=str(source))
+
+
+@pytest.fixture
+def custom_results(tmp_path):
+    from assetutilities.engine import engine
+
+    output = tmp_path / "output"
+    for case in ("A", "B"):
+        source = tmp_path / f"input-{case}.yml"
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            'RunName: "{{ job }}"\n'
+            "DefaultInputFile: null\n"
+            "parts: 3\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n"
+            '  total: "{{ 12 * (parts | default(1)) }}"\n',
+            encoding="utf-8",
+        )
+        engine(inputfile=str(source), root_folder=str(output))
+    return {
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in (output / "results").glob("*.yml")
+    }
+
+
+def test_custom_inputs_keep_both_run_names(custom_results):
+    assert {name: cfg["case"] for name, cfg in custom_results.items()} == {
+        "A.yml": "A",
+        "B.yml": "B",
+    }
+
+
+def test_custom_inputs_use_outer_variables(custom_results):
+    assert {cfg["total"] for cfg in custom_results.values()} == {"36"}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"), [(None, "36"), ({"items": [4, 5]}, "48")]
+)
+def test_custom_file_can_use_outer_variable_named_items(tmp_path, overrides, expected):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    source.write_text(
+        """\
+basename: yaml_utilities
+items: [3, 4, 5]
+RunName: A
+DefaultInputFile: null
+CustomInputs: |
+  file_management: {flag: false}
+  total: "{{ 12 * items[0] }}"
+""",
+        encoding="utf-8",
+    )
+    output = tmp_path / "output"
+    result = engine(inputfile=str(source), root_folder=str(output), overrides=overrides)
+    saved = yaml.safe_load((output / "results/A.yml").read_text(encoding="utf-8"))
+    for data in (result, saved):
+        assert data["total"] == expected
+        assert data.get("items") == (overrides or {}).get("items")
+
+
+def test_null_custom_override_keeps_each_file_run(tmp_path):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            'RunName: "{{ job }}"\n'
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n",
+            encoding="utf-8",
+        )
+        engine(
+            inputfile=str(source),
+            root_folder=str(tmp_path),
+            overrides={"CustomInputs": None},
+        )
+    assert {
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))["case"]
+        for path in (tmp_path / "results").glob("*.yml")
+    } == {"A.yml": "A", "B.yml": "B"}
+    assert {path.stem for path in (tmp_path / "logs").glob("*.log")} == {"A", "B"}
+
+
+@pytest.mark.parametrize("from_file", [False, True])
+def test_custom_values_override_aliased_outer_mappings_independently(tmp_path, from_file):
+    from assetutilities.engine import engine
+
+    text = """\
+basename: yaml_utilities
+job: A
+RunName: "{{ job }}"
+DefaultInputFile: null
+left: &shared {parts: 3}
+right: *shared
+CustomInputs: |
+  file_management: {flag: false}
+  left: {parts: 3}
+  right: {parts: 1}
+  total: "{{ 12 * left.parts }}"
+"""
+    if from_file:
+        source = tmp_path / "input.yml"
+        source.write_text(text, encoding="utf-8")
+        result = engine(inputfile=str(source), root_folder=str(tmp_path))
+    else:
+        cfg = yaml.safe_load(text)
+        result = engine(cfg=cfg, root_folder=str(tmp_path))
+        assert cfg["left"] is cfg["right"]
+        assert cfg["left"]["parts"] == 3
+    saved = yaml.safe_load((tmp_path / "results/A.yml").read_text(encoding="utf-8"))
+    for data in (result, saved):
+        assert data["left"]["parts"] == 3
+        assert data["right"]["parts"] == 1
+        assert data["total"] == "36"
+
+
+def test_custom_override_does_not_change_aliased_outer_run_name(tmp_path):
+    from assetutilities.engine import engine
+
+    shared = {"job": "A"}
+    shared["self"] = shared
+    cfg = {
+        "basename": "yaml_utilities",
+        "left": shared,
+        "right": shared,
+        "RunName": "{{ left.job }}",
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    result = engine(
+        cfg=cfg, root_folder=str(tmp_path), overrides={"right": {"job": "B"}}
+    )
+    assert result["Analysis"]["file_name"] == "A"
+    assert result["right"]["job"] == "B"
+    assert shared["job"] == "A"
+    assert shared["self"] is shared
+
+
+@pytest.mark.parametrize("target", ["input", "base", "hardlink", "log"])
+def test_custom_output_collision_preserves_inputs(tmp_path, target):
+    from assetutilities.engine import engine
+
+    results = tmp_path / "results"
+    results.mkdir()
+    source = results / "input.yml"
+    base = results / "base.yml"
+    base.write_text("parts: 3\n", encoding="utf-8")
+    cfg = {
+        "basename": "yaml_utilities",
+        "job": "A",
+        "RunName": "{{ job }}",
+        "DefaultInputFile": None if target == "input" else str(base),
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    source.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    original = source.read_bytes(), base.read_bytes()
+    if target == "hardlink":
+        (results / "hardlink.yml").hardlink_to(source)
+    if target == "log":
+        (tmp_path / "logs").mkdir()
+        (tmp_path / "logs/log.log").symlink_to(base)
+
+    with pytest.raises(ValueError, match="input"):
+        engine(
+            inputfile=str(source), root_folder=str(tmp_path), overrides={"job": target}
+        )
+    assert (source.read_bytes(), base.read_bytes()) == original
+    if target != "log":
+        assert not (tmp_path / "logs" / f"{target}.log").exists()
+
+
+@pytest.mark.parametrize(
+    "selector", [{"basename": "{{ workflow }}"}, {"meta": {"basename": "{{ workflow }}"}}]
+)
+def test_custom_selector_must_still_match_after_defaults(tmp_path, monkeypatch, selector):
+    from assetutilities.common.file_management import FileManagement
+    from assetutilities.engine import engine
+
+    base = tmp_path / "base.yml"
+    base.write_text("workflow: file_management\n", encoding="utf-8")
+    cfg = {
+        **selector,
+        "workflow": "yaml_utilities",
+        "RunName": "A",
+        "DefaultInputFile": str(base),
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    monkeypatch.setattr(FileManagement, "router", lambda *_: pytest.fail("routed files"))
+    with pytest.raises(ValueError, match="basename"):
+        engine(cfg=cfg, root_folder=str(tmp_path))
+    assert not (tmp_path / "results/A.yml").exists()
+
+
+def test_custom_run_cannot_overwrite_its_input(tmp_path):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    original = (
+        "basename: yaml_utilities\n"
+        "job: A\n"
+        'RunName: "{{ job }}"\n'
+        "DefaultInputFile: null\n"
+        "CustomInputs: |\n"
+        "  file_management: {flag: false}\n"
+        "  case: A\n"
+    )
+    source.write_text(original, encoding="utf-8")
+    with pytest.raises(ValueError, match="RunName"):
+        engine(
+            inputfile=str(source),
+            root_folder=str(tmp_path),
+            overrides={"job": source.resolve().with_suffix("").as_posix()},
+        )
+    assert source.read_text(encoding="utf-8") == original
+    assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("name", ["../out", r"..\out", "C:out", ".", "..", "bad\nname"])
+def test_custom_run_rejects_paths_even_with_null_override(tmp_path, name):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "{{ job }}",
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    with pytest.raises(ValueError, match="RunName"):
+        engine(
+            cfg=cfg,
+            root_folder=str(tmp_path),
+            overrides={"CustomInputs": None, "job": name},
+        )
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("missing", [None, float("nan")], ids=["None", "NaN"])
+def test_missing_run_name_override_keeps_earlier_runs(tmp_path, missing):
+    """The second reader's R6 case: each run must stop before it writes."""
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    output = tmp_path / "output"
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            'RunName: "{{ job }}"\n'
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="RunName"):
+            engine(
+                inputfile=str(source),
+                root_folder=str(output),
+                overrides={"job": missing},
+            )
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        float("nan"),
+        np.float32("nan"),
+        float("inf"),
+        True,
+        np.bool_(True),
+        np.ma.masked,
+        timedelta(hours=1),
+        np.timedelta64(1, "D"),
+        datetime(2026, 12, 30, 10, 42),
+        datetime(2026, 12, 30).date(),
+        np.datetime64("2026-12-30"),
+        complex(1, 2),
+        [1],
+        {"a": 1},
+    ],
+    ids=repr,
+)
+@pytest.mark.parametrize("template", ["{{ job }}", "run_{{ meta.job }}"])
+def test_custom_run_name_refuses_non_name_values(tmp_path, value, template):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "meta": {"job": "A"},
+        "RunName": template,
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    with pytest.raises(ValueError, match="RunName"):
+        engine(
+            cfg=cfg,
+            root_folder=str(tmp_path),
+            overrides={"job": value, "meta": {"job": value}},
+        )
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("value", "stem"), [("A", "A"), (np.int32(7), "7"), (2.5, "2.5"), (0, "0")]
+)
+def test_custom_run_name_accepts_text_and_finite_numbers(tmp_path, value, stem):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "{{ job }}",
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}\ncase: x",
+    }
+    engine(cfg=cfg, root_folder=str(tmp_path), overrides={"job": value})
+    assert [path.name for path in (tmp_path / "results").glob("*.yml")] == [
+        f"{stem}.yml"
+    ]
+    assert [path.stem for path in (tmp_path / "logs").glob("*.log")] == [stem]
+
+
+def test_custom_run_rejects_paths_in_rendered_label(tmp_path):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "test",
+        "DefaultInputFile": None,
+        "CustomInputs": 'file_management: {flag: false}\nmeta: {label: "{{ suffix }}"}',
+    }
+    with pytest.raises(ValueError, match="label"):
+        engine(cfg=cfg, root_folder=str(tmp_path), overrides={"suffix": "x/../../out"})
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("from_defaults", [False, True])
+def test_custom_total_uses_merged_parts(tmp_path, from_defaults):
+    from assetutilities.engine import engine
+
+    defaults = tmp_path / "base.yml"
+    if from_defaults:
+        defaults.write_text("parts: 3\n", encoding="utf-8")
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "test",
+        "DefaultInputFile": defaults if from_defaults else None,
+        "CustomInputs": (
+            "file_management: {flag: false}\n"
+            'total: "{{ 12 * (parts | default(1)) }}"\n'
+        ),
+    }
+    if not from_defaults:
+        cfg["CustomInputs"] += "parts: 3\n"
+    result = engine(cfg=cfg, root_folder=str(tmp_path))
+    saved = yaml.safe_load((tmp_path / "results/test.yml").read_text(encoding="utf-8"))
+    assert result["parts"] == saved["parts"] == 3
+    assert result["total"] == saved["total"] == "36"
+
+
+@pytest.mark.parametrize("replace_text", [False, True])
+def test_custom_override_skips_replaced_expression(tmp_path, replace_text):
+    from assetutilities.engine import engine
+
+    text = 'file_management: {flag: false}\nportion: "{{ 12 / parts }}"'
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "test",
+        "DefaultInputFile": None,
+        "parts": 0,
+        "CustomInputs": text,
+    }
+    overrides = {"portion": 4}
+    if replace_text:
+        cfg["CustomInputs"] = "unused: true"
+        overrides["CustomInputs"] = text
+    result = engine(cfg=cfg, overrides=overrides, root_folder=str(tmp_path))
+    saved = yaml.safe_load((tmp_path / "results/test.yml").read_text(encoding="utf-8"))
+    assert result["portion"] == saved["portion"] == 4
+    assert "unused" not in saved
+
+
+def test_custom_templates_render_once_without_copying_outer_data(tmp_path):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "test",
+        "DefaultInputFile": None,
+        "outer": "{{ parts }}",
+        "parts": 0,
+        "CustomInputs": (
+            "file_management: {flag: false}\n"
+            "parts: 3\n"
+            'literal: "{{ outer }}"\n'
+            'total: "{{ 12 * parts }}"\n'
+            "column: [null, null, null]\n"
+            "missing: .nan\n"
+        ),
+    }
+    result = engine(cfg=cfg, root_folder=str(tmp_path))
+    saved = yaml.safe_load((tmp_path / "results/test.yml").read_text(encoding="utf-8"))
+    for data in (result, saved):
+        assert data["literal"] == "{{ parts }}"
+        assert "outer" not in data
+        assert data["total"] == "36"
+        assert data["column"] == [None, None, None]
+        assert np.isnan(data["missing"])
+
+
+def test_custom_templates_can_use_nested_outer_and_inner_values(tmp_path):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "test",
+        "DefaultInputFile": None,
+        "batch": {"amount": 12, "parts": 0},
+        "CustomInputs": (
+            "file_management: {flag: false}\n"
+            "batch: {parts: 3}\n"
+            'portion: "{{ batch.amount / batch.parts }}"\n'
+        ),
+    }
+    result = engine(cfg=cfg, root_folder=str(tmp_path))
+    assert result["portion"] == "4.0"
+    assert result["batch"] == {"parts": 3}
+    assert cfg["batch"] == {"amount": 12, "parts": 0}
+
+
+@pytest.mark.parametrize("path", [" ", "{{ missing }}", "bad\x00path"])
+def test_custom_default_path_requires_resolved_text(tmp_path, path):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "test",
+        "DefaultInputFile": path,
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    with pytest.raises(ValueError, match="DefaultInputFile"):
+        engine(cfg=cfg, root_folder=str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("run_dict", np.ma.masked), ("cfg_argv_dict", np.timedelta64(1, "D"))],
+)
+def test_application_merge_requires_mappings(tmp_path, field, value):
+    manager = ConfigureApplicationInputs()
+    manager.ApplicationInputFile = str(tmp_path / "base.yml")
+    manager.ApplicationInputFile_dict = {}
+    manager.get_custom_file({})
+    args = {"run_dict": {}, "cfg_argv_dict": {}, field: value}
+    with pytest.raises(TypeError, match=field):
+        manager.generateYMLInput(**args)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("run_dict", np.nan),
+        ("cfg", None),
+        ("basename", np.int32(1)),
+        ("root_folder", " "),
+        ("log_to_file", np.bool_(False)),
+    ],
+)
+def test_application_rejects_invalid_output_controls(tmp_path, monkeypatch, field, value):
+    monkeypatch.chdir(tmp_path)
+    manager = ConfigureApplicationInputs()
+    manager.get_custom_file({"CustomInputs": "case: A"})
+    args = {
+        "run_dict": {"RunName": "test"},
+        "basename": "yaml_utilities",
+        "cfg": {},
+        "root_folder": str(tmp_path),
+        field: value,
+    }
+    with pytest.raises((TypeError, ValueError), match=field):
+        manager.get_application_configuration_parameters(**args)
+    assert not list(tmp_path.iterdir())
+
+
+def test_custom_inputs_render_default_path_before_loading_defaults(tmp_path):
+    from assetutilities.engine import engine
+
+    (tmp_path / "base.yml").write_text("parts: 3\n", encoding="utf-8")
+    source = tmp_path / "input.yml"
+    source.write_text(
+        "basename: yaml_utilities\n"
+        "RunName: test\n"
+        f"folder: {tmp_path.as_posix()}\n"
+        'DefaultInputFile: "{{ folder }}/base.yml"\n'
+        "CustomInputs: |\n"
+        "  file_management: {flag: false}\n"
+        '  portion: "{{ 12 / parts }}"\n',
+        encoding="utf-8",
+    )
+    result = engine(inputfile=str(source), root_folder=str(tmp_path))
+    saved = yaml.safe_load((tmp_path / "results/test.yml").read_text(encoding="utf-8"))
+    assert result["portion"] == saved["portion"] == "4.0"
+
+
+def test_custom_inputs_render_with_overrides_without_mutating_cfg(tmp_path):
+    from assetutilities.engine import engine
+
+    (tmp_path / "base.yml").write_text("loaded: true\n", encoding="utf-8")
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "{{ job }}",
+        "job": "old",
+        "folder": "absent",
+        "DefaultInputFile": "{{ folder }}/base.yml",
+        "parts": 0,
+        "CustomInputs": 'file_management: {flag: false}\nportion: "{{ 12 / parts }}"',
+    }
+    original = deepcopy(cfg)
+    overrides = {"job": "new", "folder": str(tmp_path), "parts": np.int32(3)}
+    result = engine(cfg=cfg, overrides=overrides, root_folder=str(tmp_path))
+    assert result["loaded"] is True
+    assert result["portion"] == "4.0"
+    assert (tmp_path / "results/new.yml").is_file()
+    assert cfg == original
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        True,
+        np.bool_(False),
+        np.int32(3),
+        np.ma.masked,
+        np.nan,
+        None,
+        timedelta(days=1),
+        np.timedelta64(1, "ns"),
+        datetime(2026, 1, 1),
+        np.datetime64("2026-01-01"),
+        1 + 0j,
+        " ",
+        "{{ broken",
+        "{{ missing }}",
+    ],
+)
+def test_custom_inputs_require_a_resolved_run_name(tmp_path, name):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": name,
+        "DefaultInputFile": None,
+        "CustomInputs": "file_management: {flag: false}",
+    }
+    with pytest.raises(ValueError, match="RunName"):
+        engine(cfg=cfg, root_folder=str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("inputfile", np.int32(42)),
+        ("root_folder", " "),
+        ("cfg", np.nan),
+        ("overrides", np.ma.masked),
+        ("config_flag", np.bool_(True)),
+        ("log_to_file", None),
+        ("embed", np.timedelta64(0, "ns")),
+    ],
+)
+def test_engine_rejects_invalid_controls_before_dispatch(
+    tmp_path, monkeypatch, field, value
+):
+    from assetutilities.engine import engine
+
+    monkeypatch.chdir(tmp_path)
+    args = {"cfg": {"basename": "yaml_utilities", "file_management": {"flag": False}}}
+    if field == "inputfile":
+        args.clear()
+    args[field] = value
+    with pytest.raises((ValueError, TypeError), match=field):
+        engine(**args)
 
 
 @pytest.mark.parametrize(
@@ -416,3 +1066,210 @@ def test_utf8_readers_accept_bom_and_non_ascii_text(tmp_path, loader):
     source = tmp_path / "unicode.yml"
     source.write_text("\ufefflabel: café\n", encoding="utf-8", newline="\n")
     assert loader(source.as_posix()) == {"label": "café"}
+
+
+@pytest.mark.parametrize("missing", [None, float("nan")], ids=["None", "NaN"])
+@pytest.mark.parametrize(
+    ("run_name", "label"),
+    [
+        ("{{ 'run_' ~ job }}", None),
+        ("{{ job | lower }}", None),
+        ("run_{{ job | string }}", None),
+        ("{{ '%s' | format(job) }}", None),
+        ("test", "{{ job }}"),
+        ("test", "{{ 'x_' ~ job }}"),
+        ("test", "{{ job | upper }}"),
+    ],
+    ids=["concat", "lower", "string", "format", "label", "label-concat", "label-upper"],
+)
+def test_missing_value_in_converted_name_keeps_earlier_runs(
+    tmp_path, missing, run_name, label
+):
+    """The second reader's R7 cases: text conversion must not hide a missing value."""
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    output = tmp_path / "output"
+    meta = f'  meta: {{label: "{label}"}}\n' if label else ""
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            f"RunName: \"{run_name}\"\n"
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"{meta}"
+            f"  case: {case}\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="RunName" if label is None else "label"):
+            engine(
+                inputfile=str(source),
+                root_folder=str(output),
+                overrides={"job": missing},
+            )
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("run_name", "label", "stem"),
+    [
+        ("{{ 'run_' ~ job }}", None, "run_A"),
+        ("{{ job | lower }}", None, "a"),
+        ("{{ job | default('x') }}", None, "A"),
+        ("test", "{{ 'x_' ~ job }}", "test_x_A"),
+        ("test", "{{ n }}", "test_7"),
+    ],
+)
+def test_converted_name_accepts_text_and_numbers(tmp_path, run_name, label, stem):
+    from assetutilities.engine import engine
+
+    custom = "file_management: {flag: false}\ncase: x\nmissing: .nan\n"
+    if label:
+        custom += f'meta: {{label: "{label}"}}\n'
+    cfg = {
+        "basename": "yaml_utilities",
+        "job": "A",
+        "RunName": run_name,
+        "DefaultInputFile": None,
+        "CustomInputs": custom,
+    }
+    engine(cfg=cfg, root_folder=str(tmp_path), overrides={"n": np.int32(7)})
+    assert [path.name for path in (tmp_path / "results").glob("*.yml")] == [
+        f"{stem}.yml"
+    ]
+    assert [path.stem for path in (tmp_path / "logs").glob("*.log")] == [stem]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, np.bool_(False), np.ma.masked, np.timedelta64(1, "D"),
+     datetime(2026, 12, 30), complex(1, 2), float("inf")],
+    ids=repr,
+)
+def test_label_substitution_refuses_non_name_values(tmp_path, value):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "test",
+        "DefaultInputFile": None,
+        "CustomInputs": 'file_management: {flag: false}\nmeta: {label: "{{ suffix ~ \'\' }}"}',
+    }
+    with pytest.raises(ValueError, match="label"):
+        engine(cfg=cfg, root_folder=str(tmp_path), overrides={"suffix": value})
+    assert not list(tmp_path.iterdir())
+
+
+def test_data_rendering_still_shows_missing_values():
+    from assetutilities.common.yml_utilities import resolve_placeholders
+
+    data = {"a": None, "b": float("nan"), "s": "{{ a }}-{{ b }}"}
+    assert resolve_placeholders(data)["s"] == "None-nan"
+
+
+@pytest.mark.parametrize("missing", [None, float("nan")], ids=["null", "nan"])
+def test_label_default_names_and_saves_both_cases(tmp_path, missing):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    output = tmp_path / "output"
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            "RunName: test\n"
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n"
+            '  meta: {label: "{{ job | default(case) }}"}\n'
+            '  ordinary: "{{ job }}"\n',
+            encoding="utf-8",
+        )
+        result = engine(
+            inputfile=str(source), root_folder=str(output), overrides={"job": missing}
+        )
+        assert result["meta"]["label"] == case
+        assert result["ordinary"] == str(missing)
+
+    for folder, ext in (("results", "yml"), ("logs", "log")):
+        assert {p.stem for p in (output / folder).glob(f"*.{ext}")} == {"test_A", "test_B"}
+    for case in ("A", "B"):
+        path = output / "results" / f"test_{case}.yml"
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert saved["meta"]["label"] == saved["case"] == case
+
+
+@pytest.mark.parametrize(
+    ("expression", "job"),
+    [
+        ("{{ 'run_%r' | format(job) }}", None),
+        ("{{ 'run_%r' | format(job) }}", float("nan")),
+        ("{{ '%r' | format(absent) }}", "A"),
+        ("{{ job | string }}", [None]),
+        ("{{ job | string }}", [float("nan")]),
+        ("{{ job | string }}", []),
+        ("{{ job | string }}", [None, None, None]),
+        ("{{ job | string }}", {}),
+        ("{{ '%r' | format(job[0]) }}", [np.timedelta64(1, "D")]),
+    ],
+)
+@pytest.mark.parametrize("field", ["RunName", "label"])
+def test_name_rejects_printable_representations(tmp_path, field, expression, job):
+    from assetutilities.engine import engine
+
+    source = tmp_path / "input.yml"
+    output = tmp_path / "output"
+    run_name = expression if field == "RunName" else "test"
+    label = f'  meta: {{label: "{expression}"}}\n' if field == "label" else ""
+    for case in ("A", "B"):
+        source.write_text(
+            "basename: yaml_utilities\n"
+            f"job: {case}\n"
+            f'RunName: "{run_name}"\n'
+            "DefaultInputFile: null\n"
+            "CustomInputs: |\n"
+            "  file_management: {flag: false}\n"
+            f"  case: {case}\n"
+            f"{label}",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match=field):
+            engine(inputfile=str(source), root_folder=str(output), overrides={"job": job})
+        assert not output.exists()
+
+
+def test_indexed_name_uses_scalar_and_label_fallback(tmp_path):
+    from assetutilities.engine import engine
+
+    cfg = {
+        "basename": "yaml_utilities",
+        "RunName": "{{ 'run_%r' | format(jobs[0].name) }}_{{ jobs[0].id }}",
+        "DefaultInputFile": None,
+        "CustomInputs": (
+            "file_management: {flag: false}\n"
+            'meta: {label: "{{ jobs[1] | default(jobs[0].name) }}"}'
+        ),
+        "jobs": [{"name": "A", "id": np.int32(7)}, None],
+    }
+    result = engine(cfg=cfg, root_folder=str(tmp_path))
+    assert result["meta"]["label"] == "A"
+    assert (tmp_path / "results" / "run_'A'_7_A.yml").is_file()
+    assert (tmp_path / "logs" / "run_'A'_7_A.log").is_file()
+
+
+@pytest.mark.parametrize("control", ["context", "finalize"])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        True, np.bool_(False), np.ma.masked, float("nan"), np.int32(7),
+        np.timedelta64(1, "D"), timedelta(days=1), datetime(2026, 12, 30),
+        np.datetime64("2026-12-30"), 1j, "not a control",
+    ],
+    ids=repr,
+)
+def test_renderer_rejects_invalid_controls_even_without_placeholders(control, invalid):
+    with pytest.raises(TypeError, match=control):
+        resolve_placeholders("literal", **{control: invalid})

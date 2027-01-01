@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from html import escape
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 # Third party imports
 import yaml  # type: ignore[import-untyped]
@@ -64,7 +64,43 @@ def update_deep(d: MutableMapping[str, Any], u: Mapping[str, Any]) -> MutableMap
     return update_deep_dictionary(d, u)
 
 
-def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None) -> Any:
+class _NameUndefined(StrictUndefined):
+    """Make %r and nested representations fail just like %s."""
+
+    __repr__ = StrictUndefined.__str__
+
+
+def _refuse_in_context(
+    context: Mapping[str, Any], finalize: Callable[[Any], Any]
+) -> dict[str, Any]:
+    """Expose only checked scalars to name expressions, with lazy lookup."""
+
+    class Lookup(_NameUndefined):
+        # Let Jinja fall back from dotted access to item lookup. A container
+        # itself is undefined, even when empty, so default() can replace it.
+        def __getattr__(self, name: str) -> Any:
+            raise AttributeError(name)
+
+        def __getitem__(self, key: Any) -> Any:
+            return visit(self._undefined_obj[key])
+
+    def visit(value: Any) -> Any:
+        if isinstance(value, (Mapping, list, tuple)):
+            return Lookup("RunName or label requires a scalar", obj=value, exc=ValueError)
+        try:
+            finalize(value)
+        except ValueError as e:
+            return _NameUndefined(hint=str(e), exc=ValueError)
+        return value
+
+    return {key: visit(value) for key, value in context.items()}
+
+
+def resolve_placeholders(
+    data: Any,
+    context: Optional[Mapping[str, Any]] = None,
+    finalize: Optional[Callable[[Any], Any]] = None,
+) -> Any:
     """Recursively substitute ``{{ key }}`` placeholders in a YAML-derived tree.
 
     This implements the "YAML placeholders" scenario of issue #59. Unlike native
@@ -84,6 +120,12 @@ def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None)
         context: Mapping that placeholder names are rendered against. When
             ``None`` and ``data`` is a mapping, ``data`` is used as its own
             context, supporting self-referential documents (the common case).
+        finalize: Optional Jinja ``finalize`` callback applied to each
+            expression value before it becomes text. A ``ValueError`` it
+            raises is not caught, so callers can refuse some values. Context
+            scalars it refuses become undefined before text conversion.
+            Mappings, lists and tuples support dotted or indexed lookup only.
+            Explicit ``default`` filters can replace an undefined value.
 
     Returns:
         A new structure mirroring ``data`` with every resolvable placeholder
@@ -97,14 +139,23 @@ def resolve_placeholders(data: Any, context: Optional[Mapping[str, Any]] = None)
     """
     if context is None:
         context = data if isinstance(data, Mapping) else {}
+    elif not isinstance(context, Mapping):
+        raise TypeError("context must be a mapping")
+    if finalize is not None and not callable(finalize):
+        raise TypeError("finalize must be callable")
     render_context = {
         key: value for key, value in context.items() if isinstance(key, str)
     }
+    if finalize is not None:
+        render_context = _refuse_in_context(render_context, finalize)
 
     # Jinja 3.1 API: sandboxed rendering and keep_trailing_newline preserve
     # config text without exposing Python internals through template attributes.
     env = ImmutableSandboxedEnvironment(
-        undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True
+        undefined=_NameUndefined if finalize is not None else StrictUndefined,
+        autoescape=False,
+        keep_trailing_newline=True,
+        finalize=finalize,
     )
     memo: dict[int, Any] = {}
 
