@@ -96,7 +96,7 @@ class TestTendonEffectiveTension:
 
 # ---------------------------------------------------------------------------
 # riser_tensioner_stroke
-# s = sqrt((L + delta_vert)^2 + delta_horiz^2) - L
+# s = sqrt((L - delta_vert)^2 + delta_horiz^2) - L
 # ---------------------------------------------------------------------------
 
 class TestRiserTensionerStroke:
@@ -104,15 +104,15 @@ class TestRiserTensionerStroke:
         s = riser_tensioner_stroke(length=1500.0, delta_vert=0.0, delta_horiz=0.0)
         assert s == pytest.approx(0.0, abs=1e-9)
 
-    def test_nominal_result_positive(self, nominal_riser):
+    def test_nominal_set_down_shortens_riser(self, nominal_riser):
         s = riser_tensioner_stroke(**nominal_riser)
-        assert s > 0
+        assert s < 0
 
     def test_formula_correctness(self):
         L = 1000.0
         dv = 3.0
         dh = 10.0
-        expected = math.sqrt((L + dv) ** 2 + dh ** 2) - L
+        expected = math.sqrt((L - dv) ** 2 + dh ** 2) - L
         result = riser_tensioner_stroke(length=L, delta_vert=dv, delta_horiz=dh)
         assert result == pytest.approx(expected, rel=1e-9)
 

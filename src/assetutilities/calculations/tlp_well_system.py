@@ -13,6 +13,7 @@ References:
 
 import math
 import warnings
+from functools import lru_cache, wraps
 from typing import List
 
 from assetutilities.calculations import _checks
@@ -155,6 +156,34 @@ def __dir__():
     return sorted(set(globals()).union(_MOVED))
 
 
+@lru_cache(maxsize=1)
+def _positive_down_stroke(stroke):
+    # The migrated engine adds heave to the separation. Avoid reversing
+    # the sign twice if the installed engine already subtracts it.
+    if stroke(2.0, 1.0, 0.0) == -1.0:
+        return stroke
+
+    @wraps(stroke, assigned=("__name__", "__qualname__", "__annotations__"))
+    def signed(length, delta_vert, delta_horiz):
+        """Compute the change in distance to a fixed wellhead below the tensioner.
+
+        Args:
+            length: Initial vertical separation [m], positive.
+            delta_vert: Platform displacement [m], positive downward.
+            delta_horiz: Horizontal offset [m].
+
+        Returns:
+            Signed stroke [m], positive for extension and negative for shortening.
+
+        Reference: Pythagoras. Downward motion reduces the vertical separation,
+        so the stroke is hypot(length - delta_vert, delta_horiz) - length.
+        """
+        down = _checks.require_finite("delta_vert", delta_vert)
+        return stroke(length, -down, delta_horiz)
+
+    return signed
+
+
 def __getattr__(name: str):
     if name not in _MOVED:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -167,4 +196,7 @@ def __getattr__(name: str):
         DeprecationWarning,
         stacklevel=2,
     )
-    return resolve(target, name)
+    function = resolve(target, name)
+    if name == "riser_tensioner_stroke":
+        return _positive_down_stroke(function)
+    return function
