@@ -1,0 +1,8 @@
+# Run from the repository root with CI's checkout or prepare_calculation_source.py export.
+baseline: 8e71a153b68bdc811435f1baa90380b7452d514f
+candidate: ff73b0c69b72b7fd4d945e3f157fc7626c34cdb6
+targets:
+  - tests/unit/test_constants.py
+  - tests/modules/calculations/test_sn_curve.py
+dependency_paths:
+  digitalmodel: .cache/digitalmodel/src
