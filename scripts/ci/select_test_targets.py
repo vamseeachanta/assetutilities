@@ -105,6 +105,7 @@ CONTRACT_ROUTES = {
 
 # Additive routes for suites outside tests/modules/<module>.
 CONTRACT_PREFIX_ROUTES = {
+    "benchmarks/": "tests/benchmarks",
     "docs/reports/modules/acalculations/": "tests/modules/calculations",
     "docs/reports/modules/aconstants/": "tests/reports",
     "docs/reports/modules/aunits/": "tests/reports",
