@@ -1,5 +1,7 @@
 # ABOUTME: unit_convert MCP adapter (#286): fixture cases, refusals, unit sources.
 # ABOUTME: Fixture tests/fixtures/mcp/unit_convert.json feeds the website parity suite.
+import datetime
+import decimal
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -195,4 +197,62 @@ def test_non_real_value_is_refused_naming_its_type(value):
 
 @pytest.mark.parametrize("value", [np.float32("nan"), np.float64("inf"), np.float16("-inf")])
 def test_non_finite_numpy_value_is_refused(value):
+    assert refused_field({"value": value, "from_unit": "m", "to_unit": "ft"}) == "value"
+
+
+def test_temperature_difference_survives_cancellation():
+    # NIST SP 330, section 2. A Celsius interval has the same size in kelvins.
+    assert convert(10, "(degC/m)*m", "K")["result"]["value"] == pytest.approx(10)
+    assert convert(-10, "K", "degF/ft*ft")["result"]["value"] == pytest.approx(-18)
+    assert convert(10, "(degC)", "K")["result"]["value"] == pytest.approx(283.15)
+
+
+def test_kelvin_interval_survives_cancellation():
+    # (K/m)*m is a 10 K interval: 10 K is 18 Rankine or Fahrenheit degrees
+    # (10 x 9/5), never the absolute -263.15 degC or -441.67 degF.
+    assert convert(10, "(K/m)*m", "K")["result"]["value"] == pytest.approx(10)
+    assert convert(10, "(K/m)*m", "degR")["result"]["value"] == pytest.approx(18)
+    assert convert(10, "(K/m)*m", "delta_degF")["result"]["value"] == pytest.approx(18)
+    assert convert(-10, "K*m/m", "delta_degC")["result"]["value"] == pytest.approx(-10)
+    for target in ("degC", "degF"):
+        assert refused_field({"value": 10, "from_unit": "(K/m)*m", "to_unit": target}) == (
+            "from_unit"
+        )
+    # An absolute Celsius value cannot become an interval either.
+    assert refused_field({"value": 10, "from_unit": "degC", "to_unit": "(K/m)*m"}) == "from_unit"
+    # A plain kelvin stays absolute: 10 K is -263.15 degC.
+    assert convert(10, "K", "degC")["result"]["value"] == pytest.approx(-263.15)
+
+
+def test_plane_and_solid_angles_have_different_powers():
+    # NIST SP 330, section 5. Convert each angular factor independently.
+    assert refused_field({"value": 1, "from_unit": "degree", "to_unit": "sr"}) == "to_unit"
+    assert convert(1, "degree**2", "sr")["result"]["value"] == pytest.approx((np.pi / 180)**2)
+
+
+@pytest.mark.parametrize("field", ["from_unit", "to_unit"])
+def test_logarithmic_rate_is_refused_by_field(field):
+    payload = {"value": 3, "from_unit": "dB/km", "to_unit": "dB/m"}
+    if field == "to_unit":
+        payload["from_unit"] = "1/km"
+    assert refused_field(payload) == field
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.timedelta64(20, "ns"),
+        np.timedelta64(1, "D"),
+        np.datetime64("2026-01-01"),
+        np.ma.masked,
+        datetime.timedelta(days=1),
+        datetime.datetime(2026, 1, 1),
+        np.complex128(1),
+        decimal.Decimal("10"),
+        10**400,
+    ],
+    ids=repr,
+)
+def test_durations_dates_and_other_non_reals_are_refused(value):
+    # A NumPy duration registers as an integer: 20 ns must not become 20 m.
     assert refused_field({"value": value, "from_unit": "m", "to_unit": "ft"}) == "value"

@@ -29,6 +29,8 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import PurePath
 
 # Volatile top-level cfg keys excluded from input_hash: they carry absolute
 # paths, resolved folders, timestamps, and per-run scaffolding that would make
@@ -106,27 +108,136 @@ def input_hash(cfg: dict) -> str:
     return _sha256_hexdigest(canonical_input(cfg))
 
 
+def _encode_result(value: object) -> object:
+    """Encode JSON data, YAML scalars, paths, decimals, NumPy and pandas results.
+
+    Recorded missing values and temporal data are valid results. Reject masked
+    NumPy entries, object arrays and values without a supported representation.
+    Reserve keys starting with exactly two underscores for type tags. Escape
+    every user key beginning with two or more, including already escaped keys.
+    """
+    if isinstance(value, dict):
+        return {
+            ("_" + k if isinstance(k, str) and k.startswith("__") else k): _encode_result(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_encode_result(item) for item in value]
+    if type(value) in (datetime.date, datetime.datetime, datetime.time):
+        return {f"__{type(value).__name__}__": value.isoformat()}
+    if type(value) is bytes:
+        return {"__bytes__": value.hex()}
+    if isinstance(value, PurePath):
+        return {"__path__": value.as_posix()}
+    if isinstance(value, Decimal):
+        return {"__decimal__": str(value)}
+    if type(value).__module__.startswith("pandas."):
+        import pandas as pd
+
+        if value is pd.NaT or value is pd.NA:
+            return {"__missing__": str(value)}
+        if isinstance(value, pd.Timestamp):
+            return {"__timestamp__": value.isoformat()}
+        if isinstance(value, pd.Timedelta):
+            # asm8 preserves the original integer ticks and their resolution.
+            return {"__timedelta__": _encode_result(value.asm8)}
+        if isinstance(value, pd.Interval):
+            return {"__interval__": _encode_result((value.left, value.right, value.closed))}
+        if isinstance(value, pd.Period):
+            return {"__period__": [value.ordinal, value.freqstr]}
+        if isinstance(value, pd.DataFrame):
+            # A MultiIndex reports "object" even for ordered categorical levels.
+            types = list(value.dtypes)
+            for axis in (value.index, value.columns):
+                types.extend(axis.dtypes if isinstance(axis, pd.MultiIndex) else [axis.dtype])
+            dtypes = []
+            for dtype in types:
+                if isinstance(dtype, pd.CategoricalDtype):
+                    dtypes.append({
+                        "ordered": bool(dtype.ordered),
+                        "categories_dtype": str(dtype.categories.dtype),
+                        "categories": _encode_result(dtype.categories.tolist()),
+                    })
+                else:
+                    dtypes.append(str(dtype))
+            # A mapping can drop duplicate columns and to_dict converts NA to None.
+            return {
+                "__dataframe__": [_encode_result(col.tolist()) for _, col in value.items()],
+                "dtypes": dtypes,
+                "index": _encode_result((list(value.index.names), value.index.tolist())),
+                "columns": _encode_result((list(value.columns.names), value.columns.tolist())),
+            }
+
+    # Keep plain JSON workflows independent of NumPy.
+    if hasattr(value, "__array_interface__"):
+        import numpy as np
+
+        if not isinstance(value, (np.ndarray, np.generic)) or value.dtype.hasobject:
+            raise TypeError("result must be a non-object NumPy array or scalar")
+        array = np.asanyarray(value)
+        if array.dtype.names is not None:
+            # Views retain the original offsets and may hide columns. Visit
+            # fields in logical order, carrying each field's mask with it.
+            return {
+                "__fields__": [(name, _encode_result(array[name])) for name in array.dtype.names],
+                "shape": array.shape,
+            }
+        if np.ma.getmask(array).any():
+            raise ValueError("result array has masked entries; fill or drop them first")
+        return {
+            "__ndarray__": hashlib.sha256(np.asarray(array).tobytes(order="C")).hexdigest(),
+            "shape": array.shape,
+            "dtype": array.dtype.str,
+        }
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    raise TypeError(f"unsupported result type: {type(value).__name__}")
+
+
+def _nonblank_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _file_entry(record) -> tuple[str, str]:
+    """Return ``(path, sha256)`` for one output record, refusing missing evidence."""
+    if not isinstance(record, dict):
+        raise ValueError(f"file output must be a mapping, got {type(record).__name__}")
+    path = record["relative_path"] if "relative_path" in record else record.get("basename")
+    if not _nonblank_text(path):
+        raise ValueError(f"file output needs a nonblank relative_path or basename, got {path!r}")
+    digest = record.get("sha256")
+    if not _nonblank_text(digest):
+        raise ValueError(f"file output {path!r} needs a nonblank sha256 digest, got {digest!r}")
+    return path, digest
+
+
 def result_hash(payload: dict) -> str:
-    """Hash a standardized result payload.
+    """Hash a result dict containing files or supported in-memory data.
 
     For ``kind == "files"`` the canonical form is
     ``sorted((relative_path, sha256))`` over the per-file content digests already
-    computed by ``extract_result``. Legacy records without ``relative_path``
+    computed by ``extract_result``. The ``outputs`` list or tuple must contain
+    at least one record. Legacy records without ``relative_path``
     use ``basename``. The temporary root is excluded, while a directory-only
-    move or a changed output byte changes the hash. For any other ``kind`` the
-    payload itself is hashed.
+    move or a changed output byte changes the hash. A file record whose path
+    or ``sha256`` is missing, not text or blank raises ``ValueError``: missing
+    content evidence must never hash to a value a rerun can match. For any
+    other ``kind`` the payload itself is hashed. See :func:`_encode_result`
+    for supported non-JSON values.
     """
+    if not isinstance(payload, dict):
+        raise ValueError("result payload must be a dict")
     if payload.get("kind") == "files":
+        outputs = payload.get("outputs")
+        if not isinstance(outputs, (list, tuple)) or not outputs:
+            raise ValueError("file outputs must contain at least one emitted file")
         canon = {
             "kind": "files",
-            "files": sorted(
-                (f.get("relative_path", f["basename"]), f["sha256"])
-                for f in payload.get("outputs", [])
-            ),
+            "files": sorted(_file_entry(f) for f in outputs),
         }
     else:
-        canon = payload
-    return _sha256_hexdigest(json.dumps(canon, sort_keys=True, default=str))
+        canon = _encode_result(payload)
+    return _sha256_hexdigest(json.dumps(canon, sort_keys=True))
 
 
 def compute_reproducible(rerun_fn: Callable[[], str], first_hash: str, verify: bool) -> bool | None:
@@ -139,7 +250,10 @@ def compute_reproducible(rerun_fn: Callable[[], str], first_hash: str, verify: b
     if not verify:
         return None
     second_hash = rerun_fn()
-    return second_hash == first_hash
+    return (
+        all(isinstance(h, str) and h.strip() for h in (first_hash, second_hash))
+        and second_hash == first_hash
+    )
 
 
 @dataclass

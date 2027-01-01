@@ -12,11 +12,11 @@ ones), and identity is fail-closed / re-derivable from a verified clean context.
 from __future__ import annotations
 
 import inspect
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pytest
 
-from assetutilities.workflow_api import identity
+from assetutilities.workflow_api import artifact, identity, inputs
 
 
 # ---------------------------------------------------------------------------
@@ -409,3 +409,173 @@ def test_envelope_hashes_are_evidence_not_identity():
     assert a["run_id"] == b["run_id"]
     # identity is bound to the VERIFIED clean commit, not the best-effort sha
     assert a["algorithm_version_id"] == b["algorithm_version_id"]
+
+
+@pytest.mark.parametrize("missing", [None, "", "  ", False])
+def test_missing_digests_cannot_establish_equality(missing):
+    with pytest.raises(identity.OutputMismatchError):
+        identity.assert_output_equality(missing, missing)
+
+
+def test_run_limits_are_independent_of_decimal_precision():
+    def run(limit):
+        return _derive(execution_parameters={"limit": limit})["run_id"]
+
+    expected = run(Decimal("0.9960"))
+    with localcontext() as context:
+        context.prec = 2
+        assert run(0.996) != run(1.04)
+        assert run(0.996) == expected
+
+
+@pytest.mark.parametrize("change", [
+    {"clean_tree": "false"}, {"commit_known": "false"}, {"clean_git_commit": " "},
+    {"input_schema_version": " "}, {"output_schema_version": " "}, {"environment_digest": " "},
+])
+def test_invalid_verification_evidence_cannot_mint_id(change):
+    with pytest.raises(identity.EligibilityError):
+        _derive(**change)
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    [
+        "7850 kg/m3",
+        "9.81 m/s^2",
+        "9.81 m/s**2",
+        "50 1/s",
+        # NIST SP 330 section 5.2: a space for a product, a negative power for a quotient.
+        "9.81 m s^-2",
+        "9.81 m s**-2",
+        "9.81 m s⁻²",
+        "7850 kg m⁻³",
+        "9.81 m⋅s⁻²",
+    ],
+)
+def test_bare_compound_quantity_is_rejected(quantity):
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": quantity})
+
+
+@pytest.mark.parametrize(
+    "value, unit",
+    [
+        (9.81, "m s-2"),
+        (7850, "kg m-3"),
+        (1, "W m-2"),
+        (50, "s-1"),
+        (0.05, "m4"),
+        (1, "m+10"),
+        (9.81, "m.s^-2"),
+        (1, "(W/m²)/K"),
+        (1, "(W)/(m2 K)"),
+        (1, "(m/s)^2"),
+        (1, "(m/s)²"),
+        (1, "(m/s)2"),
+        (1, "(m/s)**2"),
+        (1, "kg/(m/s)⁻²"),
+        (1, "(m/s)-2 K"),
+        (50, "MPa*m^0.5"),
+        (50, "ksi*in^0.5"),
+        (50, "MPa*m^(1/2)"),
+        (50, "MPa m**0.5"),
+        (50, "MPa * m ** ( 1 / 2 )"),
+        (1, "(m/s) ^ 2"),
+        (1, "(m/s) ** 2"),
+        (1, "m ** 2"),
+        (1, "m ^ 2"),
+        (1, "((m/s))^2"),
+        (1, "((m/s)^2)^0.5"),
+        (1, "((m))2"),
+        (1, "meter2"),
+        (1, "kg / (m * (s ** 2))"),
+        (9.81, "m / s ** 2"),
+        (2.5, "MPa*m^0.5"),
+    ],
+)
+def test_powered_or_grouped_units_require_a_pair(value, unit):
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": f"{value} {unit}"})
+    pair = {"value": value, "unit": unit}
+    assert _derive(execution_parameters={"limit": pair})["run_id"]
+
+
+@pytest.mark.parametrize("value, unit", [
+    (9.81, "m / s ** 2"),
+    (2.5, "MPa * m ** 0.5"),
+    (10, "delta_degC"),
+])
+def test_converter_output_requires_an_explicit_pair(value, unit):
+    from assetutilities.units.unit_convert_mcp import mcp_tool
+
+    result = mcp_tool({"value": value, "from_unit": unit, "to_unit": unit})["result"]
+    pair = {"value": result["value"], "unit": result["to_unit"]}
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": f"{pair['value']} {pair['unit']}"})
+    assert _derive(execution_parameters={"limit": pair})["run_id"]
+
+
+@pytest.mark.parametrize("name", ["delta_degC", "delta_degF"])
+def test_registry_interval_symbols_require_an_explicit_pair(name):
+    from assetutilities.units.registry import get_registry
+
+    symbol = f"{get_registry().Unit(name):~P}"
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": f"10 {symbol}"})
+    assert _derive(execution_parameters={"limit": {"value": 10, "unit": symbol}})["run_id"]
+
+
+@pytest.mark.parametrize(
+    "unit", ["W/(m²·K)", "W/(m^2*K)", "W / ( m**2 K )", "W/(m²⋅K)", "1/(m²·K)", "W/(m K)"],
+)
+def test_grouped_denominator_requires_an_explicit_quantity(unit):
+    # NIST SP 330 section 5.2 allows grouping the factors of a denominator.
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        _derive(execution_parameters={"limit": f"1 {unit}"})
+    pair = {"value": 1, "unit": unit}
+    assert _derive(execution_parameters={"limit": pair})["run_id"]
+
+
+@pytest.mark.parametrize("text", ["3 days ago", "2 of 3", "2026-07-11", "v2 run"])
+def test_free_text_with_numbers_stays_a_string(text):
+    assert identity.canonicalize(text) == f'"{text}"'
+
+
+@pytest.mark.parametrize("text", [
+    "20260101T123000", "20260101T123000+0500", "2026 Q1",
+    "2026 report.pdf", "2026 report-2.pdf", "2026 run_config",
+    "2026/results.csv", "2026/Q1/report.csv", "1234/report.xlsx", "2026/raw/data",
+    "2026 report (final).pdf", "3 days 2 hours", "123456a123b234c456",
+])
+def test_configuration_text_verifies_as_bytes_and_object(text):
+    obj = {"start": text}
+    stored = ('{"start":"' + text + '"}').encode()
+    record = artifact.physical_artifact(stored, media_type="application/json", native_format="jcs")
+    assert artifact.verify_integrity(record, stored_bytes=stored)
+    assert artifact.verify_integrity(record, structured_object=obj)
+    config = inputs.make_input(
+        kind="configuration_document", role="run_config", schema_version="cfg-1",
+        canonical_repr=obj, replay_location="content_addressed_dataset_object",
+    )
+    assert inputs.input_record_id(config)
+
+
+def test_explicit_reciprocal_unit_is_valid():
+    assert identity.canonicalize("1e3") == '"1e3"'
+    frequency = {"value": 50, "unit": "1/s"}
+    assert identity.canonicalize(frequency) == '{"unit":"1/s","value":50}'
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        identity.canonicalize("1/s")
+    with pytest.raises(identity.IdentityError):
+        identity.canonicalize({"value": 50, "unit": "5 kg"})
+
+
+def test_normalized_keys_cannot_discard_measurements():
+    with pytest.raises(identity.IdentityError, match="duplicate"):
+        identity.canonicalize({"Café": 120, "Cafe\u0301": 85})
+
+
+@pytest.mark.parametrize("solver", [{"retry_count": 1}, [{"retry_count": 2}]])
+def test_nested_retry_metadata_is_rejected(solver):
+    with pytest.raises(identity.IdentityError, match="retry_count"):
+        _derive(execution_parameters={"solver": solver})

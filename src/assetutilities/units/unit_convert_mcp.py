@@ -21,7 +21,6 @@ Where pint and oilfield usage differ, this tool does the following:
 from __future__ import annotations
 
 import math
-import numbers
 import re
 from importlib import metadata
 from typing import Any
@@ -29,6 +28,7 @@ from typing import Any
 import numpy as np
 import pint
 
+from ..calculations._checks import require_finite
 from .registry import GAS_HEAT_CONTENT_BTU_PER_CF, get_registry
 
 TOOL_NAME = "unit_convert"
@@ -153,14 +153,20 @@ def _resolve_name(ureg: pint.UnitRegistry, field: str, token: str) -> str:
     return name
 
 
-def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> pint.Unit:
-    """Parse a unit expression made only of names, * / ( ) and small exponents."""
+def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> tuple[pint.Unit, bool]:
+    """Parse a unit expression made only of names, * / ( ) and small exponents.
+
+    Returns the unit and whether it was written as a compound of more than one
+    unit name. A compound that cancels to a temperature, such as ``(K/m)*m``,
+    is a temperature interval, never an absolute temperature.
+    """
     if not isinstance(text, str) or not text.strip():
         raise ToolInputError(field, "must be a unit string")
     if len(text) > MAX_UNIT_LENGTH:
         raise ToolInputError(field, f"must be at most {MAX_UNIT_LENGTH} characters")
     text = text.strip()
     parts: list[str] = []
+    names = []
     position, previous = 0, ""
     while position < len(text):
         match = _TOKEN.match(text, position)
@@ -171,18 +177,30 @@ def _parse_unit(ureg: pint.UnitRegistry, field: str, text: Any) -> pint.Unit:
             )
         previous = match.lastgroup or ""
         token = match.group(previous)
-        parts.append(_resolve_name(ureg, field, token) if previous == "name" else token)
+        if previous == "name":
+            names.append(len(parts))
+            token = _resolve_name(ureg, field, token)
+        parts.append(token)
         position = match.end()
     try:
-        return ureg.parse_units(" ".join(parts))
+        # Pint cancels factors before inferring intervals, e.g. (degC/m)*m.
+        if len(names) > 1:
+            for index in names:
+                delta = "delta_" + ureg.get_name(parts[index])
+                if delta in ureg._units:
+                    parts[index] = delta
+        unit = ureg.parse_units(" ".join(parts))
+        # Force lazy resolution here so invalid compounds retain their field.
+        _ = unit.dimensionality
+        return unit, len(names) > 1
     except Exception as error:  # pint raises tokenizer, syntax and type errors here
         raise ToolInputError(field, f"cannot be read as a unit: {error}") from error
 
 
-def _has_angle(ureg: pint.UnitRegistry, unit: pint.Unit) -> bool:
-    """True when the unit reduces to radians, whatever its name or prefix."""
+def _angle_power(ureg: pint.UnitRegistry, unit: pint.Unit) -> float:
+    """Count radian factors, including powers from derived units such as sr."""
     _, root = ureg.get_root_units(unit, check_nonmult=False)
-    return "radian" in root._units
+    return root._units.get("radian", 0)
 
 
 def _custom_units(units: tuple[pint.Unit, ...]) -> list[str]:
@@ -237,37 +255,38 @@ def mcp_tool(payload: dict) -> dict:
         if key not in payload:
             raise ToolInputError(key, "is required")
     value = payload["value"]
-    # Any real number type is accepted, NumPy integer and float scalars
-    # included; booleans are refused (#399).
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Real):
-        raise ToolInputError(
-            "value", f"must be a real number, got {type(value).__name__} {value!r}"
-        )
+    # Any finite real number is accepted, NumPy integer and float scalars
+    # included. Booleans (#399), NumPy booleans, durations and dates (a
+    # timedelta64 registers as an integer), None, NaN and infinity are refused
+    # by the shared check, which names the field.
     try:
-        value = float(value)
+        value = require_finite("value", value)
     except OverflowError:
-        value = math.inf
-    if not math.isfinite(value):
-        raise ToolInputError("value", f"must be a finite number, got {value!r}")
+        raise ToolInputError("value", "must be a finite number in the float range") from None
+    except ValueError as error:
+        detail = str(error).removeprefix("value ")
+        raise ToolInputError("value", f"{detail} ({type(value).__name__})") from None
 
     ureg = get_registry()
-    source = _parse_unit(ureg, "from_unit", payload["from_unit"])
-    target = _parse_unit(ureg, "to_unit", payload["to_unit"])
+    source, source_compound = _parse_unit(ureg, "from_unit", payload["from_unit"])
+    target, target_compound = _parse_unit(ureg, "to_unit", payload["to_unit"])
     if source.dimensionality != target.dimensionality:
         raise ToolInputError(
             "to_unit",
             f"cannot convert '{source}' {source.dimensionality} "
             f"to '{target}' {target.dimensionality}",
         )
-    if _has_angle(ureg, source) != _has_angle(ureg, target):
-        raise ToolInputError(
-            "to_unit",
-            f"'{source}' and '{target}' differ by an angle; apply the factor "
-            "(2 pi radians per cycle) explicitly",
-        )
+    if _angle_power(ureg, source) != _angle_power(ureg, target):
+        raise ToolInputError("to_unit", f"'{source}' and '{target}' have different angle powers")
     quantity = ureg.Quantity(value, source)
-    absolute_temperature = source.dimensionality == {"[temperature]": 1} and not any(
-        name.startswith("delta_") for unit in (source, target) for name in unit._units
+    # A compound such as (K/m)*m cancels to plain kelvin in Pint, but it is an
+    # interval: it must never be read as an absolute temperature (au017).
+    absolute_temperature = (
+        source.dimensionality == {"[temperature]": 1}
+        and not (source_compound or target_compound)
+        and not any(
+            name.startswith("delta_") for unit in (source, target) for name in unit._units
+        )
     )
     multiplicative = quantity._is_multiplicative and ureg.Quantity(1.0, target)._is_multiplicative
     if not (multiplicative or absolute_temperature):

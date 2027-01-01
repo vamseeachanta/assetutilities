@@ -53,9 +53,31 @@ result:
   `outputs:` (`input_FST*.csv`). The `save_cfg` cfg-dump `<file_name>.yml` is excluded from the
   emitted-file list and the content hash. `outputs:` degrades to an expected-count cross-check.
   Files that a handler writes elsewhere under the embed root are listed too, for example
-  `../combined_doc.dat`.
-- **`kind: in_memory`** — the payload is `cfg[key]`. For workflows that write no file of their
-  own: `file_management` and `yaml_utilities`.
+  `../combined_doc.dat`. At least one file must be emitted. An empty file has a
+  digest and counts as an output. If no files are emitted, `run_workflow` returns
+  an error envelope with `result_hash` and `reproducible` both unset (`None`).
+- **`kind: in_memory`** — `file_management` and `yaml_utilities` return `cfg[key]`.
+  The result hash distinguishes dates, datetimes and times from their ISO text,
+  and binary values from their hexadecimal text. For example, an unquoted YAML
+  date, the same date in quotes and a mapping such as
+  `{"__date__": "2026-01-01"}` produce distinct hashes, even inside a list.
+  The encoder escapes keys beginning with `__` at every depth.
+  Paths, exact decimals and pandas timestamps also have distinct type tags.
+  DataFrames contribute their row and column labels in order, axis names,
+  axis and column types, and every cell, including rows omitted from display.
+  Each level of a row or column `MultiIndex` contributes its own dtype.
+  For any categorical column or level, the hash includes all categories in
+  order (even unused ones), their data type and the `ordered` flag.
+  A pandas `Interval` contributes both endpoints and which ends are closed.
+  A `Period` contributes its ordinal and frequency, so periods with the same
+  start and different lengths remain distinct. A pandas
+  `Timedelta` contributes its exact integer count and time unit. A column or
+  index of missing durations still retains its unit.
+  `result_hash` accepts NumPy arrays and scalars without object fields. It hashes
+  named fields in selection order, ignoring padding and unselected columns.
+  Each field contributes its name, shape, data type and C-order contents.
+  A recorded NaN is data. A masked entry in any selected field or an unsupported
+  object prevents verification.
 
 `run_workflow(id)` makes the input paths of the example absolute before the run. The keys that
 hold them are listed in `INPUT_PATHS` in `assetutilities.workflow_api.runner`. A new workflow
@@ -64,6 +86,22 @@ examples (`setup.py`), so ids work in an installed package too. `gitpython` is t
 its example inspects the repository around it.
 
 ## Determinism / provenance fields (disclaimer)
+
+Use an explicit value and unit pair for quantities in run identities and
+structured artifacts. For example, write `{"value": 50, "unit": "MPa*m^0.5"}`.
+The canonicalizer rejects bare quantities even with nested groups, fractional
+powers or spaces around operators. Temperature intervals written with
+`delta_degree_Celsius`, `Δ°C` or `Δ°F` also require a pair.
+For ambiguous slash-separated text, the canonicalizer looks up the names
+in the shared unit registry. Bare `1/s` requires a pair such as
+`{"value": 50, "unit": "1/s"}`, while `2026/results.csv` stays a relative path.
+Compact timestamps such as `20260101T123000`, quarter labels such as `2026 Q1`,
+filenames such as `2026 report.pdf` and words separated only by spaces remain text.
+
+Public artifact projection requires a public redistribution flag and a
+license identifier. `UNLICENSED`, `N/A`, `TBD`, `NONE` and `NOASSERTION`
+yield an `ambiguous_license` exclusion even with that flag. The check ignores
+case and surrounding whitespace in the identifier.
 
 The envelope determinism fields (`input_hash`, `result_hash`, `reproducible`,
 `provenance.code_version`) are computed by `assetutilities.workflow_api` (#3282) at runtime —

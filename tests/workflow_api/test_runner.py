@@ -12,9 +12,12 @@ import copy
 import hashlib
 import tempfile
 import types
+from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
+import yaml
 
 from assetutilities.workflow_api import (
     ResultEnvelope,
@@ -317,6 +320,38 @@ def test_tempdir_check_detects_own_leftover_root(tmp_path, monkeypatch):
 def test_reproducible_computed_true_on_double_run():
     env = run_workflow("data_exploration", verify_reproducible=True)
     assert env.status == "ok", env.warnings
+    assert env.determinism["reproducible"] is True
+
+
+@pytest.mark.parametrize(
+    "workflow, key", [("yaml_utilities", "placeholder_tests"), ("file_management", "file_management")]
+)
+def test_in_memory_workflow_verifies_unquoted_date(workflow, key):
+    params = yaml.safe_load(f"{key}:\n  run_date: 2026-01-01\n")
+    env = run_workflow(workflow, params=params, verify_reproducible=True)
+    assert env.status == "ok", env.warnings
+    assert env.result["value"]["run_date"] == date(2026, 1, 1)
+    mapping = run_workflow(
+        workflow,
+        params={key: {"run_date": {"__date__": "2026-01-01"}}},
+        verify_reproducible=True,
+    )
+    assert mapping.status == "ok", mapping.warnings
+    assert env.determinism["result_hash"] != mapping.determinism["result_hash"]
+    assert env.determinism["result_hash"]
+    assert env.determinism["reproducible"] is True
+
+
+@pytest.mark.parametrize("frame", [
+    pd.DataFrame({"bin": pd.cut([1, 2, 3], [0, 2, 4])}),
+    pd.DataFrame({"month": pd.period_range("2026-01", periods=2, freq="M")}),
+], ids=["bins", "months"])
+def test_in_memory_workflow_verifies_pandas_frame(frame):
+    env = run_workflow(
+        "yaml_utilities", params={"placeholder_tests": {"data": frame}}, verify_reproducible=True
+    )
+    assert env.status == "ok", env.warnings
+    assert env.determinism["result_hash"]
     assert env.determinism["reproducible"] is True
 
 

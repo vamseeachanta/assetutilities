@@ -137,6 +137,21 @@ def test_canonically_equivalent_configs_same_identity():
     assert inputs.input_record_id(_config(canonical_repr={"a": 2})) != inputs.input_record_id(c1)
 
 
+@pytest.mark.parametrize("value, unit", [
+    (9.81, "m / s ** 2"),
+    (9.81, "meter / second ** 2"),
+    (2.5, "MPa*m^0.5"),
+    (2.5, "megapascal * meter ** 0.5"),
+    (10, "delta_degree_Celsius"),
+])
+def test_configuration_input_id_requires_explicit_quantity(value, unit):
+    bare = _config(canonical_repr={"limit": f"{value} {unit}"})
+    with pytest.raises(identity.IdentityError, match="units-bearing"):
+        inputs.input_record_id(bare)
+    paired = _config(canonical_repr={"limit": {"value": value, "unit": unit}})
+    assert inputs.input_record_id(paired)
+
+
 # ---------------------------------------------------------------------------
 # 4. ambiguous OR absent license fails admission
 # ---------------------------------------------------------------------------

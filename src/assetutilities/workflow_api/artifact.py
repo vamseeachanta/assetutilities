@@ -6,8 +6,7 @@ This module implements the on-main
 ``docs/architecture/algorithm-run-dataset-contract.yaml`` ``artifact`` record --
 ``identity: content_digest``, ``residency:
 content_addressed_hf_object_or_explicit_exclusion``, ``dataset_table: artifacts``.
-It is stdlib-only (``hashlib``, ``json`` via :mod:`identity`) to keep the shared
-library dependency-free, matching :mod:`envelope` and :mod:`identity`.
+It uses ``hashlib`` for content addresses and :mod:`identity` for canonicalization.
 
 Design invariants (from the approved+remediated #3429 plan):
 
@@ -16,10 +15,9 @@ Design invariants (from the approved+remediated #3429 plan):
   from the object on disk. ``compression`` is PURELY DESCRIPTIVE metadata and
   MUST NEVER trigger decode-before-hash (hashing "decoded" bytes is a rejected
   design). ``size_bytes`` is the stored byte length.
-- **Structured-object artifact.** ``content_digest`` is derived through
-  :func:`identity.canonical_digest` over :func:`identity.canonicalize` (the single
-  JCS canonical-serialization owner), reusing identity's domain-separation
-  convention. Two key-orderings of one object -> one digest.
+- **Structured-object artifact.** ``content_digest`` is the SHA-256 of the UTF-8
+  bytes of :func:`identity.canonicalize`. Two key orderings of one object give
+  the same digest, which can also be verified directly from the stored bytes.
 - **Role-free identity.** The Artifact record carries ONLY byte-intrinsic fields
   (``content_digest, size_bytes, media_type, native_format, compression,
   schema_ref, storage_locator, license_evidence_ref``). Residency ``class``/role/
@@ -41,6 +39,7 @@ Design invariants (from the approved+remediated #3429 plan):
 
 from __future__ import annotations
 
+from pathlib import PureWindowsPath
 from typing import Any
 import hashlib
 
@@ -55,8 +54,7 @@ DATASET_TABLE = "artifacts"
 CLASS_HF_OBJECT = "content_addressed_hf_object"
 CLASS_EXCLUDED = "excluded"
 
-# Domain-separation type for a structured-object content_digest, so a structured
-# artifact never collides with a physical blob whose bytes equal the JCS form.
+# Retained for compatibility. Both artifact forms use the stored bytes directly.
 STRUCTURED_CONTENT_ID_TYPE = "artifact_structured_content"
 
 # The exhaustive byte-intrinsic field set of an Artifact record. Any other field
@@ -166,8 +164,11 @@ def storage_locator_for(content_digest: Any) -> str:
 
 
 def _is_unsafe_locator(locator: str) -> bool:
-    if locator.startswith("/") or locator.startswith("~"):
-        return True  # absolute path or home reference
+    # URI schemes are case-insensitive (RFC 3986 section 3.1): FILE: is file:.
+    if locator.startswith(("/", "~")) or locator[:5].casefold() == "file:":
+        return True  # absolute path, home reference or file URI
+    if PureWindowsPath(locator).drive:
+        return True  # drive path such as C:/local
     if "\\" in locator:
         return True  # UNC (\\server\share) or a windows/backslash path
     if ".." in locator.split("/"):
@@ -299,8 +300,11 @@ def structured_artifact(
 # integrity: re-hash the actual bytes; the manifest is untrusted
 # ---------------------------------------------------------------------------
 
+_OMITTED = object()
+
+
 def verify_integrity(
-    record: dict[str, Any], *, stored_bytes: Any = None, structured_object: Any = None
+    record: dict[str, Any], *, stored_bytes: Any = _OMITTED, structured_object: Any = _OMITTED
 ) -> bool:
     """Re-hash the object's actual bytes and reject any disagreeing manifest.
 
@@ -311,21 +315,21 @@ def verify_integrity(
     hand-forged manifest digest. The storage locator is also re-checked against
     the recomputed digest.
     """
-    if (stored_bytes is None) == (structured_object is None):
+    if (stored_bytes is _OMITTED) == (structured_object is _OMITTED):
         raise ArtifactError("provide exactly one of stored_bytes / structured_object")
     asserted = record.get("content_digest")
-    if stored_bytes is not None:
-        actual = physical_byte_digest(stored_bytes)
-    else:
-        actual = structured_object_digest(structured_object)
+    if structured_object is not _OMITTED:
+        stored_bytes = structured_stored_bytes(structured_object)
+    actual = physical_byte_digest(stored_bytes)
     if actual != asserted:
         raise IntegrityError(
             f"content_digest mismatch: actual bytes hash to {actual} but the "
             f"manifest asserts {asserted!r}; bytes win, manifest rejected"
         )
-    locator = record.get("storage_locator")
-    if locator is not None:
-        validate_storage_locator(locator, actual)
+    size = record.get("size_bytes")
+    if type(size) is not int or size != len(bytes(stored_bytes)):
+        raise IntegrityError("size_bytes mismatch with stored bytes")
+    validate_storage_locator(record.get("storage_locator"), actual)
     return True
 
 
@@ -337,28 +341,47 @@ def _role_kind(role: Any) -> Any:
     return role.get("kind") if isinstance(role, dict) else role
 
 
+def _evidence_leaks_path(value: Any) -> bool:
+    if isinstance(value, dict):
+        # A key such as {"C:/local/LICENSE": "MIT"} leaks a path as much as a value.
+        return any(_evidence_leaks_path(k) or _evidence_leaks_path(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_evidence_leaks_path(v) for v in value)
+    return isinstance(value, str) and _is_unsafe_locator(value.strip())
+
+
 def _license_permits_public(evidence: Any) -> tuple[bool, str]:
     """Return ``(permits, reason)`` for byte-intrinsic license evidence.
 
-    Only unambiguous, publicly-redistributable, non-path-leaking evidence
-    permits public projection. Missing evidence never permits it.
+    Require a mapping with public redistribution, a nonblank license identifier
+    and no local paths. A placeholder or explicit denial supplies no license.
     """
     if evidence is None:
         return False, "no_license_evidence"
     if not isinstance(evidence, dict):
         return False, "unstructured_license_evidence"
     redistribution = evidence.get("redistribution")
+    if not isinstance(redistribution, str):
+        return False, "redistribution_not_public"
     if redistribution in _NON_PUBLIC_REDISTRIBUTION:
         return False, f"redistribution_{redistribution}"
     if redistribution != "public":
         return False, "redistribution_not_public"
     license_id = evidence.get("license")
-    if not license_id or license_id == "ambiguous":
+    if not identity._nonblank(license_id):
         return False, "ambiguous_license"
-    # a license reference that leaks a filesystem path is not publicly projectable.
-    for value in evidence.values():
-        if isinstance(value, str) and _is_unsafe_locator(value):
-            return False, "path_leak"
+    label = license_id.strip().casefold()
+    if (
+        label in {
+            "ambiguous", "unknown", "none", "noassertion", "nan", "null",
+            "unlicensed", "n/a", "tbd",
+        }
+        or not label.isprintable()
+        or not any(c.isalpha() for c in label)
+    ):
+        return False, "ambiguous_license"
+    if _evidence_leaks_path(evidence):
+        return False, "path_leak"
     return True, "public_redistributable"
 
 
@@ -384,6 +407,8 @@ def project_reference_residency(
     rights absent from the artifact's byte-intrinsic evidence.
     """
     kind = _role_kind(role)
+    if not isinstance(kind, str):
+        return _excluded(record, "ambiguous_role")
     if kind in EXCLUDED_ROLE_KINDS:
         return _excluded(record, f"role_excluded:{kind}")
     if kind not in ELIGIBLE_ROLE_KINDS:
