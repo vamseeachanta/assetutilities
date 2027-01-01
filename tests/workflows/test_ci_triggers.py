@@ -217,22 +217,51 @@ def test_gates_runner_routing(
     )
 
 
-@pytest.mark.parametrize("event", ["pull_request", "pull_request_target", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize(
+    "event,ref",
+    [
+        ("pull_request", "refs/heads/main"),
+        ("pull_request_target", "refs/heads/main"),
+        ("schedule", "refs/heads/main"),
+        ("workflow_dispatch", "refs/heads/main"),
+        ("workflow_dispatch", "refs/heads/Main"),
+        ("workflow_dispatch", "refs/heads/MAIN"),
+        ("workflow_dispatch", "refs/heads/main-extra"),
+        ("workflow_dispatch", "refs/tags/main"),
+    ],
+)
 @pytest.mark.parametrize("enabled", [False, True])
-def test_nightly_runner_requires_qualified_pool(event, enabled):
+def test_nightly_runner_requires_qualified_pool(event, ref, enabled, tmp_path):
     nightly = yaml.safe_load((WORKFLOW_PATH.parent / "nightly-full.yml").read_text())
     jobs = nightly["jobs"]
     assert jobs["report"]["runs-on"] == "ubuntu-latest"
+    assert jobs["full-tests"]["needs"] == "route"
+    route = jobs["route"]
+    assert route["runs-on"] == "ubuntu-latest"
+    (step,) = route["steps"]
+    assert route["outputs"]["main"] == "${{ steps." + step["id"] + ".outputs.main }}"
+    output = tmp_path / "output"
+    output.touch()
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env={**os.environ, "GITHUB_REF": ref, "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
     context = {
         "github.event_name": event,
-        "github.ref": "refs/heads/main",
+        "github.ref": ref,
+        "needs.route.outputs.main": outputs.get("main", ""),
         "vars.NIGHTLY_RUNNER": "self-hosted-arm64" if enabled else "",
     }
     expected = "ubuntu-latest"
-    if enabled and event in {"schedule", "workflow_dispatch"}:
+    if (
+        enabled
+        and ref == "refs/heads/main"
+        and event in {"schedule", "workflow_dispatch"}
+    ):
         expected = ["self-hosted", "Linux", "ARM64"]
-    route = jobs["full-tests"]["runs-on"]
-    assert _evaluate_expression(route, context) == expected
+    assert _evaluate_expression(jobs["full-tests"]["runs-on"], context) == expected
     for step in jobs["full-tests"]["steps"]:
         if "sudo " in step.get("run", ""):
             assert step["if"] == "runner.environment == 'github-hosted'"
@@ -730,6 +759,32 @@ def test_push_keeps_only_selected_case_timings(tmp_path: Path) -> None:
     assert [c.get("time") for c in cases] == ["1.25", "0"]
     assert cases[0].get("name").startswith("test_x")
     assert cases[1].get("classname") == "tests.test_a"
+
+
+@pytest.mark.parametrize(
+    "families,expected",
+    [
+        ("Liberation Sans Narrow", 1),
+        ("Other Liberation Sans", 1),
+        ("Liberation Sans", 0),
+        ("Other,Liberation Sans", 0),
+        ("Other,Liberation Sans,Third", 0),
+    ],
+)
+def test_nightly_pool_requires_liberation_sans(families, expected):
+    workflow = yaml.safe_load(WORKFLOW_PATH.with_name("nightly-full.yml").read_text())
+    steps = workflow["jobs"]["full-tests"]["steps"]
+    check = next(s for s in steps if "fc-list" in s.get("run", ""))
+    assert check["if"] == "runner.environment == 'self-hosted'"
+    stubs = """
+    libreoffice() { :; }
+    fc-list() { echo "$FAMILIES"; }
+    """
+    result = subprocess.run(
+        ["bash", "-e", "-c", stubs + check["run"]],
+        env={**os.environ, "FAMILIES": families},
+    )
+    assert result.returncode == expected
 
 
 def test_nightly_includes_pdf_conversion() -> None:
