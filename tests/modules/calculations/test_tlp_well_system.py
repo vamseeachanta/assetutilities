@@ -17,9 +17,11 @@ class TestTlpWellSystem:
         with pytest.raises(ValueError, match="effective tension must be positive"):
             tendon_effective_tension(t_pretension=1e5, delta_t_hull=1e6)
 
-    def test_riser_tensioner_stroke_happy_path(self):
-        result = riser_tensioner_stroke(length=100.0, delta_vert=2.0, delta_horiz=10.0)
-        assert result > 0.0
+    @pytest.mark.parametrize("down, expected", [(2, -1.491117152), (-2, 2.489023803)])
+    def test_riser_tensioner_stroke_signed_heave(self, down, expected):
+        # Pythagoras: 2 m down leaves 98 m of height, 2 m up gives 102 m.
+        result = riser_tensioner_stroke(length=100.0, delta_vert=down, delta_horiz=10.0)
+        assert result == pytest.approx(expected, abs=1e-9)
 
     def test_riser_tensioner_stroke_invalid_length_raises_error(self):
         with pytest.raises(ValueError, match="length must be positive"):
