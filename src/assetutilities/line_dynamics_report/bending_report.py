@@ -16,7 +16,7 @@ an Excel error value, the message names it (for example ``#VALUE!``).
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Tuple, Union
 
 from assetutilities.calculations import _checks
@@ -193,17 +193,30 @@ def reduce_dynamics_row(
 
     # The workbook uses signed current, tension, clearance and angle readings.
     # Validate the entire row before a comparison or extremum can hide a NaN.
+    # Use checked Python floats so fixed-width inputs cannot wrap in arithmetic.
+    checked = {}
     for name, value in vars(raw).items():
         if name == "case_filename":
             continue
         if name in ("current_factor_dimensionless", "contact_load_kn",
                     "moonpool_minimum_bend_radius_m", "layspan_minimum_bend_radius_m"):
-            _checks.require_non_negative(name, value)
+            checked[name] = _checks.require_non_negative(name, value)
         else:
-            _checks.require_finite(name, value)
-    _checks.require_positive("full_turn_deg", convention.full_turn_deg)
-    _checks.require_finite("north_offset_deg", convention.north_offset_deg)
-    _checks.require_positive("straight_angle_deg", convention.straight_angle_deg)
+            checked[name] = _checks.require_finite(name, value)
+    raw = replace(raw, **checked)
+    convention = DirectionConvention(
+        _checks.require_positive("full_turn_deg", convention.full_turn_deg),
+        _checks.require_finite("north_offset_deg", convention.north_offset_deg),
+        _checks.require_positive("straight_angle_deg", convention.straight_angle_deg),
+    )
+    for maximum, minimum in (
+        ("upper_tension_max_kn", "upper_tension_min_kn"),
+        ("connection_tension_max_kn", "connection_tension_min_kn"),
+        ("connection_declination_max_deg", "connection_declination_min_deg"),
+        ("layspan_tension_max_kn", "layspan_tension_min_kn"),
+    ):
+        if checked[maximum] < checked[minimum]:
+            raise ValueError(f"{maximum} must be at least {minimum}")
 
     current_speed = raw.reference_current_speed_m_per_s * raw.current_factor_dimensionless
     current_direction = convention.north_offset_deg - raw.reference_current_direction_deg

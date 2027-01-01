@@ -45,6 +45,10 @@ def calculate_layback_summary(inputs: LaybackSummaryInputs) -> LaybackSummary:
     an entirely blank range returns zero; concatenating a blank adds no text.
     The workbook contains no polynomial equation to evaluate.
     """
+    # Validation and reduction must see the same readings, even for iterators.
+    inputs = LaybackSummaryInputs(**{
+        name: tuple(series) for name, series in vars(inputs).items()
+    })
     for name, series in vars(inputs).items():
         check = (_checks.require_non_negative if name.endswith("_radius_m")
                  else _checks.require_finite)
