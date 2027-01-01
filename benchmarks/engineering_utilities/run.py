@@ -34,8 +34,9 @@ are text. Use trusted files only, as cases name Python callables to run.
 * ``tolerance``: ``{rel: x}`` and/or ``{abs: x}`` with finite, non-negative
   real numbers. A mapping keyed by output name overrides the defaults.
 * ``units``: unit of every kwarg and every expected output.
-* ``renamed_from``: earlier ids of the case. ``--id`` refuses any id that is
-  not in the case file and names the new id for a renamed one.
+* ``renamed_from``: optional list of nonblank text IDs. Omit it or use ``[]``
+  for no earlier IDs. A blank or null field makes the file invalid even
+  when selecting another case. ``--id`` reports the new ID for a renamed case.
 
 Warnings raised by the call (NumPy integer overflow, for example) are recorded
 and printed with the case; they do not change the verdict.
@@ -57,6 +58,7 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.events import DocumentStartEvent, ScalarEvent
 
 from assetutilities.calculations._checks import require_non_negative
+from assetutilities.common._validation import _blank
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CASES = HERE / "cases.yaml"
@@ -245,7 +247,13 @@ def run_case(case: dict) -> dict:
 
 
 def load_cases(path: Path = DEFAULT_CASES) -> list[dict]:
-    """Read a UTF-8 YAML 1.2 file containing a list of uniquely named cases."""
+    """Read a UTF-8 YAML 1.2 file from a Path with a nonblank filename.
+
+    Cases need unique, nonblank text IDs. Earlier IDs must be a list of
+    nonblank strings when supplied.
+    """
+    if not isinstance(path, Path) or _blank(path.name):
+        raise ValueError("cases path must be a Path with a nonblank filename")
     text = path.read_text(encoding="utf-8")
     loader = YAML(typ="safe", pure=True)
     # YAML 1.1 resolves times as numbers. Merge keys bypass duplicate checks
@@ -262,8 +270,11 @@ def load_cases(path: Path = DEFAULT_CASES) -> list[dict]:
         raise ValueError("expected a 'cases' list")
     cases = data["cases"]
     for index, case in enumerate(cases):
-        if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"]:
+        if not isinstance(case, dict) or _blank(case.get("id")):
             raise ValueError(f"case {index} in {path} has no text id")
+        previous = case.get("renamed_from", [])
+        if not isinstance(previous, list) or any(map(_blank, previous)):
+            raise ValueError(f"{case['id']}: renamed_from must be a list of nonblank text IDs")
     ids = [c["id"] for c in cases]
     duplicates = {i for i in ids if ids.count(i) > 1}
     if duplicates:

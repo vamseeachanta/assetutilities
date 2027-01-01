@@ -18,7 +18,7 @@
 #   raises_match with raises: regular expression the message must match
 #   or_raises    with expected: a documented exception that also passes
 #   or_raises_match  with or_raises: regular expression the message must match
-#   renamed_from earlier ids of this case; run.py --id names the new id for them
+#   renamed_from list of nonblank earlier IDs. Omit it or use [] for none.
 #   tolerance    {rel: x} and/or {abs: x}, finite non-negative real numbers
 #                (an output name may map to its own limits)
 #   units        unit of every kwarg and every expected output ("-" = none)

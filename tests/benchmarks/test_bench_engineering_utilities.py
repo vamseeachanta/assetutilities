@@ -289,6 +289,41 @@ def test_renamed_nan_case_id_names_the_new_id(capsys):
     assert "interp-table-nan-refused" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("previous", [
+    "", "null", "old", "{}", "[old, null]", "[true]", "[42]", "[.nan]",
+    "[2026-01-01]", "['  ']", "[[old]]",
+])
+def test_invalid_renamed_from_stops_selection_of_another_case(tmp_path, previous, capsys):
+    path = tmp_path / "rename.yaml"
+    path.write_text(f"""cases:
+- id: other
+  renamed_from: {previous}
+- id: probe
+  call: assetutilities.constants.conversions:ft_to_m
+  kwargs: {{ft: 0}}
+  units: {{ft: ft, length: m}}
+  expected: {{length: 0}}
+""", encoding="utf-8")
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--strict", "--cases", str(path), "--id", "probe"])
+    assert stop.value.code == 2
+    error = capsys.readouterr().err
+    assert "other" in error and "renamed_from" in error
+
+
+def test_load_cases_requires_a_path_with_a_file_name():
+    import datetime
+
+    import numpy as np
+
+    for invalid in (None, True, np.bool_(False), np.ma.masked, np.nan, np.int32(1),
+                    np.timedelta64(1, "ns"), np.datetime64("2026-01-01"),
+                    datetime.timedelta(days=1), datetime.datetime(2026, 1, 1),
+                    1 + 0j, "bad", Path("  ")):
+        with pytest.raises(ValueError, match="path"):
+            run.load_cases(invalid)
+
+
 _FT = {"id": "probe", "call": "assetutilities.constants.conversions:ft_to_m",
        "units": {"ft": "ft", "length": "m"}}
 
@@ -329,7 +364,7 @@ def test_strict_run_fails_a_number_scored_against_false(tmp_path):
     assert run.main(["--strict", "--cases", str(path)]) == 0
 
 
-@pytest.mark.parametrize("bad", [{"call": "x:y"}, {"id": ""}, {"id": 3}, "text", None])
+@pytest.mark.parametrize("bad", [{"call": "x:y"}, {"id": ""}, {"id": "  "}, {"id": 3}, "text", None])
 def test_a_case_without_a_text_id_is_named_in_the_error(tmp_path, bad):
     path = _write_cases(tmp_path, [bad])
     with pytest.raises(ValueError, match="case 0 .* has no text id"):
