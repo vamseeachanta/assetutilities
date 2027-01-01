@@ -336,6 +336,53 @@ def _write_cases(tmp_path, cases):
     return path
 
 
+@pytest.mark.parametrize("count", [0.3 / 0.1 + 1, 3.9])
+def test_strict_run_does_not_truncate_an_unpaired_simpson_grid(tmp_path, count):
+    # Linear force from 0 to 3 N over 0.3 m gives 3 * 0.3 / 2 = 0.45 J.
+    # Four samples leave one interval unpaired. Truncating to three hides it.
+    for num, status in [(3, 0), (4, 1), (count, 1)]:
+        case = {"id": "work", "call": "assetutilities.math_helpers:simpsons",
+                "kwargs": {"xs": {"linspace": [0, 0.3, num]},
+                           "ys": {"linspace": [0, 3, num]}},
+                "units": {"xs": "m", "ys": "N", "work": "J"},
+                "expected": {"work": 0.45}}
+        path = _write_cases(tmp_path, [case])
+        assert run.main(["--strict", "--cases", str(path)]) == status
+
+
+@pytest.mark.parametrize("kind", ["linspace", "sin_linspace"])
+def test_strict_run_cannot_score_a_boolean_count_as_a_simpson_refusal(tmp_path, kind):
+    case = {"id": "short", "call": "assetutilities.math_helpers:simpsons",
+            "kwargs": {"xs": {kind: [0, 1, True]}, "ys": [0]},
+            "units": {"xs": "-", "ys": "-"}, "raises": "ValueError"}
+    path = _write_cases(tmp_path, [case])
+    assert run.main(["--strict", "--cases", str(path)]) == 1
+
+
+@pytest.mark.parametrize("kind", ["linspace", "sin_linspace"])
+def test_grid_requires_finite_endpoints_and_an_integer_count(kind):
+    import datetime
+
+    import numpy as np
+
+    grid = [np.int32(0), np.float64(np.pi), np.int32(3)]
+    expected = [0, np.pi / 2, np.pi] if kind == "linspace" else [0, 1, 0]
+    np.testing.assert_allclose(run._build({kind: grid}), expected, atol=1e-15)
+    assert run._build({kind: [0, 1, 0]}).size == 0
+    for count in (3.9, 3.0, -1):
+        with pytest.raises(ValueError, match="num"):
+            run._build({kind: [0, 1, count]})
+    for index, field in enumerate(("start", "stop", "num")):
+        for invalid in (True, False, np.bool_(True), np.ma.masked, np.nan, np.inf, None,
+                        np.timedelta64(3, "ns"), np.datetime64("2026-01-01"),
+                        datetime.timedelta(days=3), datetime.datetime(2026, 1, 1),
+                        3 + 0j, np.complex128(3), "bad", "3"):
+            args = grid.copy()
+            args[index] = invalid
+            with pytest.raises(ValueError, match=field):
+                run._build({kind: args})
+
+
 @pytest.mark.parametrize("ft", [0, 1, 1000])
 @pytest.mark.parametrize("expected", [{}, [], None])
 def test_strict_run_fails_a_case_with_no_expected_output(tmp_path, ft, expected):

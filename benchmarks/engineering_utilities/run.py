@@ -21,6 +21,8 @@ are text. Use trusted files only, as cases name Python callables to run.
   scalar of that dtype (``int64``, ``uint8``, ``float32``...); ``{array: [...]}``
   is a NumPy array, float unless ``dtype`` is given; ``{linspace: [start, stop,
   num]}`` is ``numpy.linspace`` and ``{sin_linspace: [...]}`` its sine.
+  Both require finite real endpoints and a nonnegative Python or NumPy
+  integer count. Floats and booleans are invalid counts.
 * ``outputs``: output name -> path into the result. Path steps are separated
   by ``.``; a step is an attribute, a mapping key or an integer index. An
   empty path is the result itself.
@@ -57,7 +59,7 @@ import numpy as np
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.events import DocumentStartEvent, ScalarEvent
 
-from assetutilities.calculations._checks import require_non_negative
+from assetutilities.calculations._checks import require_finite, require_non_negative
 from assetutilities.common._validation import _blank
 
 HERE = Path(__file__).resolve().parent
@@ -78,6 +80,11 @@ def _resolve(target: str) -> Any:
 
 
 def _build(value: Any) -> Any:
+    """Resolve a trusted case input, recursively building lists and mappings.
+
+    Grid specifications take [finite start, finite stop, nonnegative integer num].
+    Literal inputs pass through so cases can exercise the target's own checks.
+    """
     if isinstance(value, dict):
         if "new" in value:
             factory = _resolve(value["new"])
@@ -87,12 +94,16 @@ def _build(value: Any) -> Any:
             return np.dtype(value["np"]).type(value["value"])
         if "array" in value:
             return np.asarray(value["array"], dtype=value.get("dtype", float))
-        if "linspace" in value:
-            start, stop, num = value["linspace"]
-            return np.linspace(float(start), float(stop), int(num))
-        if "sin_linspace" in value:
-            start, stop, num = value["sin_linspace"]
-            return np.sin(np.linspace(float(start), float(stop), int(num)))
+        for kind in ("linspace", "sin_linspace"):
+            if kind in value:
+                start, stop, num = value[kind]
+                start = require_finite(f"{kind}.start", start)
+                stop = require_finite(f"{kind}.stop", stop)
+                require_non_negative(f"{kind}.num", num)
+                if not isinstance(num, (int, np.integer)):
+                    raise ValueError(f"{kind}.num must be an integer, got {num!r}")
+                grid = np.linspace(start, stop, num)
+                return np.sin(grid) if kind == "sin_linspace" else grid
         return {k: _build(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_build(v) for v in value]

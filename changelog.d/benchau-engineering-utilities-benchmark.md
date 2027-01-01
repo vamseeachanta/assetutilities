@@ -10,5 +10,7 @@
 - Each case needs a nonblank text ID and either a non-empty `expected` mapping or a required exception.
   Boolean expectations require Boolean results. Tolerances must be finite, non-negative real numbers.
 - The runner reads YAML 1.2, rejects duplicate keys and merges, and treats clock times as text.
+- `linspace` and `sin_linspace` require finite real endpoints and a nonnegative integer
+  sample count. Fractional and Boolean counts fail the case before integration.
 - Omit `renamed_from` or supply a list of nonblank text IDs. A blank or null field exits with
   status 2 before the runner selects or scores any case.
