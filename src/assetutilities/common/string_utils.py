@@ -2,6 +2,7 @@
 # ABOUTME: Extracted from common/data.py FromString class.
 from __future__ import annotations
 
+from collections.abc import Mapping
 from numbers import Integral
 from typing import Any, Optional
 
@@ -43,25 +44,41 @@ class FromString:
     def get_value_by_delimiter(self, cfg: dict[str, Any]) -> Any:
         """Read a one-based Python or NumPy integer column from delimited text.
 
-        A space splits on whitespace. Other nonempty delimiters split literally.
-        Return text for ``str`` or ``string``, and a finite number for ``float``.
+        Supply a mapping with text, delimiter, column and data_type. A
+        space splits on whitespace. Other nonempty delimiters split literally.
+        The column must be between 1 and the field count, inclusive.
+        Use float for finite ASCII decimal or scientific notation and
+        str or string for unconverted text.
         """
-        text = cfg["text"]
-        delimiter = cfg["delimiter"]
-        data_type = cfg["data_type"]
-        if not isinstance(text, str):
+        if not isinstance(cfg, Mapping) or not isinstance(cfg.get("text"), str):
             raise ValueError("text must be a string")
+        delimiter = cfg.get("delimiter")
         if not isinstance(delimiter, str) or not delimiter:
             raise ValueError("delimiter must be a nonempty string")
-        if not isinstance(data_type, str) or data_type not in ("str", "string", "float"):
-            raise ValueError("data_type must be str, string or float")
-        fields = text.split(None if delimiter == " " else delimiter)
-        column = cfg["column"]
+        data_type = cfg.get("data_type")
+        if not isinstance(data_type, str) or data_type not in (
+            "float",
+            "str",
+            "string",
+        ):
+            raise ValueError("data_type must be float, str or string")
+        fields = cfg["text"].split(None if delimiter == " " else delimiter)
+        column = cfg.get("column")
         require_in_range("column", column, 1, len(fields))
         if not isinstance(column, Integral):
-            raise ValueError(f"column must be an integer, got {column!r}")
+            raise ValueError(f"column must be an integer from 1 to {len(fields)}")
         result = fields[int(column) - 1]
-        return require_finite("field", float(result)) if data_type == "float" else result
+        if data_type == "float":
+            # float preserves small decimals but also accepts Python digit
+            # separators and Unicode digits that are outside the file syntax.
+            if not result.isascii() or "_" in result:
+                raise ValueError("field must contain an ASCII decimal number")
+            try:
+                value = float(result)
+            except ValueError as exc:
+                raise ValueError("field must contain a number") from exc
+            return require_finite("field", value)
+        return result
 
     def remove_next_line_values(self, text: str) -> str:
         return text.replace("\n", "")

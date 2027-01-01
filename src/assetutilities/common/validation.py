@@ -13,11 +13,14 @@ Usage:
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import yaml
 from plotly.subplots import make_subplots
 from loguru import logger
+
+from assetutilities.calculations._checks import require_finite
 
 
 def _missing_label(fraction: float) -> str:
@@ -104,6 +107,12 @@ class DataValidator:
             results["quality_score"] = 0.0
             return results
 
+        if not df.columns.is_unique:
+            results["valid"] = False
+            results["issues"].append("Duplicate column names")
+            results["quality_score"] = 0.0
+            return results
+
         # Check required fields
         if required_fields:
             missing_fields = set(required_fields) - set(df.columns)
@@ -133,13 +142,29 @@ class DataValidator:
         if unique_field and unique_field in df.columns:
             duplicates = df[unique_field].duplicated().sum()
             if duplicates > 0:
+                results["valid"] = False
                 results["issues"].append(
                     f"{duplicates} duplicate {unique_field} values"
                 )
                 results["quality_score"] -= min(20, duplicates * 2)
 
         # Check data types
-        type_issues = self._check_data_types(df)
+        numeric_fields = self.config.get("validation", {}).get(
+            "numeric_fields", ["year", "count", "amount", "value", "quantity"]
+        )
+        if isinstance(numeric_fields, str):
+            numeric_fields = [numeric_fields]
+        if not isinstance(numeric_fields, list) or not all(
+            isinstance(name, str) and name.strip() for name in numeric_fields
+        ):
+            results["valid"] = False
+            results["issues"].append("numeric_fields must be a name or list of names")
+            results["quality_score"] = 0.0
+            return results
+
+        type_issues, unusable = self._check_data_types(df, numeric_fields)
+        if unusable.intersection(required_fields or []):
+            results["valid"] = False
         if type_issues:
             results["type_issues"] = type_issues
             results["issues"].extend(type_issues)
@@ -170,32 +195,39 @@ class DataValidator:
     def _missing_counts(df: pd.DataFrame) -> Dict[str, int]:
         return {col: int(n) for col, n in df.isna().sum().items() if n > 0}
 
-    def _check_data_types(self, df: pd.DataFrame) -> List[str]:
-        """
-        Check for data type issues.
+    @staticmethod
+    def _check_data_types(
+        df: pd.DataFrame, numeric_fields: List[str]
+    ) -> tuple[List[str], set[str]]:
+        """Check named numeric columns for finite reals or numeric text.
 
-        Args:
-            df: DataFrame to check
-
-        Returns:
-            List of data type issue descriptions
+        Blanks are scored separately. Only strings may be parsed as numbers,
+        since pandas also converts dates and durations to integer time units.
         """
         issues = []
-
-        # Get numeric fields from config or use defaults
-        numeric_fields = self.config.get("validation", {}).get(
-            "numeric_fields", ["year", "count", "amount", "value", "quantity"]
-        )
-
+        unusable = set()
         for field in numeric_fields:
             if field in df.columns:
-                # Blank cells are missing data, which is counted on its own.
-                converted = pd.to_numeric(df[field], errors="coerce")
-                non_numeric = (converted.isna() & df[field].notna()).sum()
+                values = df[field].dropna()
+                if values.dtype.kind in "iuf":
+                    non_numeric = int((~np.isfinite(values)).sum())
+                else:
+                    # Inspect original scalars, including categorical values.
+                    # Mapping directly on categories can yield a categorical mask.
+                    non_numeric = 0
+                    for value in values:
+                        if isinstance(value, str):
+                            value = pd.to_numeric(value, errors="coerce")
+                        try:
+                            require_finite(field, value)
+                        except (ValueError, OverflowError):
+                            non_numeric += 1
+                if non_numeric == len(values):
+                    unusable.add(field)
                 if non_numeric > 0:
                     issues.append(f"{field}: {non_numeric} non-numeric values")
 
-        return issues
+        return issues, unusable
 
     def generate_report(self, validation_results: Dict[str, Any]) -> str:
         """

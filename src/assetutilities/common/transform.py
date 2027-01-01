@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any, Optional, Union
 
 import numpy as np
@@ -20,6 +21,11 @@ class Transform:
         pass
 
     def gis_deg_to_distance(self, df: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
+        """Project finite degree pairs or numeric text in the UTM domain.
+
+        The configuration names the two columns and the output prefix.
+        A rejected coordinate leaves all four position fields missing.
+        """
         import utm
 
         longitude_column = cfg["Longitude"]
@@ -30,9 +36,13 @@ class Transform:
         ut_array = []
         for df_row in range(0, len(df)):
             try:
-                latitude = float(df[latitude_column].iloc[df_row])
-                longitude = float(df[longitude_column].iloc[df_row])
-                x, y, zone, ut = utm.from_latlon(latitude, longitude)
+                coordinates = []
+                for column in (latitude_column, longitude_column):
+                    value = df[column].iloc[df_row]
+                    if isinstance(value, str):
+                        value = pd.to_numeric(value, errors="coerce")
+                    coordinates.append(require_finite(column, value))
+                x, y, zone, ut = utm.from_latlon(*coordinates)
             except (TypeError, ValueError):
                 # A missing or non-numeric coordinate, or one outside the UTM
                 # range (utm's OutOfRangeError is a ValueError), has no position.
@@ -62,17 +72,19 @@ class Transform:
 
     def dataframe_to_dict(
         self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
-    ) -> dict[str, Any]:
+    ) -> Union[dict[str, Any], list[Any]]:
+        """Decode the same DataFrame and options as dataframe_to_json.
+
+        Omit the extra index column. A missing frame returns an empty dict.
+        """
         if cfg is None:
             cfg = {}
-        json_dict = {}
-        if df is not None:
-            orient = cfg.get("orient", "records")
-            if len(df.columns.unique()) == len(df.columns):
-                json_string = df.to_json(orient=orient)
-                json_dict = json.loads(json_string)
-
-        return json_dict
+        if not isinstance(cfg, Mapping):
+            raise ValueError("cfg must be a mapping")
+        if not isinstance(cfg.get("index", False), bool):
+            raise ValueError("index must be a boolean")
+        text = self.dataframe_to_json(df, {**cfg, "index": False})
+        return json.loads(text) if text else {}
 
     def df_JSON_strings_values_to_dict(
         self, df: Optional[pd.DataFrame], cfg_settings: dict[str, Any]
@@ -89,29 +101,91 @@ class Transform:
 
     def dataframe_to_json(
         self, df: Optional[pd.DataFrame], cfg: Optional[dict[str, Any]] = None
-    ) -> Union[str, dict[str, Any]]:
-        import pandas as pd
+    ) -> str:
+        """Export a DataFrame or return an empty string for None.
 
+        The optional mapping selects a pandas JSON orientation and a boolean
+        index flag for the extra index column. Missing cells become null.
+        Preserve finite floats and disambiguate colliding object keys on a copy.
+        """
         if cfg is None:
             cfg = {}
-        json_string = ""
-        if df is not None:
-            orient = cfg.get("orient", "records")
-            index = cfg.get("index", True)
-            if index:
-                # On a copy: the caller's frame must not gain an index column
-                # (and a second call must not fail because it already has one).
-                df = df.copy()
-                df.insert(0, column="   ", value=list(df.index))
+        if not isinstance(cfg, Mapping):
+            raise ValueError("cfg must be a mapping")
+        orient = cfg.get("orient", "records")
+        if not isinstance(orient, str) or orient not in (
+            "records",
+            "columns",
+            "index",
+            "split",
+            "values",
+            "table",
+        ):
+            raise ValueError("orient must be a pandas JSON orientation")
+        index = cfg.get("index", True)
+        if not isinstance(index, bool):
+            raise ValueError("index must be a boolean")
+        if df is None:
+            return ""
+        if not isinstance(df, pd.DataFrame):
+            raise ValueError("df must be a DataFrame or None")
+        df = df.copy(deep=False)
+        if index:
+            df.insert(0, "   ", df.index, allow_duplicates=True)
 
-            if len(df.columns.unique()) == len(df.columns):
-                json_string = df.apply(lambda x: pd.Series(x.dropna()), axis=1).to_json(
-                    orient=orient
+        date_format = "iso" if orient == "table" else "epoch"
+        if orient == "table":
+            schema = pd.io.json.build_table_schema(df)
+            names = [field["name"] for field in schema["fields"][: df.index.nlevels]]
+            df = df.reset_index(names=names, allow_duplicates=True)
+
+        # Probe the keys with pandas' date format, without sending any
+        # measurements through its fixed decimal precision writer.
+        axes = (1, 0) if orient in ("index", "columns") else (1,)
+        for axis in axes:
+            labels = df.axes[axis]
+            if labels.is_unique and labels.inferred_type == "string":
+                continue
+            keys = []
+            if labels.is_unique:
+                encoded = pd.Series(index=labels, dtype=object).to_json(
+                    orient="index", date_format=date_format, double_precision=15
                 )
-            else:
-                df = self.df_transform_repeat_columns_to_unique_columns(df)
-                json_string = df.to_json(orient=orient)
-        return json_string
+                keys = list(json.loads(encoded))
+            if len(keys) != len(labels):
+                keys = list(map(str, labels))
+                if len(set(keys)) != len(keys):
+                    keys = self.transform_list_to_unique_list(
+                        {"list": keys, "transform_character": "trailing_alphabet"}
+                    )
+            elif orient in ("split", "values"):
+                continue
+            df = df.set_axis(keys, axis=axis, copy=False)
+
+        # Python's JSON encoder round-trips floats even when significant
+        # digits lie beyond pandas' limit of 15 decimal places.
+        data = df.astype(object).where(df.notna() & ~df.isin([np.inf, -np.inf]), None)
+        if orient == "table":
+            for field, key in zip(schema["fields"], data.columns):
+                field["name"] = key
+            if "primaryKey" in schema:
+                schema["primaryKey"] = list(data.columns[: len(names)])
+            payload = {"schema": schema, "data": data.to_dict("records")}
+        elif orient == "values":
+            payload = data.to_dict("split")["data"]
+        else:
+            payload = data.to_dict("dict" if orient == "columns" else orient)
+        return json.dumps(
+            payload,
+            separators=(",", ":"),
+            allow_nan=False,
+            # Keep pandas' representation for dates and other non-JSON scalars.
+            default=lambda value: json.loads(
+                pd.Series([value], dtype=object).to_json(
+                    orient="values", date_format=date_format
+                )
+            )[0],
+        )
 
     def df_transform_repeat_columns_to_unique_columns(
         self, df: pd.DataFrame, transform_character: str = "trailing_alphabet"
@@ -124,8 +198,8 @@ class Transform:
         return df
 
     def transform_list_to_unique_list(self, cfg: dict[str, Any]) -> list[str]:
-        # Reversed copy: the caller's list keeps its order.
-        old_list = cfg["list"][::-1]
+        """Make string keys from column labels using the requested padding style."""
+        old_list = [str(label) for label in reversed(cfg["list"])]
         new_list = old_list.copy()
         transform_character = cfg["transform_character"]
         if transform_character not in (
@@ -309,14 +383,35 @@ class TransformData:
         calculate_function(cfg)
 
     def linear(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        """Scale and shift finite real data using finite real scalar coefficients.
 
-        scale = cfg["scale"]
-        shift = cfg["shift"]
-        if type(cfg["data"]) is list:
-            cfg["data"] = [item * scale + shift for item in cfg["data"]]
+        Accept a scalar, flat list, NumPy array, Series or DataFrame. Validate
+        measurements before arithmetic and widen integers to avoid wraparound.
+        """
+        scale = require_finite("scale", cfg["scale"])
+        shift = require_finite("shift", cfg["shift"])
+        data = cfg["data"]
+        if isinstance(data, list):
+            result = [require_finite("data", item) * scale + shift for item in data]
+        elif isinstance(data, pd.DataFrame):
+            values = data.astype(object).map(lambda item: require_finite("data", item))
+            result = values * scale + shift
+        elif isinstance(data, (np.ndarray, pd.Series)):
+            if data.dtype.kind in "iuf" and not np.ma.is_masked(data):
+                values = data.astype(float, copy=False)
+                if not np.isfinite(values).all():
+                    raise ValueError("data must contain only finite numbers")
+            else:
+                items = data.flat if isinstance(data, np.ndarray) else data
+                values = np.fromiter(
+                    (require_finite("data", item) for item in items), dtype=float
+                ).reshape(data.shape)
+                if isinstance(data, pd.Series):
+                    values = pd.Series(values, index=data.index, name=data.name)
+            result = values * scale + shift
         else:
-            cfg["data"] = cfg["data"] * scale + shift
-
+            result = require_finite("data", data) * scale + shift
+        cfg["data"] = result
         return cfg
 
 

@@ -1,14 +1,8 @@
-# Standard library imports
-import os  # noqa
-from io import BytesIO  # noqa
-
-import pandas as pd
 import requests
 from bs4 import BeautifulSoup
-from colorama import Fore, Style
-from colorama import init as colorama_init
+from loguru import logger
 
-colorama_init()
+from assetutilities.common.webscraping.form_export import parse_export, request_data
 
 # (connect, read) timeout in seconds for all HTTP calls. Without a timeout a
 # slow or hung remote stalls the process indefinitely (review 2026-05-23).
@@ -43,7 +37,7 @@ class BS4Scraper:
             "value"
         ]
 
-        first_request_data = cfg["form_data"]["first_request"]
+        first_request_data = request_data(cfg, input_item, "first_request")
         first_request_data.update(
             {
                 "__VIEWSTATE": viewstate,
@@ -56,14 +50,10 @@ class BS4Scraper:
         response = session.post(url, data=first_request_data, timeout=HTTP_TIMEOUT)
         soup = BeautifulSoup(response.content, "html.parser")
 
-        if response.status_code == 200:
-            print(
-                f"{Fore.GREEN} submitted given form data successfully!{Style.RESET_ALL}"
-            )
-        else:
-            print(
-                f"{Fore.RED}Failed to submit the form data {Style.RESET_ALL}. Status code: {response.status_code}"
-            )
+        if response.status_code != 200:
+            logger.error("Failed to submit the form data. Status: {}", response.status_code)
+            return
+        logger.info("Submitted the form data")
 
         viewstate = soup.find("input", {"name": "__VIEWSTATE"})["value"]
         eventvalidation = soup.find("input", {"name": "__EVENTVALIDATION"})["value"]
@@ -71,7 +61,7 @@ class BS4Scraper:
             "value"
         ]
 
-        second_request_data = cfg["form_data"]["second_request"]
+        second_request_data = request_data(cfg, input_item, "second_request")
         second_request_data.update(
             {
                 "__VIEWSTATE": viewstate,
@@ -82,20 +72,9 @@ class BS4Scraper:
 
         csv_response = session.post(url, data=second_request_data, timeout=HTTP_TIMEOUT)
 
-        label = input_item["label"]
-        output_path = input_item["output_dir"]
-        csv_path = os.path.join(output_path, f"{label}.csv")
-
         if csv_response.status_code == 200:
-            with open(csv_path, "wb") as f:
-                f.write(csv_response.content)
-                df = pd.read_csv(
-                    BytesIO(csv_response.content)
-                )  # class <bytes> to pandas df
-                print()
-                print("****The Scraped data of given parameter ****\n\n")
-                print(df)
+            df = parse_export(csv_response.content, input_item)
+            if df is not None:
+                logger.info("Scraped data for {}:\n{}", input_item["label"], df)
         else:
-            print(
-                f"{Fore.RED}Failed to export CSV file.{Style.RESET_ALL} Status code: {csv_response.status_code}"
-            )
+            logger.error("Failed to export the CSV file. Status: {}", csv_response.status_code)

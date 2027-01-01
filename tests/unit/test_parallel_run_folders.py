@@ -1,6 +1,7 @@
 # ABOUTME: Tests that runs sharing one folder can start together, and that no module is shadowed.
 # ABOUTME: The folders are reported as missing first, as a second process sees them in a race.
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -70,3 +71,14 @@ def test_no_module_is_hidden_by_a_package_of_the_same_name():
         if (path.with_suffix("") / "__init__.py").is_file()
     ]
     assert hidden == []
+
+
+def test_standard_warning_preserves_structured_record(tmp_path, restore_logging):
+    set_logging({"Analysis": {"log_folder": tmp_path, "file_name": "run"}})
+    logger.bind(load_kN=350).warning("OVERLIMIT")
+    warning = "next " + "x" * 180
+    logging.warning(warning)
+    lines = (tmp_path / "run.log").read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line)["record"] for line in lines]
+    assert [r["message"] for r in records[-2:]] == ["OVERLIMIT", warning]
+    assert records[-2]["extra"]["load_kN"] == 350

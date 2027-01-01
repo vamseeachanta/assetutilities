@@ -29,56 +29,26 @@ def set_logging(cfg: dict[str, Any]) -> dict[str, Any]:
     for handler in logging.root.handlers[:]:
         logging.root.removeHandler(handler)
 
+    # Forward in one direction only. Loguru owns the sole file handle.
+    loguru_handlers = [
+        {
+            "sink": sys.stdout,
+            "format": "{time} - {name} - {level} - {message}",
+            "level": log_level,
+        }
+    ]
     if log_to_file:
-        # Create log directory if not existing (only when writing a file).
         os.makedirs(cfg["Analysis"]["log_folder"], exist_ok=True)
-
-        # Basic configuration for logging
         logfilename = os.path.join(
             cfg["Analysis"]["log_folder"], cfg["Analysis"]["file_name"] + ".log"
         )
-        logging.basicConfig(
-            # handlers=[InterceptHandler()],
-            level=logNumericLevel,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            datefmt="%m/%d/%Y %I:%M:%S %p",
-            filename=logfilename,
-            filemode="w",
-            force=True,
+        loguru_handlers.append(
+            {"sink": logfilename, "mode": "w", "serialize": True, "level": log_level}
         )
-        loguru_handlers = [
-            {
-                "sink": sys.stdout,
-                "format": "{time} - {name} - {level} - {message}",
-                "level": log_level,
-            },
-            {"sink": logfilename, "serialize": True, "level": log_level},
-        ]
-    else:
-        logging.basicConfig(
-            level=logNumericLevel,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            datefmt="%m/%d/%Y %I:%M:%S %p",
-            stream=sys.stdout,
-            force=True,
-        )
-        loguru_handlers = [
-            {
-                "sink": sys.stdout,
-                "format": "{time} - {name} - {level} - {message}",
-                "level": log_level,
-            },
-        ]
 
-    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
+    logger.configure(handlers=loguru_handlers)
+    logging.basicConfig(level=logNumericLevel, handlers=[InterceptHandler()], force=True)
     logging.info("Logging started successfully ...")
-
-    config = {
-        "handlers": loguru_handlers,
-        # "extra": {"user": "someone"},
-    }
-    logger.configure(**config)
-    logger.add(PropagateHandler())
 
     return cfg
 

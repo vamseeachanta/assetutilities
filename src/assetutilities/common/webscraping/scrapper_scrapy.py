@@ -1,20 +1,19 @@
 # Third party imports
-import pandas as pd  # noqa
 import scrapy
 from scrapy import FormRequest
 
 from scrapy.utils.response import (  # noqa useful while program is running
     open_in_browser,
 )
-import os  # noqa
 from collections.abc import Mapping
-from io import BytesIO  # noqa
 # Standard logging: kept only to stop Scrapy's own records, which it writes
 # through the standard module, from reaching the root handlers. This module's
 # messages go through loguru like the rest of the library.
 import logging
 
 from loguru import logger
+
+from assetutilities.common.webscraping.form_export import parse_export, request_data
 
 logging.getLogger("scrapy").propagate = False
 
@@ -42,7 +41,7 @@ class SpiderScrapy(scrapy.Spider):
         )
 
     def parse(self, response):
-        first_request_data = self.cfg["form_data"]["first_request"]
+        first_request_data = request_data(self.cfg, self.input_item, "first_request")
 
         yield FormRequest.from_response(
             response, formdata=first_request_data, callback=self.step2
@@ -54,7 +53,7 @@ class SpiderScrapy(scrapy.Spider):
         else:
             logger.error("Failed to submit the form data. Status: {}", response.status)
 
-        second_request_data = self.cfg["form_data"]["second_request"]
+        second_request_data = request_data(self.cfg, self.input_item, "second_request")
 
         yield FormRequest.from_response(
             response, formdata=second_request_data, callback=self.parse_csv_data
@@ -62,13 +61,9 @@ class SpiderScrapy(scrapy.Spider):
 
     def parse_csv_data(self, response):
         label = self.input_item["label"]
-        output_path = self.input_item["output_dir"]
-        file_path = os.path.join(output_path, f"{label}.csv")
-
         if response.status == 200:
-            with open(file_path, "wb") as f:
-                f.write(response.body)
-                self.scraped_data = pd.read_csv(BytesIO(response.body))
+            self.scraped_data = parse_export(response.body, self.input_item)
+            if self.scraped_data is not None:
                 logger.info("Scraped data for {}:\n{}", label, self.scraped_data)
         else:
             logger.error("Failed to export the CSV file. Status: {}", response.status)
