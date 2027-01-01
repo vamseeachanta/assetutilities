@@ -69,11 +69,28 @@ tea,3
 ```
 
 `csv_utilities.input_file` resolves relative to `Analysis.analysis_root_folder`
-(the input YAML directory); legacy `txt_file` is an accepted alias. The router
-uses `pandas.read_csv`, with a comma delimiter by default and optional `nrows`.
-Without `encoding`, it tries UTF-8 and retries Latin-1 only on `UnicodeDecodeError`.
-An explicit encoding is honored without fallback. Normalized output is UTF-8,
-comma-delimited, with a header and no index column.
+(the input YAML directory). The legacy alias is `txt_file`. Omit `delimiter`
+or set it to YAML `null` for a comma. A single character separates fields.
+Use `delimiter: '\s+'` for runs of spaces and tabs. In both modes a double
+quote starts a quoted field only at the start of a field. An inch mark in
+`12"` is literal, so a following tab still separates the load. Quoted fields
+can contain tabs, doubled quotes and embedded newlines. Other multi-character
+separators are regular expressions applied to each stripped line without CSV
+quoting.
+
+Omit `nrows` to read all records. A nonnegative integer limits the data records
+after the header. Zero reads only the header. Blank lines between records do
+not count. Quoted whitespace and empty fields are data. The router rejects NUL
+characters and field counts that differ from the header within the requested
+records. It builds the table from those same records and uses pandas to name
+blank or duplicate headers.
+
+Without `encoding`, the router tries UTF-8 and retries Latin-1 only if decoding
+the header or the requested records fails. Bytes after the last requested
+record cannot change that choice. An explicit text encoding disables fallback
+and applies to the same records. Older configurations that set `encoding` or
+`nrows` to YAML `null` must omit those keys to use the defaults. Normalized
+output is UTF-8, comma-delimited, with a header and no index column.
 
 The independent answer is two data rows and two columns (`name`, `value`).
 The accent's Latin-1 byte cannot decode as UTF-8, so `encoding_used` is `latin-1`.
@@ -81,11 +98,16 @@ Outputs are `results/sample_latin1_normalized.csv` and
 `results/sample_latin1_summary.yml`; the summary echoes the input, encoding,
 delimiter, row/column counts and column names. `csv_utilities.results` holds paths.
 
-Method source: [pandas 2.2.3, read_csv](https://pandas.pydata.org/pandas-docs/version/2.2.3/reference/api/pandas.read_csv.html).
-The fallback policy follows the issue #91 implementation plan (2026-07-06).
-Latin-1 fallback is not an encoding detector; set `encoding` explicitly when known.
-CSV parsing retains pandas' type inference and missing-value interpretation;
-normalization is not a byte-preserving archival conversion.
+Fields stay as text, including leading zeros and literal values such as *NA*.
+An identical rerun reuses both files. If either output differs or only one
+exists, use a fresh results folder or move the previous outputs.
+
+The router uses the [Python CSV reader](https://docs.python.org/3.12/library/csv.html)
+for quoted records and temporarily raises its field limit for long text.
+Separator and header conventions follow
+[pandas 2.2.3, read_csv](https://pandas.pydata.org/pandas-docs/version/2.2.3/reference/api/pandas.read_csv.html).
+The encoding fallback follows the [issue #91 implementation plan](https://github.com/vamseeachanta/assetutilities/issues/91#issuecomment-4896337917).
+Set `encoding` explicitly when known because Latin-1 can decode any byte.
 
 ## Ordered set comparison
 

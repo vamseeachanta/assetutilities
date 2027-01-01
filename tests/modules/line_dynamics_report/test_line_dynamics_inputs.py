@@ -3,6 +3,7 @@
 import math
 from dataclasses import fields, replace
 
+import numpy as np
 import pytest
 
 from assetutilities.line_dynamics_report.bending_report import (
@@ -93,3 +94,28 @@ def test_compression_and_blank_cells():
     summary = calculate_layback_summary(replace(LAYBACK, bottom_tension_min_te=(None, -2, 3)))
     assert summary.bottom_tension_min_te == -2
     assert summary.exit_tension_max_te == 1
+
+
+def test_unsigned_relative_heading():
+    # Bending report D9 uses the signed difference RAW I2 minus F2.
+    row = replace(RAW, wave_direction_deg=np.uint16(10), vessel_heading_deg=np.uint16(90))
+    assert reduce_dynamics_row(row).wave_heading_relative_to_connection_deg == -80
+
+
+@pytest.mark.parametrize("field,unit,high,low", [
+    ("upper_tension", "kn", 30, 130),
+    ("connection_tension", "kn", 30, 130),
+    ("connection_declination", "deg", 130, 175),
+    ("layspan_tension", "kn", 30, 130),
+])
+def test_reversed_response_extrema(field, unit, high, low):
+    # H:I, J:K and R:S copy tension pairs. L:M reverse the pair for 180 - declination.
+    row = replace(RAW, **{f"{field}_max_{unit}": high, f"{field}_min_{unit}": low})
+    with pytest.raises(ValueError, match=field):
+        reduce_dynamics_row(row)
+
+
+def test_layback_iterators_keep_readings():
+    # Sheet1 G42 takes the maximum of the nonblank readings.
+    inputs = replace(LAYBACK, exit_tension_max_te=iter((3, None, 8)))
+    assert calculate_layback_summary(inputs).exit_tension_max_te == 8
