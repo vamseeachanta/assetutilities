@@ -62,6 +62,8 @@ def require_in_range(
 ) -> float:
     """A finite number in [low, high], or [low, high) when ``high_inclusive`` is False."""
     number = _number(name, value)
+    low = _number(f"{name} low", low)
+    high = _number(f"{name} high", high)
     above_high = number > high if high_inclusive else number >= high
     if number < low or above_high:
         bracket = "]" if high_inclusive else ")"

@@ -1,9 +1,14 @@
 # ABOUTME: Tests for the statistics of the data exploration workflow.
 # ABOUTME: Covers mixed, empty and text columns, files of different width and master settings.
 
+import ntpath
+import os
+from datetime import date
+
+import numpy as np
 import pandas as pd
 import pytest
-from assetutilities.modules.data_exploration.data_exploration import DataExploration
+from assetutilities.modules.data_exploration.data_exploration import DataExploration, _report_paths
 
 COLUMNS = {"a": [1.0, 2.0, 4.0], "day": ["2020-01-01", "2020-01-02", "2020-01-03"]}
 
@@ -143,3 +148,127 @@ def test_filter_is_applied_when_given(explore):
     assert len(explore.get_filtered_df({}, frame)) == 3
     chosen = explore.get_filtered_df({"filter": [{"column": "a", "value": 2.0}]}, frame)
     assert chosen["a"].tolist() == [2.0]
+
+
+@pytest.mark.parametrize("kind,suffix", [("df_basic_statistics", "A"), ("df_statistics", "max_T")])
+def test_output_cannot_replace_an_input(explore, make_cfg, tmp_path, kind, suffix):
+    name = f"run_{suffix}"
+    cfg = make_cfg({"first": pd.DataFrame({"P": [20, 40]}),
+                    name: pd.DataFrame({"P": [115, 85, 100]})},
+                   kind, add_to_df=False, df_array=True)
+    cfg["data"]["groups"][1]["label"] = "A"
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="input"):
+        explore.router(cfg)
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("kind", ["df_basic_statistics", "df_statistics"])
+def test_duplicate_group_labels(explore, make_cfg, tmp_path, kind):
+    cfg = make_cfg({"a": pd.DataFrame({"P": [115, 85, 100]}),
+                    "b": pd.DataFrame({"P": [20, 40]})},
+                   kind, add_to_df=False, df_array=True)
+    for group in cfg["data"]["groups"]:
+        group["label"] = "test"
+    with pytest.raises(ValueError, match="Duplicate CSV group label"):
+        explore.router(cfg)
+    assert not list(tmp_path.glob("run_*"))
+
+
+def test_case_insensitive_report_destinations(explore, make_cfg, tmp_path, monkeypatch):
+    cfg = make_cfg({"east": pd.DataFrame({"P": [115, 85, 100]}),
+                    "west": pd.DataFrame({"P": [20, 40]})},
+                   "df_basic_statistics", add_to_df=False)
+    for group, label in zip(cfg["data"]["groups"], ("A", "a")):
+        group["label"] = label
+    # Exercise Windows path equality even when the test filesystem is case-sensitive.
+    monkeypatch.setattr(os.path, "normcase", ntpath.normcase)
+    with pytest.raises(ValueError, match="destination"):
+        explore.router(cfg)
+    assert not list(tmp_path.glob("run_*"))
+
+
+@pytest.mark.parametrize("kind,first,second", [
+    ("df_basic_statistics", "east", "west"),
+    ("df_statistics", "max", "max_T"),
+])
+def test_existing_report_aliases_are_refused(explore, make_cfg, tmp_path, kind, first, second):
+    cfg = make_cfg({"east": pd.DataFrame({"P": [115, 85, 100]}),
+                    "west": pd.DataFrame({"P": [20, 40]})},
+                   kind, add_to_df=False, df_array=True)
+    original = tmp_path / f"run_{first}.csv"
+    original.write_bytes(b"prior report\n")
+    (tmp_path / f"run_{second}.csv").hardlink_to(original)
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="destination"):
+        explore.router(cfg)
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("label", [True, np.bool_(True), float("nan"), "   ", "bad\x00name"])
+def test_invalid_report_labels_are_refused_before_writing(explore, make_cfg, tmp_path, label):
+    cfg = make_cfg({"first": pd.DataFrame(COLUMNS), "second": pd.DataFrame(COLUMNS)},
+                   "df_basic_statistics", add_to_df=False)
+    cfg["data"]["groups"][1]["label"] = label
+    with pytest.raises(ValueError, match="label"):
+        explore.router(cfg)
+    assert not list(tmp_path.glob("run_*"))
+
+
+@pytest.mark.parametrize("mode", [np.bool_(False), None, "false", np.int32(1)])
+def test_report_mode_requires_a_boolean(make_cfg, mode):
+    frames = {"east": pd.DataFrame(COLUMNS)}
+    with pytest.raises(ValueError, match="^basic"):
+        _report_paths(make_cfg(frames), [frames], basic=mode)
+
+
+@pytest.fixture(params=["basic", "full"])
+def statistics(explore, request):
+    def calculate(frame):
+        if request.param == "basic":
+            return explore.get_df_with_basic_statistics(None, frame)["P"]
+        return explore.get_df_statistics(frame).iloc[0]
+
+    return calculate
+
+
+def test_complex_measurements_are_refused(statistics):
+    with pytest.raises(ValueError, match="complex"):
+        statistics(pd.DataFrame({"P": [1+1j, 3+1j]}))
+
+
+@pytest.mark.parametrize("values,mean,stdev", [
+    ([1000] * 100, 1000, 0),
+    ([0, 400], 200, 80000 ** 0.5),  # sample variance = (200² + 200²) / (2 - 1)
+])
+def test_half_precision_measurements(statistics, values, mean, stdev):
+    result = statistics(pd.DataFrame({"P": values}, dtype="float16"))
+    assert result["mean"] == mean
+    assert result["stdev"] == pytest.approx(stdev)
+
+
+@pytest.mark.parametrize("other", [45000, "offline"])
+def test_mixed_date_values_have_no_date_statistics(statistics, other):
+    result = statistics(pd.DataFrame({"P": [date(2024, 1, 1), other]}))
+    assert all(pd.isna(result[key]) for key in ("min", "max", "mean", "stdev"))
+
+
+def test_basic_metadata_cannot_hide_measurements(explore):
+    with pytest.raises(ValueError, match="statistic"):
+        explore.get_df_with_basic_statistics(None, pd.DataFrame({"statistic": [8, 12]}))
+
+
+def test_transposed_metadata_cannot_hide_measurements(explore, make_cfg, tmp_path):
+    cfg = make_cfg({"A": pd.DataFrame({"input_file": [12, 18]})}, df_array=True)
+    with pytest.raises(ValueError, match="input_file"):
+        explore.router(cfg)
+    assert not list(tmp_path.glob("run_*"))
+
+
+def test_duplicate_measurement_columns(statistics):
+    with pytest.raises(ValueError, match="duplicate.*column"):
+        statistics(pd.DataFrame([[1, 2], [3, 4]], columns=["P", "P"]))
+
+
+def test_no_measurement_columns(explore):
+    assert explore.get_df_with_basic_statistics(None, pd.DataFrame()).empty

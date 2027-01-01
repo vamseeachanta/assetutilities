@@ -170,7 +170,12 @@ def cmd_organize_structure(args):
 
 
 def cmd_propagate_commands(args):
-    """Execute the propagate-commands command."""
+    """Propagate unique commands using parsed propagate-commands arguments.
+
+    Source and target paths must name directories. Optional command and
+    repository lists select exact names. argparse supplies boolean switches
+    and a positive worker count. Discovery errors fail before target writes.
+    """
     # Determine source repository
     if args.source is not None:
         if _blank(args.source) or not Path(args.source).is_dir():
@@ -208,8 +213,11 @@ def cmd_propagate_commands(args):
     # Initialize propagator
     propagator = CommandPropagator(source_repo, target_base, args.force)
     
-    # Discover commands
-    discovered_commands = propagator.discover_commands()
+    try:
+        discovered_commands = propagator.discover_commands()
+    except (OSError, ValueError) as exc:
+        logger.error("Command discovery failed: %s", exc)
+        return 1
     
     if not discovered_commands:
         logger.error("❌ No commands found in source repository!")

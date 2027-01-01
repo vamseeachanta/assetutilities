@@ -141,6 +141,14 @@ class TestRiserTensionerStroke:
 # ---------------------------------------------------------------------------
 
 class TestWellheadFatigueAccumulation:
+    @pytest.mark.parametrize("counts, years, life", [
+        ([52405, 92305, 155290], 1, 300000),
+        ([0.1], 3, 0.3),
+    ])
+    def test_miner_sum_at_full_service_life(self, counts, years, life):
+        # Unit stress gives N = A. Palmgren-Miner gives sum(counts) * years / N.
+        assert wellhead_fatigue_accumulation([1] * len(counts), counts, years, life, 3) == 1.0
+
     def test_returns_positive_damage(self, sn_curve_params):
         # stress ranges [Pa] and annual cycle counts
         stress_ranges = [20e6, 30e6, 40e6]
