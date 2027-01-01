@@ -56,11 +56,9 @@ class UnitSystemPolicy:
         expected = self._units.get(quantity_type)
         if expected is None:
             return True
-        return str(tracked_quantity.units) == str(
-            tracked_quantity._quantity.units.__class__(expected)
-            if hasattr(tracked_quantity._quantity.units, "__class__")
-            else expected
-        )
+        tracked_quantity.validate()
+        target = tracked_quantity._target_unit(expected)
+        return tracked_quantity.units == tracked_quantity._quantity._REGISTRY.Unit(target)
 
     def enforce(
         self,

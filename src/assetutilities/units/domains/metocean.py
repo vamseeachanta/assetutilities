@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from assetutilities.constants._numeric import check_magnitude
+from assetutilities.units.domains import _scalar_magnitude
 from assetutilities.units.registry import get_registry
 
 SpeedUnitMapping: dict[str, str] = {
@@ -77,7 +77,7 @@ def _convert(
         minimum = 0
     elif mapping is TempUnitMapping:
         minimum = {"celsius": -273.15, "fahrenheit": -459.67, "kelvin": 0}[from_unit_str]
-    check_magnitude("value", value, minimum)
+    value = _scalar_magnitude(value, minimum)
     ureg = get_registry()
     quantity = ureg.Quantity(value, from_pint)
     converted = quantity.to(to_pint)

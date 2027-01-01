@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from assetutilities.constants._numeric import check_magnitude
+from assetutilities.units.domains import _scalar_magnitude
 from assetutilities.units.registry import get_registry
 
 EnergyUnitMapping: dict[str, str] = {
@@ -80,7 +80,7 @@ def convert_energy_units(
             f"Known units: {sorted(EnergyUnitMapping.keys())}"
         )
 
-    check_magnitude("value", value)
+    value = _scalar_magnitude(value)
     ureg = get_registry()
     quantity = ureg.Quantity(value, from_pint)
     converted = quantity.to(to_pint)

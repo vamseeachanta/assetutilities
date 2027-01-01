@@ -56,6 +56,7 @@ FIELD_QUANTITY_MAP: dict[str, str] = {
     "wave_height": "length",
     "water_depth": "length",
     "force": "force",
+    "moment": "moment",
     "weight": "force",
     "temperature": "temperature",
     "temp": "temperature",
@@ -86,7 +87,7 @@ def parse_config_value(
     unit_system:
         One of the keys in ``UNIT_SYSTEMS`` (default ``"SI"``).
     explicit_unit:
-        If provided, overrides any inference and uses this unit directly.
+        Overrides the inferred unit and must match a known field's dimension.
     source:
         Provenance label recorded in the TrackedQuantity.
 
@@ -109,6 +110,8 @@ def parse_config_value(
     ):
         check_magnitude(field_name, value, minimum=0)
     if explicit_unit is not None:
+        if not explicit_unit.strip():
+            raise ValueError(f"{field_name}: explicit_unit must be nonblank")
         unit = explicit_unit
     else:
         system = UNIT_SYSTEMS.get(unit_system)
@@ -123,7 +126,10 @@ def parse_config_value(
             return value
 
     try:
-        return TrackedQuantity(value, unit, source=source)
+        quantity = TrackedQuantity(value, unit, source=source)
+        if explicit_unit is not None and quantity_type is not None:
+            quantity.check_dimensions(UNIT_SYSTEMS["SI"][quantity_type])
+        return quantity
     except ValueError as exc:
         raise ValueError(f"{field_name}: {exc}") from exc
 

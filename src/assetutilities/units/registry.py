@@ -18,11 +18,20 @@ GAS_HEAT_CONTENT_BTU_PER_CF = 1036
 
 
 def _define_custom_units(ureg: pint.UnitRegistry) -> None:
-    """Register custom energy and offshore engineering units.
+    """Register temperature, energy and offshore units on a Pint UnitRegistry.
 
     The gas units (MCF, SCF, MMCF, BCF, TCF) are energy equivalents at
     ``GAS_HEAT_CONTENT_BTU_PER_CF``, not volumes.
     """
+
+    # Pint uses kelvin for both points and differences. Keep the latter signed.
+    # Use kelvin as the direct reference so Pint can combine these intervals
+    # with offset temperatures (Celsius and Fahrenheit).
+    # Keep a reading distinct from the kelvin in coefficients such as J/K.
+    ureg.define("reading_kelvin = kelvin")
+    ureg.define("delta_kelvin = kelvin = delta_K")
+    ureg.define("delta_degree_Rankine = 5 / 9 * kelvin = delta_degR")
+    ureg.define("delta_millikelvin = 1e-3 * kelvin = delta_mK")
 
     # BOE: 26 U.S.C. 45K(d)(5), a Btu content of 5.8 million.
     # https://www.law.cornell.edu/uscode/text/26/45K

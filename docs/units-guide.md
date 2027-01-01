@@ -25,7 +25,7 @@ print(len(pressure_pa.provenance))  # 2 (created + converted)
 
 # Arithmetic preserves tracking
 force = pressure * TrackedQuantity(4.0, "m**2", source="deck_area")
-print(force.magnitude)  # 405.3 kN*m² → depends on pint resolution
+print(force.to("kN").magnitude)  # 405.3 kN
 ```
 
 ## Core Components
@@ -48,8 +48,8 @@ print(energy.to("MMBTU"))  # 5.8 MMBTU
 ```
 
 The gas units (`MCF`, `SCF`, `MMCF`, `BCF`, `TCF`) are energy equivalents, not volumes, so they do not
-convert to `m**3`. They use 1,036 Btu per cubic foot (US EIA, Monthly Energy Review, September 2026,
-Table A4, 2025 preliminary; gross heat content). The factor is
+convert to `m**3`. The registry assumes a gross heat content of 1,036 Btu per cubic foot
+(US EIA, Monthly Energy Review, September 2026, Table A4, 2025 preliminary). The factor is
 `assetutilities.units.registry.GAS_HEAT_CONTENT_BTU_PER_CF`. For gas of a known heat content, multiply
 the volume by that heat content instead.
 
@@ -80,6 +80,11 @@ data = area.to_dict()
 restored = TrackedQuantity.from_dict(data)
 ```
 
+Use finite real scalars or rectangular arrays of readings with a Pint unit.
+Empty numeric arrays are valid. Remove missing or masked observations before
+construction. Boolean flags, dates, durations, complex numbers and text are
+invalid magnitudes. Absolute temperatures must be at or above zero kelvin.
+
 Numbers, NumPy arrays and pint quantities can stand on either side of `+`, `-`, `*` and `/`.
 Unary minus, `abs()`, `**` and `sum()` work too. Each one adds a step to the history.
 
@@ -97,9 +102,56 @@ TrackedQuantity(1.0, "m") == TrackedQuantity(1.0, "s")     # False
 TrackedQuantity(1.0, "m") < TrackedQuantity(1.0, "s")      # raises UnitMismatchError
 ```
 
-- `==` is exact, as for floats. Use `math.isclose` on the magnitudes of calculated values.
-- Array quantities compare element by element and give an array.
+- Temperature equality allows an absolute difference of `1e-12` K to account for rounding during conversion. Tracked quantities widen float16 and float32 Pint readings before checking absolute zero and converting to kelvin. Other quantities use Pint equality.
+- Array comparisons use NumPy broadcasting. A temperature reading and a temperature interval compare unequal at every position.
 - A tracked quantity has no hash, so it cannot be a dictionary key or a member of a set.
+
+Subtracting two temperatures produces a signed interval. The shared registry
+preserves intervals when converting between kelvin, millikelvin, Rankine,
+Celsius and Fahrenheit. Subtracting an interval from a reading gives another
+absolute temperature.
+
+Use kelvin when scaling an absolute reading. Convert Celsius or Fahrenheit
+readings to kelvin first because those scales have offsets. The same nonzero
+interval expressed in two units gives a ratio of one. You can calculate that
+ratio first or multiply and divide in either order. The result is still an
+absolute reading and cannot fall below zero kelvin. This also holds for a
+ratio of energies when the heat calculation uses a temperature interval.
+
+In compound products you may see `reading_kelvin` in the audit trail. It has
+the same scale as kelvin and keeps the absolute reading separate from the K in
+a heat capacity. Keep the tracked product when dividing heat by capacity to
+recover a signed interval. Converting the intermediate heat to plain joules
+discards the interval units.
+
+```python
+base = TrackedQuantity(290, "K")
+drop = TrackedQuantity(300, "K") - base
+print(drop.to("mK").magnitude)  # 10000.0
+print((base - drop.to("degR")).to("degC").magnitude)  # about 6.85
+converted = drop.to("mK")
+gain = drop / converted
+for adjusted in (base * gain, base * drop / converted, base / converted * drop):
+    reading = adjusted.to("degC")
+    print(reading.magnitude)  # about 16.85
+    print(reading.magnitude >= 20)  # False
+
+# Assume a specific heat of 4186 J/(kg K) for this example.
+mass = TrackedQuantity(2, "kg")
+cp = TrackedQuantity(4186, "J/(kg*K)")
+heat = mass * cp * drop
+reference = TrackedQuantity(83720, "J")  # 2 * 4186 * 10
+gain = heat / reference
+print((base * gain).to("degC").magnitude)  # about 16.85
+adjusted = base * mass * cp * drop / reference
+print(adjusted.to("degC").magnitude)  # about 16.85, below 20
+
+capacity = mass * cp  # 8372 J/K
+start = TrackedQuantity(20, "degC")
+recovered = heat / capacity  # 83720 J / (8372 J/K) gives a 10 K interval
+print((start - recovered).to("degC").magnitude)  # 10.0
+print((start - (-heat / capacity)).to("degC").magnitude)  # 30.0
+```
 
 ### @unit_checked Decorator
 
