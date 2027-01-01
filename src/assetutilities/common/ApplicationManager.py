@@ -25,6 +25,16 @@ from assetutilities.common.yml_utilities import resolve_placeholders
 save_data = SaveData()
 
 
+def _meta(source: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """Validate a configuration mapping and return its optional metadata mapping."""
+    if not isinstance(source, Mapping):
+        raise ValueError(f"{name} must be a mapping")
+    meta = source.get("meta", {})
+    if not isinstance(meta, Mapping):
+        raise ValueError(f"{name} meta must be a mapping, not {type(meta).__name__}")
+    return meta
+
+
 def _load_custom_yaml(stream: Any) -> Any:
     """Only an absent YAML document means no overrides. Null has a node."""
     loader = yaml.SafeLoader(stream)
@@ -165,6 +175,9 @@ class ConfigureApplicationInputs:
         cfg_argv_dict: dict[str, Any],
         inputfile: str | None = None,
     ) -> dict[str, Any]:
+        # The two YAML runner names share one packaged configuration.
+        if library_name == "assetutilities" and basename == "yml_utilities":
+            basename = "yaml_utilities"
         application_input_file_path = os.path.join(
             os.getcwd(), "src", library_name, "tests", "test_data", basename + ".yml"
         )
@@ -209,6 +222,15 @@ class ConfigureApplicationInputs:
     def generateYMLInput(
         self, run_dict: dict[str, Any] | None, cfg_argv_dict: dict[str, Any]
     ) -> dict[str, Any]:
+        """Merge defaults, an optional run mapping and a required override mapping.
+
+        Both mappings accept optional ``meta`` mappings. The engine supplies its
+        validated runner name as the final ``basename``. Keep an existing
+        metadata selector in sync before rendering templates.
+        """
+        if run_dict is not None:
+            _meta(run_dict, "run_dict")
+        _meta(cfg_argv_dict, "cfg_argv_dict")
         if os.path.isfile(self.ApplicationInputFile):
             with open(self.ApplicationInputFile, encoding="utf-8") as ymlfile:
                 cfg = yaml.safe_load(ymlfile)
@@ -292,6 +314,8 @@ class ConfigureApplicationInputs:
 
         logger.debug("Update default app configuration with argument overrides: {}", cfg_argv_dict)
         cfg = update_deep_dictionary(cfg, cfg_argv_dict)
+        if "basename" in cfg_argv_dict and "basename" in _meta(cfg, "cfg"):
+            cfg["meta"]["basename"] = cfg["basename"]
 
         # Resolve after defaults, custom input and argument overrides are merged.
         return resolve_placeholders(cfg)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-# cfg uses AttributeDict attribute access; typed Any by design
 import os
 import pathlib
 import re
@@ -14,12 +13,7 @@ class FileManagement:
         pass
 
     def router(self, cfg: Any) -> Any:
-        if "file_management" in cfg and cfg.file_management["flag"]:
-            process_flag = True
-        else:
-            process_flag = False
-
-        if process_flag:
+        if "file_management" in cfg and cfg["file_management"]["flag"]:
             cfg = self.get_files_in_directory(cfg)
 
         return cfg
@@ -37,9 +31,9 @@ class FileManagement:
             {"file_management_output_directory": file_management_output_directory}
         )
 
-        filename_cfg = cfg.file_management["filename"].copy()
+        filename_cfg = cfg["file_management"]["filename"].copy()
 
-        file_extensions = cfg.file_management["filename"].get("extension", [])
+        file_extensions = cfg["file_management"]["filename"].get("extension", [])
         input_files = {}
 
         for file_ext in file_extensions:
@@ -62,7 +56,7 @@ class FileManagement:
 
             input_files.update({file_ext: filtered_files})
 
-        cfg.file_management.update({"input_files": input_files})
+        cfg["file_management"].update({"input_files": input_files})
 
         return cfg
 
@@ -149,9 +143,9 @@ class FileManagement:
         return filename_without_extension
 
     def get_file_management_input_directory(self, cfg: Any) -> pathlib.Path:
-        file_management_input_directory = cfg.file_management["input_directory"]
+        file_management_input_directory = cfg["file_management"]["input_directory"]
         if file_management_input_directory is None:
-            file_management_input_directory = cfg.Analysis["analysis_root_folder"]
+            file_management_input_directory = cfg["Analysis"]["analysis_root_folder"]
 
         analysis_root_folder = cfg["Analysis"]["analysis_root_folder"]
         dir_is_valid, file_management_input_directory = is_dir_valid_func(
@@ -170,7 +164,7 @@ class FileManagement:
         return file_management_input_directory
 
     def get_file_management_output_directory(self, cfg: Any) -> pathlib.Path:
-        output_directory = cfg.file_management.get("output_directory", None)
+        output_directory = cfg["file_management"].get("output_directory", None)
 
         # Use analysis root folder if output directory is not provided
         file_management_output_directory = output_directory

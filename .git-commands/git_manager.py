@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""
-Comprehensive Git Management System with Slash Commands
+"""/git-manager
+Manage Git operations across repositories.
 MANDATORY for all repositories in the folder
 """
 
@@ -336,7 +336,7 @@ class SlashCommands:
         self.manager = GitManager()
     
     def git_sync(self, args: List[str]) -> None:
-        """/git-sync - Sync all repositories with remote"""
+        """Sync all repositories with their remotes."""
         print("🔄 Syncing all repositories...")
         print("=" * 60)
         
