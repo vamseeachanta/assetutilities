@@ -7,5 +7,6 @@
   or from a closed form shown in each case. Run it with `python benchmarks/engineering_utilities/run.py`;
   `tests/benchmarks/test_bench_engineering_utilities.py` runs it under pytest. All 100 pass: the 10 cases that
   first failed found #398, #399, #400 and #401, now fixed on main.
-- The runner fails a case whose `expected` mapping is empty or missing, scores a Boolean expectation only against a
-  Boolean result (so `0.0` no longer passes `false`), and names a case that has no text id.
+- Each case needs a text ID and either a non-empty `expected` mapping or a required exception.
+  Boolean expectations require Boolean results. Tolerances must be finite, non-negative real numbers.
+- The runner reads YAML 1.2, rejects duplicate keys and merges, and treats clock times as text.

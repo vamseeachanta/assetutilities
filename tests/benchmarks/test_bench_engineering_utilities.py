@@ -347,3 +347,71 @@ def test_nan_query_refusal_must_name_x_as_not_finite(message, passes):
 
     case = next(c for c in CASES if c["id"] == "interp-table-nan-refused")
     assert (re.search(case["raises_match"], message) is not None) is passes
+
+
+@pytest.mark.parametrize("tolerance, expected", [
+    ({"rel": True}, 100),
+    ({"abs": True}, 1),
+    ({"length": {"rel": True}}, 100),
+    ({"length": {"abs": True}}, 1),
+    ({"rel": False, "abs": 1}, 1),
+])
+def test_strict_run_rejects_boolean_tolerances(tmp_path, tolerance, expected):
+    case = {**_FT, "kwargs": {"ft": 1}, "expected": {"length": expected},
+            "tolerance": tolerance}
+    path = _write_cases(tmp_path, [case])
+    assert run.main(["--strict", "--cases", str(path)]) == 1
+
+
+@pytest.mark.parametrize("kind", ["abs", "rel"])
+def test_tolerances_require_finite_non_negative_reals(kind):
+    import datetime
+
+    import numpy as np
+
+    case = {**_FT, "kwargs": {"ft": np.int32(1)}, "expected": {"length": 0.3048}}
+    for invalid in (True, False, np.bool_(True), np.ma.masked, np.nan, np.inf, None,
+                    np.timedelta64(1, "ns"), np.datetime64("2020-01-01"),
+                    datetime.timedelta(days=1), datetime.datetime(2020, 1, 1),
+                    1 + 0j, "bad", "1", -1):
+        with pytest.raises(ValueError, match=f"tolerance.*{kind}"):
+            run.run_case({**case, "tolerance": {kind: invalid}})
+    assert run.run_case({**case, "tolerance": {kind: np.int32(0)}})["passes"]
+
+
+@pytest.mark.parametrize("document", [
+    "cases: [{id: wrong}]\ncases: [{id: correct}]",
+    "cases: [{id: probe, expected: {length: 100}, expected: {length: 0.3048}}]",
+    "cases: [{id: probe, expected: {length: 100, 'length': 0.3048}}]",
+    "cases: [{id: probe, tolerance: {abs: 0, abs: 1}}]",
+    "cases: [{id: probe, <<: {}, expected: {x: 1}, expected: {x: 2}}]",
+])
+def test_duplicate_keys_stop_loading_before_scoring(tmp_path, document, capsys):
+    path = tmp_path / "probe.yaml"
+    path.write_text(document, encoding="utf-8")
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--strict", "--cases", str(path)])
+    assert stop.value.code == 2
+    assert "duplicate" in capsys.readouterr().err.lower()
+
+
+@pytest.mark.parametrize("time", ["12:30:00", "12:30:00.5"])
+def test_unquoted_time_is_text_and_fails_as_a_length(tmp_path, time):
+    path = tmp_path / "clock.yaml"
+    path.write_text(f"""cases:
+- id: clock
+  call: assetutilities.constants.conversions:ft_to_m
+  kwargs: {{ft: {time}}}
+  units: {{ft: ft, length: m}}
+  expected: {{length: 13716}}
+""", encoding="utf-8")
+    assert run.load_cases(path)[0]["kwargs"]["ft"] == time
+    assert run.main(["--strict", "--cases", str(path)]) == 1
+
+
+def test_yaml_11_cannot_restore_sexagesimal_numbers(tmp_path):
+    path = tmp_path / "legacy.yaml"
+    path.write_text("%YAML 1.1\n---\ncases: [{id: clock, kwargs: {ft: 12:30:00}}]",
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match="YAML 1.2"):
+        run.load_cases(path)

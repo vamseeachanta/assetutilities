@@ -10,9 +10,10 @@ Usage::
 
 Exit status is 0 when the run completes, whatever the pass count: a failing
 case is a finding to report, not a broken benchmark. ``--strict`` exits 1 when
-any case fails.
+any case fails. Invalid case files and unknown IDs exit 2.
 
-Case format (see cases.yaml for the full description):
+Use YAML 1.2 with unique keys and no merge keys. Times such as 12:30:00
+are text. Use trusted files only, as cases name Python callables to run.
 
 * ``call``: ``"package.module:function"``.
 * ``kwargs``: inputs. A value ``{new: "module:Callable", args, kwargs}`` calls a
@@ -30,8 +31,8 @@ Case format (see cases.yaml for the full description):
   message to match. ``or_raises`` with ``expected``: that documented exception passes too;
   ``or_raises_match`` (a regular expression) then also requires its message to
   match, so an unrelated error of the same class does not pass.
-* ``tolerance``: ``{rel: x}`` and/or ``{abs: x}``; a mapping keyed by output
-  name overrides it for that output.
+* ``tolerance``: ``{rel: x}`` and/or ``{abs: x}`` with finite, non-negative
+  real numbers. A mapping keyed by output name overrides the defaults.
 * ``units``: unit of every kwarg and every expected output.
 * ``renamed_from``: earlier ids of the case. ``--id`` refuses any id that is
   not in the case file and names the new id for a renamed one.
@@ -52,7 +53,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
+from ruamel.yaml import YAML, YAMLError
+from ruamel.yaml.events import DocumentStartEvent, ScalarEvent
+
+from assetutilities.calculations._checks import require_non_negative
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CASES = HERE / "cases.yaml"
@@ -140,13 +144,6 @@ def _within(actual: Any, expected: Any, tol: dict) -> tuple[bool, float | None]:
     return limit_ok, rel
 
 
-def _tolerance_for(case: dict, name: str) -> dict:
-    tol = case.get("tolerance", {"rel": 1e-9})
-    if name in tol and isinstance(tol[name], dict):
-        return tol[name]
-    return {k: v for k, v in tol.items() if k in ("rel", "abs")}
-
-
 def _check_units(case: dict) -> None:
     units = case.get("units") or {}
     keys = set(case.get("expected") or {}) | set(case.get("kwargs", {}))
@@ -156,7 +153,7 @@ def _check_units(case: dict) -> None:
 
 
 def _no_numeric_strings(value: Any, where: str) -> None:
-    """PyYAML reads 1.0e8 (no exponent sign) as a string; refuse it."""
+    """Refuse numbers written as text in inputs and expectations."""
     if isinstance(value, str):
         try:
             float(value)
@@ -178,7 +175,7 @@ def _raised_matches(exc: BaseException, name: str | None) -> bool:
 
 
 def run_case(case: dict) -> dict:
-    """Run one case; return its outputs, comparison rows and verdict."""
+    """Score a case mapping with units and either expected outputs or a refusal."""
     _check_units(case)
     if ("raises" in case) == ("expected" in case):
         raise ValueError(f"{case['id']}: give either expected or raises")
@@ -186,6 +183,24 @@ def run_case(case: dict) -> dict:
         raise ValueError(f"{case['id']}: expected must name at least one output")
     for key in ("kwargs", "expected"):
         _no_numeric_strings(case.get(key), key)
+    # Validate every limit before the call, even if or_raises could pass.
+    tolerance = case.get("tolerance", {"rel": 1e-9})
+    if not isinstance(tolerance, dict):
+        raise ValueError("tolerance must be a mapping")
+    defaults = {}
+    overrides = {}
+    for key, limit in tolerance.items():
+        if isinstance(limit, dict) and key in case.get("expected", {}):
+            if not limit or not limit.keys() <= {"abs", "rel"}:
+                raise ValueError(f"tolerance.{key} needs abs or rel")
+            overrides[key] = {
+                kind: require_non_negative(f"tolerance.{key}.{kind}", value)
+                for kind, value in limit.items()
+            }
+        elif key in ("abs", "rel"):
+            defaults[key] = require_non_negative(f"tolerance.{key}", limit)
+        else:
+            raise ValueError(f"invalid tolerance for {key!r}")
     func = _resolve(case["call"])
     kwargs = {k: _build(v) for k, v in case.get("kwargs", {}).items()}
     with warnings.catch_warnings(record=True) as caught:
@@ -223,14 +238,28 @@ def run_case(case: dict) -> dict:
     rows = []
     for name, expected in case["expected"].items():
         actual = _extract(result, paths.get(name, ""))
-        ok, rel = _within(actual, expected, _tolerance_for(case, name))
+        ok, rel = _within(actual, expected, overrides.get(name, defaults))
         rows.append({"output": name, "expected": expected, "actual": actual,
                      "rel_error": rel, "passes": ok})
     return {**base, "passes": all(r["passes"] for r in rows), "rows": rows}
 
 
 def load_cases(path: Path = DEFAULT_CASES) -> list[dict]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    """Read a UTF-8 YAML 1.2 file containing a list of uniquely named cases."""
+    text = path.read_text(encoding="utf-8")
+    loader = YAML(typ="safe", pure=True)
+    # YAML 1.1 resolves times as numbers. Merge keys bypass duplicate checks
+    # in ruamel's safe constructor, so exclude both before construction.
+    for event in loader.parse(text):
+        if isinstance(event, DocumentStartEvent) and event.version not in (None, (1, 2)):
+            raise ValueError("case files require YAML 1.2")
+        if isinstance(event, ScalarEvent) and (
+            event.tag == "tag:yaml.org,2002:merge" or (event.style is None and event.value == "<<")
+        ):
+            raise ValueError("YAML merges can hide duplicate keys")
+    data = loader.load(text)
+    if not isinstance(data, dict) or not isinstance(data.get("cases"), list):
+        raise ValueError("expected a 'cases' list")
     cases = data["cases"]
     for index, case in enumerate(cases):
         if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"]:
@@ -279,12 +308,16 @@ def report(results: list[dict], out=sys.stdout) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the CLI with a list of argument strings or the process arguments."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     parser.add_argument("--id", action="append", help="run only these case ids")
     parser.add_argument("--strict", action="store_true", help="exit 1 if any case fails")
     args = parser.parse_args(argv)
-    cases = load_cases(args.cases)
+    try:
+        cases = load_cases(args.cases)
+    except (OSError, ValueError, YAMLError) as exc:
+        parser.error(f"{args.cases}: {exc}")
     if args.id:
         known = {c["id"] for c in cases}
         renamed = {old: c["id"] for c in cases for old in c.get("renamed_from", [])}
